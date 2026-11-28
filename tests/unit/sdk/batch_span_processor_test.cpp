@@ -946,6 +946,67 @@ TEST(BatchSpanProcessorTest, Drain_SameResourceDifferentScopes_AreSeparateHandle
     (void)bsp->Shutdown(std::chrono::milliseconds(500));
 }
 
+TEST(BatchSpanProcessorTest, Drain_ManyGroupsKeepFirstSeenOrderAndEveryRecord)
+{
+    // A concentrator's drain: more (Resource, scope) groups than a scan
+    // handles (phase 2.5), arriving interleaved, in two rounds so the groups
+    // first seen before the drain switched to its hash map are found again
+    // after it. Each leaf also has a second scope.
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_export_batch_size = 512;
+
+    mtfk::FakeExporter exp;
+    auto bsp = MakeBsp(exp, opts);
+    constexpr int kLeaves = 20;
+    constexpr int kGroups = 2 * kLeaves;  // two scopes per leaf
+    std::vector<std::shared_ptr<const mt::Resource>> leaves;
+    leaves.reserve(kLeaves);
+    for (int i = 0; i < kLeaves; ++i)
+    {
+        leaves.push_back(std::make_shared<const mt::Resource>(
+            std::vector<mt::KeyValue>{{.key = "device.id", .value = std::to_string(i)}}));
+    }
+    const auto end_with = [&bsp, &leaves](int leaf, int round, const char* scope)
+    {
+        auto record = MakeRecord(std::to_string(leaf) + "/" + scope + "/" + std::to_string(round));
+        record.resource = leaves[static_cast<std::size_t>(leaf)];
+        bsp->OnEnd(std::move(record), mti::InstrumentationScope{.name = scope, .version = "1"});
+    };
+    for (int round = 0; round < 2; ++round)
+    {
+        for (int leaf = 0; leaf < kLeaves; ++leaf)
+        {
+            end_with(leaf, round, "s");
+        }
+        for (int leaf = kLeaves - 1; leaf >= 0; --leaf)
+        {
+            end_with(leaf, round, "t");
+        }
+    }
+
+    ASSERT_EQ(bsp->ForceFlush(std::chrono::milliseconds(2000)), mt::Status::Completed);
+
+    // First-seen order: every leaf's "s" group in leaf order, then the "t"
+    // groups in the reverse order they first arrived in; two records each.
+    ASSERT_EQ(exp.received_batches.size(), std::size_t{kGroups});
+    for (int g = 0; g < kGroups; ++g)
+    {
+        const auto& batch = exp.received_batches[static_cast<std::size_t>(g)];
+        const bool first_scope = g < kLeaves;
+        const int leaf = first_scope ? g : kGroups - 1 - g;
+        const std::string scope = first_scope ? "s" : "t";
+        EXPECT_EQ(&batch.ResourceRef(), leaves[static_cast<std::size_t>(leaf)].get()) << g;
+        EXPECT_EQ(batch.Scope().name, scope) << g;
+        ASSERT_EQ(batch.Spans().size(), std::size_t{2}) << g;
+        const std::string prefix = std::to_string(leaf) + "/" + scope + "/";
+        EXPECT_EQ(batch.Spans()[0].name, prefix + "0") << g;
+        EXPECT_EQ(batch.Spans()[1].name, prefix + "1") << g;
+    }
+
+    (void)bsp->Shutdown(std::chrono::milliseconds(500));
+}
+
 namespace
 {
 

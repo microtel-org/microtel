@@ -59,6 +59,17 @@ struct LeafSettings
     std::vector<KeyValue> resource;
 };
 
+/// @brief What `LeafTable::Lookup` found for one leaf.
+struct LeafHit
+{
+    /// As `LeafTable::Settings` returns them: null when there is no entry or
+    /// it has none.
+    std::shared_ptr<const LeafSettings> settings;
+    /// As `LeafTable::Find` returns it: null on a miss or a changed
+    /// declaration.
+    std::shared_ptr<const Resource> resource;
+};
+
 /// @brief The leaf receiver's bounded per-leaf state
 ///        (`docs/leaf-concentrator-design.md` §4.5).
 ///
@@ -96,6 +107,12 @@ public:
     /// @return the settings, or nullptr if there is no entry or it has none.
     /// @throws std::bad_alloc if the lookup key cannot be built.
     [[nodiscard]] std::shared_ptr<const LeafSettings> Settings(std::string_view id, TimePoint now);
+
+    /// @brief `Settings` and `Find` in one acquisition of the lock: what
+    ///        `Ingest` reads for a leaf it has seen, so a cached leaf costs one
+    ///        lock, not two. Marks the entry seen at @p now; inserts nothing.
+    /// @throws std::bad_alloc if the lookup key cannot be built.
+    [[nodiscard]] LeafHit Lookup(std::string_view id, std::uint64_t declared_hash, TimePoint now);
 
     /// @brief Cache @p settings for @p id, inserting an entry if there is none.
     ///

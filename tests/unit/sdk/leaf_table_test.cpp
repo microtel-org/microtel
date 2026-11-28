@@ -150,6 +150,71 @@ TEST(LeafTableTest, AnEntryHoldsSettingsResourceAndAnchorTogether)
     EXPECT_EQ(table.Find("a", 1, At(0)), resource);
 }
 
+// Lookup: a payload's settings and its first Resource under one acquisition
+// of the table's lock (phase 2.5), with what Settings and Find each return.
+
+TEST(LeafTableTest, LookupMissesAnUnknownLeafAndInsertsNothing)
+{
+    mts::LeafTable table{4};
+    const mts::LeafHit hit = table.Lookup("a", 1, At(0));
+    EXPECT_EQ(hit.settings, nullptr);
+    EXPECT_EQ(hit.resource, nullptr);
+    EXPECT_EQ(table.Size(), 0U);
+}
+
+TEST(LeafTableTest, LookupReturnsSettingsAndTheResourceForTheSameDeclaredHash)
+{
+    mts::LeafTable table{4};
+    const auto settings = NewSettings();
+    const auto resource = NewResource();
+    (void)table.AdoptSettings("a", settings, At(0));
+    (void)table.Insert("a", 1, resource, At(0));
+
+    const mts::LeafHit same = table.Lookup("a", 1, At(0));
+    EXPECT_EQ(same.settings, settings);
+    EXPECT_EQ(same.resource, resource);
+
+    const mts::LeafHit changed = table.Lookup("a", 2, At(0));
+    EXPECT_EQ(changed.settings, settings) << "the settings do not depend on the declaration";
+    EXPECT_EQ(changed.resource, nullptr) << "a changed declared Resource is resolved again";
+}
+
+TEST(LeafTableTest, LookupReturnsAResourceCachedWithoutSettings)
+{
+    // An entry inserted for its Resource after its settings were evicted.
+    mts::LeafTable table{4};
+    const auto resource = NewResource();
+    (void)table.Insert("a", 1, resource, At(0));
+
+    const mts::LeafHit hit = table.Lookup("a", 1, At(0));
+    EXPECT_EQ(hit.settings, nullptr);
+    EXPECT_EQ(hit.resource, resource) << "as Find would return it";
+}
+
+TEST(LeafTableTest, LookupMarksTheEntryMostRecentlySeen)
+{
+    mts::LeafTable table{2};
+    (void)table.AdoptSettings("a", NewSettings(), At(0));
+    (void)table.AdoptSettings("b", NewSettings(), At(10));
+    ASSERT_NE(table.Lookup("a", 0, At(20)).settings, nullptr);  // a is now the most recent
+
+    (void)table.AdoptSettings("c", NewSettings(), At(30));
+    EXPECT_EQ(table.Evicted(), 1U);
+    EXPECT_EQ(table.Settings("b", At(30)), nullptr) << "b was the least recently seen";
+    EXPECT_NE(table.Settings("a", At(30)), nullptr);
+}
+
+TEST(LeafTableTest, LookupResetsTheIdleClock)
+{
+    mts::LeafTable table{8, std::chrono::seconds{60}};
+    (void)table.AdoptSettings("a", NewSettings(), At(0));
+    ASSERT_NE(table.Lookup("a", 0, At(50)).settings, nullptr);
+
+    (void)table.AdoptSettings("b", NewSettings(), At(100));
+    EXPECT_EQ(table.Evicted(), 0U) << "a was seen at 50 s, so it is 50 s idle, not 100 s";
+    EXPECT_EQ(table.Size(), 2U);
+}
+
 TEST(LeafTableTest, AResourceInsertIntoAnEntryWithNoResourceIsKeptWhateverTheHash)
 {
     mts::LeafTable table{4};
