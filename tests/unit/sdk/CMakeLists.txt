@@ -188,6 +188,11 @@ microtel_add_test(
     LIBS    microtel_sdk)
 target_include_directories(metric_record_alloc_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
+# GCC inlines the replaced operator delete into std::string's destructor and
+# then reports its free() of operator-new storage as a mismatch. The pair is
+# matched: the replaced operator new is malloc-backed.
+target_compile_options(metric_record_alloc_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
 endif()
 
 microtel_add_test(
