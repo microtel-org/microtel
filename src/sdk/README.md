@@ -151,8 +151,12 @@ Logs ([`docs/logs-design.md`](../../docs/logs-design.md)):
 - `SdkBuilder` pulls in the exporter, encoder, wire codec and transport
   directories to assemble the real pipeline.
 
-The span queue in `BatchSpanProcessor` is a `std::deque` guarded by one mutex.
-[ICP 0003 §3.3](../../docs/icps/0003-m0-deferred-decisions.md#33-mpsc-queue-shape--stays-deferred)
+The record queue both batch processors share is a `RingQueue`
+([`ring_queue.hpp`](ring_queue.hpp)) guarded by one mutex: a ring of slots
+that grows to the deepest queue seen and is then reused, so a steady-state
+`Span::End` or `Log::Emit` allocates nothing under the lock. It replaced a
+`std::deque`, whose 512-byte blocks hold one queued record each, so every
+push allocated a node. [ICP 0003 §3.3](../../docs/icps/0003-m0-deferred-decisions.md#33-mpsc-queue-shape--stays-deferred)
 left the structure as an M3 implementation choice.
 
 ## Tests

@@ -195,6 +195,28 @@ target_compile_options(metric_record_alloc_test PRIVATE
     $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
 endif()
 
+# Phase 2.3 — the batch processors' record queue.
+microtel_add_test(
+    NAME    ring_queue_test
+    SOURCES ring_queue_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(ring_queue_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+# Phase 2.3 — what one Span::End / Log::Emit allocates on the caller thread
+# once a batch processor queues it. Counts with a replaced global operator
+# new, so it is its own binary and skipped under sanitizers.
+if(MICROTEL_SANITIZER STREQUAL "")
+microtel_add_test(
+    NAME    batch_enqueue_alloc_test
+    SOURCES batch_enqueue_alloc_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(batch_enqueue_alloc_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(batch_enqueue_alloc_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
+endif()
+
 microtel_add_test(
     NAME    simple_span_processor_test
     SOURCES simple_span_processor_test.cpp

@@ -45,7 +45,7 @@ void BatchLogRecordProcessor::OnEmit(LogRecord&& record,
         {
             return;
         }
-        m_queue.push_back(std::move(item));
+        m_queue.PushBack(std::move(item));
         wake = BatchJustFilledLocked();
     }
     if (wake)
@@ -61,7 +61,7 @@ bool BatchLogRecordProcessor::AdmitLocked() noexcept
         RecordDropped(DropReason::PostShutdown);
         return false;
     }
-    if (m_queue.size() >= m_opts.max_queue_size)
+    if (m_queue.Size() >= m_opts.max_queue_size)
     {
         // One record is lost either way; the policy chooses which one, not
         // how many, so the counter moves once before the branch.
@@ -70,7 +70,7 @@ bool BatchLogRecordProcessor::AdmitLocked() noexcept
         {
             return false;  // DropNewest: discard incoming record
         }
-        m_queue.pop_front();
+        m_queue.PopFront();
     }
     return true;
 }

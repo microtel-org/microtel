@@ -7,13 +7,13 @@
 #include "microtel/status.hpp"
 
 #include "common/deadline.hpp"
+#include "sdk/ring_queue.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -203,7 +203,7 @@ protected:
     /// next sleeps, so a wake that finds it busy loses nothing.
     [[nodiscard]] bool BatchJustFilledLocked() const noexcept
     {
-        return m_queue.size() == m_opts.max_export_batch_size;
+        return m_queue.Size() == m_opts.max_export_batch_size;
     }
 
     /// @brief Wake the worker. Called without `m_mu`, after
@@ -225,7 +225,7 @@ protected:
     /// `WakeWorker`, after releasing it.
     std::condition_variable m_cv;
     /// Guarded by `m_mu`.
-    std::deque<Item> m_queue;
+    RingQueue<Item> m_queue;
     /// Summed `Derived::BytesOf` of everything currently in `m_queue`: the
     /// span processor's byte budget, always 0 for a processor without one.
     /// Guarded by `m_mu`. The derived enqueue path adds; `WaitAndCollect`
@@ -267,29 +267,29 @@ private:
                         [this]
                         {
                             return m_shutdown || m_flush_seq > m_flush_done_seq ||
-                                   m_queue.size() >= m_opts.max_export_batch_size;
+                                   m_queue.Size() >= m_opts.max_export_batch_size;
                         });
 
         const std::size_t count =
-            std::min(m_queue.size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
+            std::min(m_queue.Size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
         std::vector<Item> batch;
         batch.reserve(count);
         for (std::size_t i = 0; i < count; ++i)
         {
-            m_queue_bytes -= Derived::BytesOf(m_queue.front());
-            batch.push_back(std::move(m_queue.front()));
-            m_queue.pop_front();
+            m_queue_bytes -= Derived::BytesOf(m_queue.Front());
+            batch.push_back(std::move(m_queue.Front()));
+            m_queue.PopFront();
         }
 
         std::size_t pending_flush_seq = 0;
-        if (m_flush_seq > m_flush_done_seq && m_queue.empty())
+        if (m_flush_seq > m_flush_done_seq && m_queue.Empty())
         {
             pending_flush_seq = m_flush_seq;
         }
 
         return {
             .batch = std::move(batch),
-            .done = m_shutdown && m_queue.empty(),
+            .done = m_shutdown && m_queue.Empty(),
             .pending_flush_seq = pending_flush_seq,
         };
     }
