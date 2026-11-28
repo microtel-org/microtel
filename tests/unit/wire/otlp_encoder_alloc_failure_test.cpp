@@ -45,9 +45,13 @@ namespace
 /// upb's own default maximum block size (third_party/upb/upb/mem/arena.c).
 constexpr std::size_t kUpbDefaultMaxBlockSize = std::size_t{32} * 1024U;
 
-/// Records repeated in each batch: enough that the encode outgrows any
-/// initial block the encoder's arena starts with.
-constexpr int kRepeats = 40;
+/// Records repeated in each batch.
+constexpr int kRepeats = 20;
+
+/// Extra Resource attributes: enough that the Resource alone outgrows any
+/// initial block the encoder's arena starts with, so the sweep also fails the
+/// allocations that set up the scope, not only those for the records.
+constexpr int kResourceAttrs = 300;
 
 /// While alive, every upb arena block is only as large as the allocation that
 /// needs it, so nearly every arena allocation reaches the block allocator and
@@ -94,7 +98,12 @@ std::vector<mt::KeyValue> AllAttrs()
 
 std::shared_ptr<const mt::Resource> RichResource()
 {
-    return std::make_shared<const mt::Resource>(AllAttrs());
+    std::vector<mt::KeyValue> attrs = AllAttrs();
+    for (int i = 0; i < kResourceAttrs; ++i)
+    {
+        attrs.push_back({.key = "resource." + std::to_string(i), .value = std::string{"value"}});
+    }
+    return std::make_shared<const mt::Resource>(std::move(attrs));
 }
 
 mt::SpanContext Context()
