@@ -17,10 +17,10 @@
  * is written; each span and event is sized again when it is emitted, because
  * the backend keeps no state between messages.
  *
- * Byte identity with the nanopb and upb backends (§2.3): fields in ascending
- * field-number order; proto3 strings, enums and fixed64 timestamps omitted
- * when 0 or empty; the AnyValue member always written, being a oneof; Resource
- * and InstrumentationScope always present, Status only with `has_status`.
+ * Byte identity with the upb backend (§2.3): fields in ascending field-number
+ * order; proto3 strings, enums and fixed64 timestamps omitted when 0 or empty;
+ * the AnyValue member always written, being a oneof; Resource and
+ * InstrumentationScope always present, Status only with `has_status`.
  * Every field number here is at most 15, so every tag is one byte.
  *
  * Buffer mode sizes the whole request first. When it does not fit, nothing

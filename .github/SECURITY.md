@@ -52,7 +52,7 @@ The following are in scope:
 - The leaf C library (`microtel_leaf`).
 - The `microtel-preflight` tool.
 - The compatibility shim (`microtel_otelcpp_shim`) and the log bridges (`microtel_spdlog_bridge`, `microtel_glog_bridge`, `microtel_log4cxx_bridge`).
-- The vendored upb and nanopb code and the proto-generation pipeline (only insofar as a vulnerability requires changes in microtel's vendoring or wrapper code; vulnerabilities in upstream upb or nanopb are reported to those projects).
+- The vendored upb code and the proto-generation pipeline (only insofar as a vulnerability requires changes in microtel's vendoring or wrapper code; vulnerabilities in upstream upb are reported to that project).
 - Build and packaging scripts that affect installed artifacts.
 
 ## Out of scope

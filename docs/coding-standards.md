@@ -456,7 +456,7 @@ This section covers the C source under `leaf/`, the microtel-leaf library of [IC
 
 This replaces RAII (§5), which C cannot express.
 
-- **The library never allocates.** Every byte it uses belongs to a buffer or arena the caller owns and passes in with its size: the `microtel_leaf_t` state, the record buffer, the output buffer, and the upb backend's optional scratch arena (design §1.4). The one exception is written down in design §2.2: the upb backend with no scratch buffer uses a heap arena, created and destroyed within one encode call. The nanopb build never touches a heap.
+- **The library never allocates.** Every byte it uses belongs to a buffer or arena the caller owns and passes in with its size: the `microtel_leaf_t` state, the record buffer, the output buffer, and the upb backend's optional scratch arena (design §1.4). The one exception is written down in design §2.2: the upb backend with no scratch buffer uses a heap arena, created and destroyed within one encode call. The wire build never touches a heap.
 - **Every init has a free.** Each type that is initialised has a paired `_free` function, even when it has nothing to release (`microtel_leaf_free`, design §1.5). `_free` clears the state, so a later call is detected and returns `MICROTEL_LEAF_ERR_STATE` rather than being undefined behaviour. A failed `_init` has no side effects.
 - **Pointers are borrowed.** A pointer parameter is valid only for the duration of the call, as in CLAUDE.md rule 7. Data that must outlive the call, such as names, attribute keys and values, is **copied** into the record buffer.
 - **Every string comes with its length** (`const char *s, size_t len`). No function scans caller memory for a terminator.
@@ -496,8 +496,8 @@ Firmware often links a prebuilt `libmicrotel_leaf.a` against a header from a dif
 | Public type | `microtel_leaf_` + snake_case + `_t` typedef | `microtel_leaf_config_t` |
 | Macro, enumerator | `MICROTEL_LEAF_` + SCREAMING_SNAKE_CASE | `MICROTEL_LEAF_ERR_NO_SPACE` |
 
-- **Every external symbol starts with `microtel_leaf_`** (design §1.9). The leaf's `symbol-scan` pass fails on any other global, apart from vendored code, which ships renamed (`microtel_upb_*` per ICP 0020, `microtel_pb_*` per ICP 0031 Decision 4). The pass also fails on any C++ runtime symbol.
-- **Encoder headers are confined.** No `upb_*` or `pb_*` type or symbol appears in the public header. `src/backend_upb.c` is the only file that includes upb headers, and `src/backend_nanopb.c` the only one that includes nanopb headers.
+- **Every external symbol starts with `microtel_leaf_`** (design §1.9). The leaf's `symbol-scan` pass fails on any other global, apart from vendored upb, which ships renamed (`microtel_upb_*` per ICP 0020). The pass also fails on any C++ runtime symbol.
+- **Encoder headers are confined.** No `upb_*` type or symbol appears in the public header. `src/backend_upb.c` is the only file that includes upb headers; `src/backend_wire.c` includes no third-party header.
 
 ### 15.6 Static analysis
 

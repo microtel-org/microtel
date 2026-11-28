@@ -169,7 +169,7 @@ two files from the tag:
 
 - `microtel-X.Y.Z.tar.gz`, a `git archive` of the tag under a
   `microtel-X.Y.Z/` directory. microtel has no submodules: upb, utf8_range,
-  nanopb, `tl::expected` and the generated protos are all committed, so the
+  `tl::expected` and the generated protos are all committed, so the
   archive is complete. The `export-ignore` paths in `.gitattributes` (`ci/`,
   `.github/`, dotfiles) are left out.
 - `microtel-X.Y.Z.tar.gz.sha512`, its `sha512sum` line.

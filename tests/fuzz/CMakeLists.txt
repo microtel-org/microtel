@@ -100,7 +100,7 @@ target_include_directories(provider_setters_fuzz PRIVATE ${PROJECT_SOURCE_DIR}/s
 target_compile_options(provider_setters_fuzz PRIVATE
     -Wno-missing-field-initializers)
 
-# v1.2 — byte identity of the leaf's upb, nanopb and wire backends
+# v1.2 — byte identity of the leaf's upb and wire backends
 # (docs/leaf-concentrator-design.md §7.2). Needs MICROTEL_BUILD_LEAF=ON, which
 # builds microtel_leaf_dual_fuzz: the leaf core with every backend, instrumented
 # for libFuzzer. The program interpreter is shared with the deterministic
