@@ -76,6 +76,19 @@ captures SDK hot-path overhead (span creation, attribute encoding, queue push)
 but excludes network RTT and batch flush latency.  It is **not** end-to-end
 export latency.
 
+## Flush latency and emit + flush
+
+Each sample emits its items while the SDK exports in the background, then
+times `ForceFlush()` on whatever has not been exported yet. **Flush latency**
+is that last phase alone. On its own it rewards a slower caller: a longer emit
+phase overlaps more of the export and leaves less for the flush, so a change
+that speeds up the caller can raise flush latency without slowing delivery.
+
+**Emit + flush** is the sum of the two phases per sample: the time from the
+first emit to the last item exported. Read the two together. A rise in flush
+latency with emit + flush unchanged means work moved from overlapping the
+emit phase to after it, not that export got slower.
+
 ## CPU
 
 The driver records the CPU each SUT container uses ([`driver/cpu.py`](../driver/cpu.py)).

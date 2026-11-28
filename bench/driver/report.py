@@ -174,6 +174,11 @@ def _summarize(samples: list[dict]) -> dict[str, Any]:
         wire_bytes = None
 
     flush_vals = [float(s["flush_ns"]) for s in samples if s.get("flush_ns") is not None]
+    # Emit + flush: from the sample's first emit to its last item exported.
+    # Flush latency alone rewards a slower caller, whose longer emit phase
+    # overlaps more of the export and leaves less for the flush.
+    emit_flush_vals = [float(s["duration_ns"]) + float(s["flush_ns"]) for s in samples
+                       if s.get("duration_ns") is not None and s.get("flush_ns") is not None]
     tp_vals = [float(s["throughput_mbps"]) for s in samples
                if s.get("throughput_mbps") is not None]
     sps_vals = [float(s["spans_per_sec"]) for s in samples
@@ -191,6 +196,7 @@ def _summarize(samples: list[dict]) -> dict[str, Any]:
         "latency_min_ns":        _stats(_floats("latency_min_ns")),
         "latency_max_ns":        _stats(_floats("latency_max_ns")),
         "flush_ns":              _stats(flush_vals) if flush_vals else None,
+        "emit_flush_ns":         _stats(emit_flush_vals) if emit_flush_vals else None,
         "spans_per_sec":         _stats(sps_vals) if sps_vals else None,
         "throughput_mbps":       _stats(tp_vals) if tp_vals else None,
         "wire_bytes_per_span":   wire_bytes,
@@ -409,6 +415,7 @@ def _render_md(doc: dict) -> str:
         _row(f"{op} p95 (ns)",       "latency_p95_ns", lambda v: f"{v:.0f}")
         _row(f"{op} p99 (ns)",       "latency_p99_ns", lambda v: f"{v:.0f}")
         _row("Flush latency p50 (ns)", "flush_ns",      lambda v: f"{v:.0f}")
+        _row("Emit + flush p50 (ns)",  "emit_flush_ns", lambda v: f"{v:.0f}")
         _row(f"{unit.capitalize()}s/sec", "spans_per_sec", lambda v: f"{v:,.0f}")
         _row("Throughput (Mbps)",     "throughput_mbps", lambda v: f"{v:.1f}")
         # Delivery rate row — computed from sink vs emitted, works even when SUT drop counters are unavailable.
