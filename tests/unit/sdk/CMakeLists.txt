@@ -20,6 +20,15 @@ microtel_add_test(
 target_include_directories(metric_attribute_set_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# SeriesTable — the series map behind the synchronous storages; a lookup by
+# borrowed span finds exactly the series the built AttributeSet would.
+microtel_add_test(
+    NAME    metric_series_table_test
+    SOURCES metric_series_table_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(metric_series_table_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
 # M12 — Sum aggregation storage.
 microtel_add_test(
     NAME    metric_sum_storage_test
@@ -166,6 +175,24 @@ microtel_add_test(
     NAME    sampler_chain_alloc_test
     SOURCES sampler_chain_alloc_test.cpp
     LIBS    microtel_sdk)
+endif()
+
+# Phase 2.1 — a steady-state Counter::Add / Gauge::Record / Histogram::Record
+# on an existing series must not allocate. Counts with a replaced global
+# operator new, so it is its own binary and skipped under sanitizers, as
+# sampler_chain_alloc_test is.
+if(MICROTEL_SANITIZER STREQUAL "")
+microtel_add_test(
+    NAME    metric_record_alloc_test
+    SOURCES metric_record_alloc_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(metric_record_alloc_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+# GCC inlines the replaced operator delete into std::string's destructor and
+# then reports its free() of operator-new storage as a mismatch. The pair is
+# matched: the replaced operator new is malloc-backed.
+target_compile_options(metric_record_alloc_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
 endif()
 
 microtel_add_test(

@@ -39,6 +39,10 @@ namespace microtel::sdk
 ///
 /// `Update` takes the borrowed `AttributeSpan` rather than a built
 /// `AttributeSet`, so how a lookup finds its series is local to this class.
+/// It hashes the span before taking the lock and finds an existing series by
+/// an `AttributeProbe`, so a measurement on an existing series copies nothing
+/// and allocates nothing. An `AttributeSet` is built only for a new series, or
+/// to look up a span with a duplicate key, which the probe cannot compare.
 ///
 /// Rule of zero: owns a mutex, so it is neither copyable nor movable.
 ///
@@ -67,13 +71,14 @@ public:
     template <typename Fn>
     void Update(AttributeSpan attrs, Fn&& update)
     {
+        const AttributeProbe probe{.span = attrs, .hash = AttributeSet::HashOf(attrs)};
+        const bool probe_compares = AttributeSet::HasDistinctKeys(attrs);
         const std::scoped_lock lock{m_mu};
-        AttributeSet key{attrs};
-        auto it = m_points.find(key);
+        auto it = probe_compares ? m_points.find(probe) : m_points.find(AttributeSet{attrs});
         bool inserted = false;
         if (it == m_points.end())
         {
-            std::tie(it, inserted) = Insert(std::move(key));
+            std::tie(it, inserted) = Insert(attrs);
         }
         std::forward<Fn>(update)(it->second, inserted);
     }
@@ -104,19 +109,23 @@ public:
     }
 
 private:
-    using Points = std::unordered_map<AttributeSet, Point, AttributeSetHash>;
+    using Points = std::unordered_map<AttributeSet, Point, AttributeSetHash, AttributeSetEqual>;
 
-    /// @brief Insert a new series for @p key, or route it to the overflow
-    ///        series when the table is full. Called with `m_mu` held.
-    std::pair<typename Points::iterator, bool> Insert(AttributeSet key)
+    /// @brief Insert a new series for @p attrs, or route it to the overflow
+    ///        series when the table is full. Called with `m_mu` held, after a
+    ///        lookup for @p attrs missed.
+    ///
+    /// The overflow key is copied only when the overflow series is created,
+    /// so a measurement folded into an existing overflow series allocates
+    /// nothing either.
+    std::pair<typename Points::iterator, bool> Insert(AttributeSpan attrs)
     {
-        const bool needs_drop = (m_points.size() >= m_max_cardinality);
-        if (needs_drop)
+        if (m_points.size() < m_max_cardinality)
         {
-            key = OverflowAttributeSet();
+            return m_points.try_emplace(AttributeSet{attrs});
         }
-        auto result = m_points.try_emplace(std::move(key));
-        if (needs_drop && m_diag != nullptr)
+        auto result = m_points.try_emplace(OverflowAttributeSet());
+        if (m_diag != nullptr)
         {
             m_diag->RecordDrop(DropReason::CardinalityOverflow);
         }

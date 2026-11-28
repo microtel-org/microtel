@@ -275,6 +275,10 @@ example trace.
 - Hot-path `Add`/`Record` are `noexcept` and allocate nothing in steady state:
   aggregation state for a known (instrument, attribute-set) is updated in place.
   A *new* attribute set allocates once, bounded by the §2 cardinality limit.
+  The series is found by the borrowed attributes and a hash taken before the
+  lock, with no key built. Two cases still allocate per call: a stream whose
+  View has an attribute allowlist (the filtered attributes are copied), and
+  attributes with a duplicate key (the key is built to look the series up).
 - Aggregation storage: a per-instrument map keyed by attribute-set, guarded by a
   **per-instrument mutex** for v1.2. Sharded/striped locking is an explicit
   follow-up if benchmarks show contention — same "measure before optimizing"
