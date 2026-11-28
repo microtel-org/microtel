@@ -62,7 +62,8 @@ public:
     ///         `Start` never spawned a thread, after waiting the full timeout.
     [[nodiscard]] bool Stop(std::chrono::milliseconds timeout, internal::IReactor& reactor) noexcept
     {
-        m_stop.store(true, std::memory_order_release);
+        // Release pairs with Run's acquire load; nothing else reads the flag.
+        m_stop.store(true, std::memory_order_release);  // NOSONAR(cpp:S8417)
         reactor.Wake();
 
         // Wait for the loop to publish its exit, bounded by the caller's
@@ -92,7 +93,7 @@ private:
     template <typename Turn>
     void Run(Turn& turn) noexcept
     {
-        while (!m_stop.load(std::memory_order_acquire))
+        while (!m_stop.load(std::memory_order_acquire))  // NOSONAR(cpp:S8417) pairs with Stop
         {
             turn();
         }
