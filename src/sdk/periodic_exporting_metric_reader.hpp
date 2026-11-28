@@ -114,8 +114,8 @@ public:
     /// costs at most one old-length tick before it applies.
     ///
     /// Validation is the caller's: `SdkProvider::SetMetricInterval` rejects a
-    /// non-positive interval, which would otherwise turn `wait_for` into a
-    /// spin.
+    /// non-positive interval, which would otherwise turn the background wait
+    /// into a spin.
     ///
     /// @threadsafety Thread-safe.
     /// @noexcept

@@ -296,6 +296,34 @@ TEST(ExportTransportCodecTest, PastTheShutdownDeadline_TheTransportIsNotCalled)
     EXPECT_EQ(rig.transport->send_call_count.load(), 0);
 }
 
+// A caller's "wait forever" (issue #572). `now + milliseconds::max()` used to
+// overflow and wrap into the past: the request carried a deadline already
+// gone, and a shutdown deadline refused every later Send.
+TEST(ExportTransportCodecTest, Deadline_UnboundedPerExportIsTheClocksMax)
+{
+    Rig<mtt::FakeExportTransport> rig;
+    rig.clock.now = mti::TimePointSteady{} + 100s;
+    mtw::ExportTransportCodec codec{rig.channel.get(), mt::ExportSignal::Traces};
+
+    (void)codec.Send(PayloadOf(4), std::chrono::milliseconds::max());
+
+    ASSERT_EQ(rig.transport->Sent().size(), 1U);
+    EXPECT_EQ(rig.transport->Sent()[0].deadline, mti::TimePointSteady::max());
+}
+
+TEST(ExportTransportCodecTest, BeginShutdown_UnboundedTimeoutDoesNotClampOrRefuse)
+{
+    Rig<mtt::FakeExportTransport> rig;
+    rig.clock.now = mti::TimePointSteady{} + 100s;
+    mtw::ExportTransportCodec codec{rig.channel.get(), mt::ExportSignal::Traces};
+
+    rig.channel->BeginShutdown(std::chrono::milliseconds::max());
+    (void)codec.Send(PayloadOf(4), kPerExport);
+
+    ASSERT_EQ(rig.transport->Sent().size(), 1U);
+    EXPECT_EQ(rig.transport->Sent()[0].deadline, rig.clock.now + kPerExport);
+}
+
 TEST(ExportTransportCodecTest, CancelInFlight_WithNothingInFlight_DoesNotCallCancel)
 {
     const Rig<mtt::MockExportTransport> rig;

@@ -434,6 +434,99 @@ TEST(CallbackDeadlineTest, ShutdownWithAShortTimeoutCapsItsFinalCollection)
     EXPECT_EQ(Timeouts(*sink), 1U);
 }
 
+// A caller's "wait forever" (issue #572). `now + milliseconds::max()` used to
+// overflow and wrap into the past, so the collection had no time left: the
+// first callback ran and every later one was skipped and counted.
+TEST(CallbackDeadlineTest, ForceFlushWithAnUnboundedTimeoutRunsEveryCallback)
+{
+    auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();
+    mts::MetricProducer producer{MakeResource(), sink};
+    std::atomic<int> first{0};
+    std::atomic<int> second{0};
+    std::atomic<int> third{0};
+    AddGauge(producer, "lib", "first", first);
+    AddGauge(producer, "lib", "second", second);
+    AddGauge(producer, "lib", "third", third);
+    mt::testing::MockMetricExporter exporter;
+    mts::PeriodicExportingMetricReader reader{producer, exporter, kLongInterval};
+
+    EXPECT_EQ(reader.ForceFlush(std::chrono::milliseconds::max()), mt::Status::Completed);
+
+    {
+        const std::scoped_lock lk{exporter.scopes_mu};
+        EXPECT_EQ(Names(exporter.exported_batches),
+                  (std::vector<std::string>{"first", "second", "third"}));
+    }
+    EXPECT_EQ(first.load(), 1);
+    EXPECT_EQ(second.load(), 1);
+    EXPECT_EQ(third.load(), 1);
+    EXPECT_EQ(Timeouts(*sink), 0U);
+}
+
+TEST(CallbackDeadlineTest, CollectWithAnUnboundedTimeoutRunsEveryCallback)
+{
+    auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();
+    mts::MetricProducer producer{MakeResource(), sink};
+    std::atomic<int> first{0};
+    std::atomic<int> second{0};
+    AddGauge(producer, "lib", "first", first);
+    AddGauge(producer, "lib", "second", second);
+    mt::testing::MockMetricExporter exporter;
+    mts::PeriodicExportingMetricReader reader{producer, exporter, kLongInterval};
+
+    EXPECT_EQ(reader.Collect(std::chrono::milliseconds::max()), mt::Status::Completed);
+
+    EXPECT_EQ(first.load(), 1);
+    EXPECT_EQ(second.load(), 1);
+    EXPECT_EQ(Timeouts(*sink), 0U);
+}
+
+TEST(CallbackDeadlineTest, ShutdownWithAnUnboundedTimeoutRunsEveryCallback)
+{
+    auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();
+    mts::MetricProducer producer{MakeResource(), sink};
+    std::atomic<int> first{0};
+    std::atomic<int> second{0};
+    std::atomic<int> third{0};
+    AddGauge(producer, "lib", "first", first);
+    AddGauge(producer, "lib", "second", second);
+    AddGauge(producer, "lib", "third", third);
+    mt::testing::MockMetricExporter exporter;
+    mts::PeriodicExportingMetricReader reader{producer, exporter, kLongInterval};
+
+    EXPECT_EQ(reader.Shutdown(std::chrono::milliseconds::max()), mt::Status::Completed);
+
+    {
+        const std::scoped_lock lk{exporter.scopes_mu};
+        EXPECT_EQ(Names(exporter.exported_batches),
+                  (std::vector<std::string>{"first", "second", "third"}));
+    }
+    EXPECT_EQ(second.load(), 1);
+    EXPECT_EQ(third.load(), 1);
+    EXPECT_EQ(Timeouts(*sink), 0U);
+}
+
+// An interval too long to add to "now" is a background cycle that never comes
+// due, not one whose callbacks are all out of time (issue #572).
+TEST(CallbackDeadlineTest, AnUnboundedIntervalDoesNotCapTheCollection)
+{
+    auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();
+    mts::MetricProducer producer{MakeResource(), sink};
+    std::atomic<int> first{0};
+    std::atomic<int> second{0};
+    AddGauge(producer, "lib", "first", first);
+    AddGauge(producer, "lib", "second", second);
+    mt::testing::MockMetricExporter exporter;
+    mts::PeriodicExportingMetricReader reader{producer, exporter, std::chrono::milliseconds::max()};
+
+    EXPECT_EQ(reader.ForceFlush(kLongTimeout), mt::Status::Completed);
+    EXPECT_EQ(reader.Shutdown(kLongTimeout), mt::Status::Completed);
+
+    EXPECT_EQ(first.load(), 2);
+    EXPECT_EQ(second.load(), 2);
+    EXPECT_EQ(Timeouts(*sink), 0U);
+}
+
 TEST(CallbackDeadlineTest, ABackgroundCycleIsBoundedByTheInterval)
 {
     auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();

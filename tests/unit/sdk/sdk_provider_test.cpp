@@ -267,6 +267,27 @@ TEST(SdkProviderTest, Shutdown_StagesShareOneDeadline)
     EXPECT_LE(s.transport->last_close_timeout, kTimeout - kStageDelay);
 }
 
+// A caller's "wait forever" (issue #572). `now + milliseconds::max()` used to
+// overflow and wrap into the past, so every stage was handed 0 ms.
+TEST(SdkProviderTest, ForceFlush_UnboundedTimeout_HandsEveryStageItsTime)
+{
+    auto s = MakeStagedProvider();
+
+    ASSERT_EQ(s.provider->ForceFlush(std::chrono::milliseconds::max()), mt::Status::Completed);
+    EXPECT_GT(s.exporter->last_force_flush_timeout, kTimeout);
+    EXPECT_GT(s.log_exporter->last_force_flush_timeout, kTimeout);
+}
+
+TEST(SdkProviderTest, Shutdown_UnboundedTimeout_HandsEveryStageItsTime)
+{
+    auto s = MakeStagedProvider();
+
+    ASSERT_EQ(s.provider->Shutdown(std::chrono::milliseconds::max()), mt::Status::Completed);
+    EXPECT_GT(s.log_exporter->last_shutdown_timeout, kTimeout);
+    EXPECT_GT(s.exporter->last_shutdown_timeout, kTimeout);
+    EXPECT_GT(s.transport->last_close_timeout, kTimeout);
+}
+
 // ---------------------------------------------------------------------------
 // GetExporterHealth — diagnostics counters
 // ---------------------------------------------------------------------------

@@ -596,6 +596,44 @@ TEST(Http1TransportTest, DeadlinePassesWhileQueued_FailsAsATimeout)
     EXPECT_EQ(t->Close(kWait), mt::Status::Completed);
 }
 
+// A caller's "wait forever" (issue #572). `now + milliseconds::max()` used to
+// overflow and wrap into the past: the connect timed out at once, a request
+// expired in the queue before it was sent, and Close reported TimedOut
+// without waiting for the I/O thread.
+TEST(Http1TransportTest, UnboundedTimeouts_ConnectSendAndCloseComplete)
+{
+    FakeHttp1Peer peer{Always(Http1Response(200, "ok"))};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    auto opts = Options(port);
+    opts.connect_timeout = std::chrono::milliseconds::max();
+    auto t = Connected(opts);
+    ASSERT_NE(t, nullptr);
+
+    const auto payload = Bytes("x");
+    auto handle = t->Send(Spec(port, payload, std::chrono::milliseconds::max()));
+    const auto r = Await(handle);
+
+    EXPECT_TRUE(r.success) << Message(r);
+    EXPECT_EQ(Text(r.response_body), "ok");
+    EXPECT_EQ(t->Close(std::chrono::milliseconds::max()), mt::Status::Completed);
+}
+
+TEST(Http1TransportTest, Tls_UnboundedHandshakeTimeout_Connects)
+{
+    FakeHttp1Peer peer{Always(Http1Response(200, "tls")), PeerTls::AlpnHttp11};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    auto opts = Options(port, true);
+    opts.tls_handshake_timeout = std::chrono::milliseconds::max();
+    auto t = Connected(opts);
+    ASSERT_NE(t, nullptr);
+
+    const auto r = SendAndWait(*t, port, "x");
+    EXPECT_TRUE(r.success) << Message(r);
+    EXPECT_EQ(t->Close(kWait), mt::Status::Completed);
+}
+
 TEST(Http1TransportTest, CancelQueued_ResolvesBeforeReturning)
 {
     FakeHttp1Peer peer{[](const Http1Request&, std::size_t) {

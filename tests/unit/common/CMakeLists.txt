@@ -5,6 +5,12 @@
 
 add_subdirectory(raii)
 
+# Issue #572: the saturating deadline helper, header-only.
+microtel_add_test(
+    NAME    deadline_test
+    SOURCES deadline_test.cpp)
+target_include_directories(deadline_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
 # M6-A: config layer unit tests.
 add_subdirectory(config)
 

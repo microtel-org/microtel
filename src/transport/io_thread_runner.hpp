@@ -5,6 +5,8 @@
 
 #include "microtel/internal/reactor.hpp"
 
+#include "common/deadline.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <concepts>
@@ -74,7 +76,13 @@ public:
         const bool exited_in_time = [&]
         {
             std::unique_lock lk{m_io_done_mu};
-            return m_io_done_cv.wait_for(lk, timeout, [this] { return m_io_done; });
+            // wait_until on a saturated deadline: libstdc++'s wait_for adds
+            // the timeout to now() unsaturated, so milliseconds::max()
+            // wrapped into the past (issue #572).
+            return m_io_done_cv.wait_until(
+                lk,
+                common::DeadlineAfter<std::chrono::steady_clock>(timeout),
+                [this] { return m_io_done; });
         }();
 
         // Joined either way: the loop touches members of the transport, so

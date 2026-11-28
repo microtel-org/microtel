@@ -43,6 +43,8 @@ namespace
 
 constexpr std::array<std::uint8_t, 9> kAlpnHttp11{8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
 constexpr auto kShortTimeout = std::chrono::milliseconds(200);
+// How long a scripted TLS peer waits before it answers.
+constexpr auto kPeerDelay = std::chrono::milliseconds(50);
 constexpr long kCertLifetimeSeconds = 3600;
 constexpr int kBacklog = 4;
 
@@ -216,6 +218,16 @@ TEST(TcpConnectTest, ListeningPeer_Connects)
     EXPECT_TRUE(fd->IsValid());
 }
 
+// A caller's "wait forever" (issue #572): `now + milliseconds::max()` used to
+// overflow and wrap into the past, so the connect timed out at once.
+TEST(TcpConnectTest, ListeningPeer_UnboundedTimeout_Connects)
+{
+    const Listener listener;
+    const auto fd = mtt::TcpConnect("127.0.0.1", listener.Port(), std::chrono::milliseconds::max());
+    ASSERT_TRUE(fd.has_value()) << fd.error().message;
+    EXPECT_TRUE(fd->IsValid());
+}
+
 TEST(TcpConnectTest, NothingListening_IsRefused)
 {
     const auto fd = mtt::TcpConnect("127.0.0.1", ClosedPort(), kShortTimeout);
@@ -315,6 +327,35 @@ TEST(TlsConnectTest, PeerThatAnswersInPlaintext_FailsTheHandshake)
     peer.join();
     ASSERT_FALSE(tls.has_value());
     EXPECT_EQ(tls.error().kind, mt::Error::Kind::Network);
+    EXPECT_EQ(tls.error().message, "TLS handshake failed");
+}
+
+// An unbounded handshake timeout (issue #572) used to wrap into the past, so
+// the handshake reported a timeout before the peer had answered at all. The
+// peer answers late, so the handshake has to wait for it.
+TEST(TlsConnectTest, UnboundedHandshakeTimeout_WaitsForThePeer)
+{
+    const Listener listener;
+    std::thread peer{[&listener]
+                     {
+                         const int conn = ::accept(listener.Fd(), nullptr, nullptr);
+                         if (conn < 0)
+                         {
+                             return;
+                         }
+                         std::this_thread::sleep_for(kPeerDelay);
+                         constexpr std::string_view kReply = "HTTP/1.1 400 Bad Request\r\n\r\n";
+                         (void)::send(conn, kReply.data(), kReply.size(), MSG_NOSIGNAL);
+                         ::close(conn);
+                     }};
+    auto fd = mtt::TcpConnect("127.0.0.1", listener.Port(), kShortTimeout);
+    ASSERT_TRUE(fd.has_value());
+    auto opts = TlsOptions();
+    opts.tls_handshake_timeout = std::chrono::milliseconds::max();
+
+    const auto tls = mtt::TlsConnect(fd->Get(), opts, "localhost", kAlpnHttp11);
+    peer.join();
+    ASSERT_FALSE(tls.has_value());
     EXPECT_EQ(tls.error().message, "TLS handshake failed");
 }
 

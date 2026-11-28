@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -1346,4 +1347,66 @@ TEST(HttpWireCodecTest, PartialSuccess_GarbageBody_IsMalformedWithExcerpt)
         // The operator needs to see what came back instead of a response.
         EXPECT_EQ(run.result.response_excerpt, "<html>");
     }
+}
+
+// ---------------------------------------------------------------------------
+// An unbounded deadline (issue #572)
+// ---------------------------------------------------------------------------
+
+// A caller's "wait forever". The codec's wait used to add the deadline to
+// "now", which overflowed and wrapped into the past, so the request was
+// cancelled as soon as it was sent. The response arrives after kHold: a Send
+// that has not returned by then is waiting, as asked.
+namespace
+{
+constexpr auto kHold = std::chrono::milliseconds(50);
+constexpr auto kBound = std::chrono::seconds(5);
+}  // namespace
+
+TEST(HttpWireCodecTest, Send_UnboundedDeadline_WaitsForTheResponse)
+{
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    std::promise<void> sent;
+    transport.on_abandon = [&sent] { sent.set_value(); };
+    mtw::HttpWireCodec codec{&transport, MakeConfig()};
+
+    auto send = std::async(std::launch::async,
+                           [&codec]
+                           { return codec.Send(MakePayload(), std::chrono::milliseconds::max()); });
+    ASSERT_EQ(sent.get_future().wait_for(kBound), std::future_status::ready);
+    const bool waited = send.wait_for(kHold) == std::future_status::timeout;
+    transport.abandoned.front().set_value(OkResponse());
+    const auto result = send.get();
+
+    EXPECT_TRUE(waited) << "Send(milliseconds::max()) gave up before the response";
+    EXPECT_TRUE(result.success);
+    EXPECT_EQ(transport.cancel_call_count, 0);
+}
+
+TEST(HttpWireCodecTest, SendAll_UnboundedDeadline_WaitsForTheResponse)
+{
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    std::promise<void> sent;
+    transport.on_abandon = [&sent] { sent.set_value(); };
+    mtw::HttpWireCodec codec{&transport, MakeConfig()};
+
+    auto send =
+        std::async(std::launch::async,
+                   [&codec]
+                   {
+                       std::vector<mti::EncodedPayload> payloads;
+                       payloads.push_back(MakePayload());
+                       return codec.SendAll(std::move(payloads), std::chrono::milliseconds::max());
+                   });
+    ASSERT_EQ(sent.get_future().wait_for(kBound), std::future_status::ready);
+    const bool waited = send.wait_for(kHold) == std::future_status::timeout;
+    transport.abandoned.front().set_value(OkResponse());
+    const auto results = send.get();
+
+    EXPECT_TRUE(waited) << "SendAll(milliseconds::max()) gave up before the response";
+    ASSERT_EQ(results.size(), 1U);
+    EXPECT_TRUE(results[0].success);
+    EXPECT_EQ(transport.cancel_call_count, 0);
 }

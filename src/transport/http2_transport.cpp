@@ -7,6 +7,7 @@
 #include "microtel/internal/transport.hpp"
 #include "microtel/protocol.hpp"
 
+#include "common/deadline.hpp"
 #include "transport/connection_setup.hpp"
 #include "transport/nosignal_io.hpp"
 
@@ -962,7 +963,7 @@ microtel::Expected<common::raii::Nghttp2Session, microtel::Error> Http2Transport
     ::nghttp2_session_send(session.Get());
 
     m_settings_ack_received.store(false, std::memory_order_release);
-    const auto deadline = std::chrono::steady_clock::now() + opts.connect_timeout;
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(opts.connect_timeout);
 
     while (!m_settings_ack_received.load(std::memory_order_acquire))
     {

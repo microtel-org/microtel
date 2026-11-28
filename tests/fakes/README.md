@@ -8,7 +8,7 @@ Test doubles that carry logic, for the cases where a mock isn't enough.
 |---|---|---|
 | `fake_clock.hpp`                  | `internal::IClock`              | Tests advance time on demand, and `Now()` must answer consistently between advances. |
 | `fake_steady_clock.hpp`           | `internal::ISteadyClock`        | Same. |
-| `fake_transport.hpp`              | `internal::ITransport`          | Keeps every `RequestSpec` it receives and serves scripted `TransportResult`s in FIFO order, resolving each `Send` synchronously. |
+| `fake_transport.hpp`              | `internal::ITransport`          | Keeps every `RequestSpec` it receives and serves scripted `TransportResult`s in FIFO order, resolving each `Send` synchronously, or leaving its promise unfulfilled (`abandon_promises`, with an `on_abandon` hook so a test on another thread can fulfil it late). |
 | `fake_reactor.hpp`                | `internal::IReactor`            | Tests script event timelines; the fake dispatches them to registered callbacks deterministically. |
 | `fake_wire_codec.hpp`             | `internal::IWireCodec`          | Serves scripted `WireResult`s in FIFO order, so retry-then-succeed and retry-until-exhausted can be driven from a queue, and keeps a copy of every payload so a test can decode what went on the wire. |
 | `fake_diagnostics_sink.hpp`       | `internal::IDiagnosticsSink`    | Stores counters as plain `uint64_t` and exposes them for assertions. |

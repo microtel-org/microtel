@@ -6,6 +6,8 @@
 #include "microtel/sdk_builder.hpp"  // BatchOptions
 #include "microtel/status.hpp"
 
+#include "common/deadline.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -84,8 +86,8 @@ public:
         }
         const std::size_t target = ++m_flush_seq;
         m_cv.notify_one();
-        const bool done = m_flush_cv.wait_for(
-            lock, timeout, [this, target] { return m_flush_done_seq >= target; });
+        const bool done = m_flush_cv.wait_until(
+            lock, Deadline(timeout), [this, target] { return m_flush_done_seq >= target; });
         return done ? microtel::Status::Completed : microtel::Status::TimedOut;
     }
 
@@ -122,7 +124,7 @@ public:
     /// only politeness: it makes the worker re-evaluate its predicate against
     /// the **new** `max_export_batch_size`, which can drain immediately if the
     /// queue already exceeds it. A shortened `schedule_delay` still costs at
-    /// most one old-length tick, because `wait_for` fixed its deadline at
+    /// most one old-length tick, because the wait fixed its deadline at
     /// entry and a notify whose predicate is false does not shorten it.
     ///
     /// Only `BatchOptions` is retunable. A derived processor's other budgets —
@@ -223,6 +225,18 @@ private:
 
     explicit BatchProcessorBase(BatchOptions opts) noexcept : m_opts(opts) {}
 
+    /// @brief @p timeout from now, saturated (issue #572).
+    ///
+    /// Every timed wait here is a `wait_until` on this rather than a
+    /// `wait_for`: libstdc++'s `wait_for` adds its duration to `now()` itself,
+    /// unsaturated, so a caller's `milliseconds::max()` wrapped into the past
+    /// and the wait returned at once.
+    [[nodiscard]] static std::chrono::steady_clock::time_point Deadline(
+        std::chrono::milliseconds timeout) noexcept
+    {
+        return common::DeadlineAfter<std::chrono::steady_clock>(timeout);
+    }
+
     [[nodiscard]] Derived& Self() noexcept
     {
         return static_cast<Derived&>(*this);
@@ -231,13 +245,13 @@ private:
     WakeResult WaitAndCollect() noexcept
     {
         std::unique_lock<std::mutex> lock{m_mu};
-        m_cv.wait_for(lock,
-                      m_opts.schedule_delay,
-                      [this]
-                      {
-                          return m_shutdown || m_flush_seq > m_flush_done_seq ||
-                                 m_queue.size() >= m_opts.max_export_batch_size;
-                      });
+        m_cv.wait_until(lock,
+                        Deadline(m_opts.schedule_delay),
+                        [this]
+                        {
+                            return m_shutdown || m_flush_seq > m_flush_done_seq ||
+                                   m_queue.size() >= m_opts.max_export_batch_size;
+                        });
 
         const std::size_t count =
             std::min(m_queue.size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
@@ -312,7 +326,7 @@ private:
         const bool exited_in_time = [&]
         {
             std::unique_lock lock{m_done_mu};
-            return m_done_cv.wait_for(lock, timeout, [this] { return m_done; });
+            return m_done_cv.wait_until(lock, Deadline(timeout), [this] { return m_done; });
         }();
 
         // Not detached on a timeout: the worker touches members of `this`, so

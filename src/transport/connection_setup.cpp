@@ -3,15 +3,18 @@
 
 #include "connection_setup.hpp"
 
+#include "common/deadline.hpp"
 #include "transport/connect_error.hpp"
 #include "transport/nosignal_io.hpp"
 
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -163,6 +166,20 @@ std::string TlsFailureMessage(const SSL* ssl)
     return true;
 }
 
+/// @brief The time from @p now to @p deadline as a `poll(2)` timeout.
+///
+/// Capped at `INT_MAX` milliseconds: a saturated deadline (issue #572) is
+/// centuries away, and its count does not fit `poll`'s `int`. A capped poll
+/// that runs out is a timeout to the caller, so a deadline past the cap
+/// waits about 24 days rather than forever.
+[[nodiscard]] int PollTimeoutMs(std::chrono::steady_clock::time_point deadline,
+                                std::chrono::steady_clock::time_point now) noexcept
+{
+    constexpr auto kMaxPoll = std::chrono::milliseconds{std::numeric_limits<int>::max()};
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+    return static_cast<int>(std::min(left, kMaxPoll).count());
+}
+
 microtel::Expected<void, microtel::Error> SslConnectLoop(
     SSL* ssl, int fd, std::chrono::steady_clock::time_point deadline)
 {
@@ -188,10 +205,8 @@ microtel::Expected<void, microtel::Error> SslConnectLoop(
             return microtel::Unexpected<microtel::Error>{
                 {.kind = microtel::Error::Kind::Cancelled, .message = "TLS handshake timeout"}};
         }
-        const auto ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
         pollfd pfd{.fd = fd, .events = static_cast<short>(ev), .revents = 0};
-        if (::poll(&pfd, 1, static_cast<int>(ms)) <= 0)
+        if (::poll(&pfd, 1, PollTimeoutMs(deadline, now)) <= 0)
         {
             return microtel::Unexpected<microtel::Error>{
                 {.kind = microtel::Error::Kind::Cancelled, .message = "TLS handshake timeout"}};
@@ -314,7 +329,7 @@ microtel::Expected<common::raii::UniqueFd, microtel::Error> TcpConnect(
     }
     const std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> guard{res, &::freeaddrinfo};
 
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
     int last_errno = 0;
 
     for (const addrinfo* ai = res; ai != nullptr; ai = ai->ai_next)
@@ -352,10 +367,8 @@ microtel::Expected<common::raii::UniqueFd, microtel::Error> TcpConnect(
             return microtel::Unexpected<microtel::Error>{
                 {.kind = microtel::Error::Kind::Cancelled, .message = "connect timeout"}};
         }
-        const auto ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
         pollfd pfd{.fd = fd.Get(), .events = POLLOUT, .revents = 0};
-        if (::poll(&pfd, 1, static_cast<int>(ms)) <= 0)
+        if (::poll(&pfd, 1, PollTimeoutMs(deadline, now)) <= 0)
         {
             continue;
         }
@@ -423,7 +436,8 @@ TlsConnect(int fd,
             {.kind = microtel::Error::Kind::Network, .message = "TLS verify hostname rejected"}};
     }
 
-    const auto deadline = std::chrono::steady_clock::now() + opts.tls_handshake_timeout;
+    const auto deadline =
+        common::DeadlineAfter<std::chrono::steady_clock>(opts.tls_handshake_timeout);
     auto conn = SslConnectLoop(ssl.Get(), fd, deadline);
     if (!conn)
     {

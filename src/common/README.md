@@ -3,9 +3,18 @@
 ## What lives here
 
 The top level of this directory holds microtel's internal logging route and
-nothing else: [`internal_log.hpp`](internal_log.hpp) declares it and
-[`log_sink.cpp`](log_sink.cpp) implements it, built as `microtel_common`. Two
-subdirectories carry work that other tracks own:
+one header-only helper:
+
+- [`internal_log.hpp`](internal_log.hpp) declares the logging route and
+  [`log_sink.cpp`](log_sink.cpp) implements it, built as `microtel_common`.
+- [`deadline.hpp`](deadline.hpp): `DeadlineAfter`, `now + timeout` saturated
+  at the clock's `time_point::max()` instead of overflowing it (issue #572).
+  Every deadline built from a caller's or the configuration's timeout goes
+  through it, so `milliseconds::max()` means "no deadline". A timed wait on
+  such a deadline is a `wait_until`, never a `wait_for`: libstdc++'s
+  `wait_for` adds its duration to `now()` itself, unsaturated.
+
+Two subdirectories carry work that other tracks own:
 
 - [`config/`](config/): Track E. TOML parser, env-var resolution, validation,
   the resolved `Config` value type, and the auth providers.
@@ -66,6 +75,9 @@ tests (issue #190).
 
 - [`tests/unit/log_sink_test.cpp`](../../tests/unit/log_sink_test.cpp): the
   logging route, sink injection and the level filter.
+- [`tests/unit/common/deadline_test.cpp`](../../tests/unit/common/deadline_test.cpp):
+  `DeadlineAfter` at, under and over the clock's boundary, and for zero and
+  negative timeouts.
 - `tests/unit/common/config/`, `tests/unit/common/auth/` and
   `tests/unit/common/raii/` cover the subdirectories (see their READMEs).
 - The diagnostics sink is tested with the SDK, in

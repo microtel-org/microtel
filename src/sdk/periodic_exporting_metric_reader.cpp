@@ -5,6 +5,8 @@
 
 #include "microtel/internal/metric_batch.hpp"
 
+#include "common/deadline.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -52,7 +54,7 @@ microtel::Status PeriodicExportingMetricReader::Collect(std::chrono::millisecond
     {
         return microtel::Status::AlreadyShutDown;
     }
-    return DoCollectExport(SteadyClock::now() + timeout);
+    return DoCollectExport(common::DeadlineAfter<SteadyClock>(timeout));
 }
 
 microtel::Status PeriodicExportingMetricReader::ForceFlush(
@@ -65,8 +67,9 @@ microtel::Status PeriodicExportingMetricReader::ForceFlush(
     // One collection, then a flush that covers it: the exporter waits for the
     // batches queued before its call, which end with this collection's
     // (ICP 0041). Both share the caller's one deadline.
-    // The collection's callbacks are capped by it too (ICP 0046).
-    const auto deadline = SteadyClock::now() + timeout;
+    // The collection's callbacks are capped by it too (ICP 0046). Every
+    // deadline here saturates, so milliseconds::max() means none (#572).
+    const auto deadline = common::DeadlineAfter<SteadyClock>(timeout);
     const microtel::Status collected = DoCollectExport(deadline);
     const microtel::Status flushed = m_exporter.ForceFlush(Remaining(deadline));
     // A collection that could not be queued is a flush that did not export
@@ -82,7 +85,7 @@ microtel::Status PeriodicExportingMetricReader::Shutdown(std::chrono::millisecon
     }
     // One deadline for the final collection and the exporter's shutdown
     // (ICP 0041); the collection's callbacks are capped by it (ICP 0046).
-    const auto deadline = SteadyClock::now() + timeout;
+    const auto deadline = common::DeadlineAfter<SteadyClock>(timeout);
     {
         const std::scoped_lock lk{m_mu};
         m_wake = true;
@@ -108,7 +111,10 @@ void PeriodicExportingMetricReader::RunLoop() noexcept
     while (!m_shut_down.load(std::memory_order_acquire))
     {
         std::unique_lock<std::mutex> lk{m_mu};
-        m_cv.wait_for(lk, m_interval, [this] { return m_wake; });
+        // wait_until on a saturated deadline, not wait_for: libstdc++'s
+        // wait_for adds the interval to now() itself, unsaturated (#572).
+        m_cv.wait_until(
+            lk, common::DeadlineAfter<SteadyClock>(m_interval), [this] { return m_wake; });
         m_wake = false;
         lk.unlock();
         // Woken by Shutdown, which runs the final cycle itself.
@@ -173,7 +179,7 @@ microtel::Status PeriodicExportingMetricReader::DoCollectExport(
 {
     const CollectSlot slot{m_collect_mu, m_collect_cv, m_collecting};
     // t0 is when this cycle starts, after any cycle it waited for.
-    const auto deadline = std::min(SteadyClock::now() + Interval(), cap);
+    const auto deadline = std::min(common::DeadlineAfter<SteadyClock>(Interval()), cap);
 
     std::vector<internal::MetricBatchHandle> handles;
     try
