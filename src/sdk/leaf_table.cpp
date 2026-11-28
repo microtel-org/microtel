@@ -97,6 +97,18 @@ std::shared_ptr<const LeafSettings> LeafTable::Settings(std::string_view id, Tim
     return entry == nullptr ? nullptr : entry->settings;
 }
 
+LeafHit LeafTable::Lookup(std::string_view id, std::uint64_t declared_hash, TimePoint now)
+{
+    const std::scoped_lock lock{m_mu};
+    const auto* const entry = Touch(id, now);
+    if (entry == nullptr)
+    {
+        return {};
+    }
+    return LeafHit{.settings = entry->settings,
+                   .resource = entry->declared_hash == declared_hash ? entry->resource : nullptr};
+}
+
 std::shared_ptr<const LeafSettings> LeafTable::AdoptSettings(
     std::string_view id, std::shared_ptr<const LeafSettings> settings, TimePoint now)
 {

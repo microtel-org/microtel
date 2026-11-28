@@ -18,6 +18,7 @@
 #include "sdk/leaf_time.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -126,19 +127,20 @@ private:
     [[nodiscard]] bool Identify(const IngestRequest& request,
                                 Payload& payload,
                                 IngestResult& result);
-    /// The leaf's settings, from the table or resolved (§4.3); the resolver
-    /// runs with no lock held. Null for a leaf `unknown_leaf = Reject`
-    /// refuses: its negative answer goes to `m_unknown`, not the table.
-    [[nodiscard]] std::shared_ptr<const LeafSettings> SettingsFor(std::string_view leaf_id,
-                                                                  LeafTable::TimePoint now);
+    /// The settings of a leaf the table has none for, resolved (§4.3); the
+    /// resolver runs with no lock held. Null for a leaf `unknown_leaf =
+    /// Reject` refuses: its negative answer goes to `m_unknown`, not the table.
+    [[nodiscard]] std::shared_ptr<const LeafSettings> UncachedSettings(std::string_view leaf_id,
+                                                                       LeafTable::TimePoint now);
     /// The static entry for @p leaf_id with the resolver's answer over it.
     [[nodiscard]] LeafSettings ResolveSettings(std::string_view leaf_id);
     /// The resolver's answer, or nullopt when there is no resolver or it
     /// threw anything but `std::bad_alloc`, which propagates.
     [[nodiscard]] std::optional<LeafConfig> AskResolver(std::string_view leaf_id) const;
-    /// The leaf's Resource for one ResourceSpans, from the table or resolved.
-    [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(
-        const Payload& payload, const std::vector<KeyValue>& declared);
+    /// The leaf's Resource for the payload's ResourceSpans @p index, from the
+    /// table or resolved; the first's was looked up by `Identify`.
+    [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(const Payload& payload,
+                                                              std::size_t index);
     /// How one ResourceSpans' timestamps become Unix times (§5); updates the
     /// boot-relative anchor, and sets @p fell_back on a sync-relative fallback.
     [[nodiscard]] TimeCorrection CorrectionFor(const Payload& payload,
