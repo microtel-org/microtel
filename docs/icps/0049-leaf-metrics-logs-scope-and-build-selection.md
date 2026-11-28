@@ -1,6 +1,7 @@
 # ICP 0049: Leaf metrics and logs — order, milestone and compile-time signal selection
 
 **Status:** Draft — 2026-11-27. Milestone "Leaf: metrics and logs (after v1.3)"; issues #542, #543.
+**Note, 2026-11-28:** [ICP 0051](0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb, so this ICP now plans on the leaf's two backends, `wire` and `upb`. Its flash figures were set for nanopb and need re-estimating for `wire`; they are left as they are until then.
 **Affected interfaces / docs:**
 - `docs/leaf-concentrator-design.md` §1.3 (signal order reversed), §1.1 (the one-file-per-backend rule widened), Scope
 - `docs/leaf-metrics-logs-design.md` (new; the design pass this ICP and [ICP 0050](0050-leaf-metrics-logs-wire-and-ingest.md) rest on)
@@ -43,7 +44,7 @@ Leaf metrics come before leaf logs, in a new unnumbered milestone worked on stra
 ## Migration
 
 - **Trace-only leaf users:** nothing. The defaults select today's leaf.
-- **Firmware that builds the leaf from a file list:** keep compiling every file under `leaf/src/` and the nanopb wrappers; the new files are empty unless their switch is on. `leaf/README.md` gives the updated list.
+- **Firmware that builds the leaf from a file list:** keep compiling every file under `leaf/src/`; the new files are empty unless their switch is on. `leaf/README.md` gives the updated list.
 - **Contributors:** a test or a CI job that builds the leaf names its profile. CI builds four profiles end to end and compiles every other combination ([design §6](../leaf-metrics-logs-design.md#6-test-plan)).
 
 ## Rationale & alternatives

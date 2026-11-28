@@ -4,6 +4,12 @@
 (experimental). The two checklist items left open at sign-off, §2 and §3.7,
 were closed during implementation (see "Items to verify"), and every ICP 0031
 ship gate is met (§7, "Ship gates").
+**Amended 2026-11-28** by [ICP 0051](icps/0051-leaf-wire-encoder-backend.md)
+Decision 7 (phase 2.8): nanopb is retired. The leaf has two backends, `wire`
+(the default) and `upb`, and byte identity is `wire == upb`. The sections on
+the current build, contract, tests and closure say so; the nanopb text left in
+§6.1, §9 and "Items to verify" is the record of v1.2 and v1.3, and §2.4 and
+§2.5 are reduced to a note. The v1.3.0 tag has the full nanopb design.
 **Issue:** #319.
 **Implements:** [ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md) (scope,
 backends, nanopb, decode-into-the-pipeline), with the release renumbered to
@@ -105,10 +111,10 @@ here:
 - C, not C++. No C++ runtime, no exceptions, no RTTI.
 - No threads, no batching policy, no retries, no TLS, no HTTP. The leaf
   produces bytes; the application sends them.
-- One public API for both backends. No `upb_*` or `pb_*` type or symbol in the
-  public header. Only one source file per backend includes that encoder's
-  headers.
-- The nanopb build must not need a heap.
+- One public API for both backends. No `upb_*` type or symbol in the public
+  header. Only `backend_upb.c` includes an encoder's headers; the wire backend
+  includes none.
+- The wire build must not need a heap.
 - Every allocation belongs to a buffer or arena the caller owns. Every
   resource has a paired init / free function.
 
@@ -172,7 +178,7 @@ The leaf never allocates. The caller provides three pieces of memory:
 | output buffer | the encoded bytes of one payload | per `microtel_leaf_encode` call |
 
 The upb backend also takes an optional **scratch** buffer for its arena
-(§2.2). The nanopb backend ignores it.
+(§2.2). The wire backend ignores it.
 
 **Opaque storage.** `microtel_leaf_t` is declared in the public header as a
 struct with a single private array member of fixed size. The caller can
@@ -312,7 +318,7 @@ typedef struct microtel_leaf_config
      * as the boot identity in boot-relative mode (§5.4). 0 if unavailable. */
     uint32_t boot_id;
 
-    /* upb backend only; ignored by nanopb. NULL means use the heap (§2.2). */
+    /* upb backend only; ignored by wire. NULL means use the heap (§2.2). */
     void *scratch;
     size_t scratch_size;
 } microtel_leaf_config_t;
@@ -523,11 +529,10 @@ wire contract between leaf and concentrator. The application's transport must
 preserve message boundaries: a UDP datagram does, a UART stream needs framing
 the application supplies (COBS or a length prefix). The leaf does not frame.
 
-The streaming form exists for the RAM budget. On nanopb it writes straight
-through a `pb_ostream_t` with a callback, so a Cortex-M0+ never holds the whole
-payload. On wire ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)) it hands
-`write` each field as it is produced, a header or a string per call, likewise
-without a payload buffer. On upb it encodes into the arena and then calls
+The streaming form exists for the RAM budget. On wire
+([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)) it hands `write` each
+field as it is produced, a header or a string per call, so a Cortex-M0+ never
+holds the whole payload. On upb it encodes into the arena and then calls
 `write` once, since upb cannot stream; the API is the same, only the memory
 profile differs. In buffer mode a backend never produces a partial payload;
 wire sizes the request before it writes, so on
@@ -551,9 +556,7 @@ leaf/
   src/leaf_core.c           config, record buffer, span building, clocks
   src/leaf_internal.h       the backend contract (§2.2); not installed
   src/backend_upb.c         the only file that includes upb headers
-  src/backend_nanopb.c      the only file that includes nanopb headers
   src/backend_wire.c        writes protobuf itself; no third-party header (ICP 0051)
-  nanopb/otlp_trace.options nanopb generator options (§2.4)
 ```
 
 `leaf.h` is valid C11 and valid C++ (it carries `extern "C"` guards), so the
@@ -562,9 +565,8 @@ concentrator's tests and the end-to-end test can include it.
 **Symbols.** Every external symbol the leaf defines starts with
 `microtel_leaf_`; every macro with `MICROTEL_LEAF_`. Internal cross-file
 functions use `microtel_leaf_internal_` so that `symbol-scan` can tell them
-from API. Vendored code is renamed: `microtel_upb_*` (already, ICP 0020) and
-`microtel_pb_*` (§2.5). The leaf's `symbol-scan` pass (§7.6) fails on any other
-global.
+from API. Vendored upb is renamed `microtel_upb_*` (ICP 0020). The leaf's
+`symbol-scan` pass (§7.6) fails on any other global.
 
 *Alternative considered:* a short prefix such as `mtl_`. It reads better in
 C, but it is not obviously microtel's, and the project already committed to
@@ -600,7 +602,7 @@ header says so in its opening comment. v2.0 makes it stable (roadmap v2.0).
 | Option | Values | Default | Meaning |
 |---|---|---|---|
 | `MICROTEL_BUILD_LEAF` | ON / OFF | OFF | build `microtel_leaf`, exported as `microtel::leaf` (ICP 0031 Decision 3) |
-| `MICROTEL_LEAF_ENCODER` | `nanopb` / `upb` / `wire` | `nanopb` (§6.1) | which backend `microtel::leaf` is built with |
+| `MICROTEL_LEAF_ENCODER` | `wire` / `upb` | `wire` (§6.1) | which backend `microtel::leaf` is built with |
 
 - `leaf/CMakeLists.txt` works both as a subdirectory of the main project and
   as a standalone project (`cmake -S leaf`). The standalone form needs only a
@@ -613,23 +615,20 @@ header says so in its opening comment. v2.0 makes it stable (roadmap v2.0).
   its own copy. A process that links both `microtel::microtel` and a upb leaf
   (the end-to-end test, or a Linux gateway that is also a leaf) therefore gets
   one copy of upb, not two conflicting ones.
-- The nanopb backend links a new `microtel_nanopb` archive (runtime encoder
-  only; `pb_decode.c` is not compiled) and a `microtel_nanopb_gen` archive of
-  the generated trace descriptors.
 - The wire backend ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)) links
-  neither: the archive is `leaf_core.c` and `backend_wire.c`, and its closure is
-  libc's `memcpy`. It is the third value in phase 2.7, beside nanopb, which
-  stays the default; phase 2.8 makes `wire` the default and retires nanopb
-  (ICP 0051 Decision 7).
+  nothing: the archive is `leaf_core.c` and `backend_wire.c`, and its closure
+  is libc's `memcpy`.
+- `MICROTEL_LEAF_ENCODER=nanopb` is a configure error that names `wire` as the
+  replacement (ICP 0051 Decision 7). nanopb was the default backend in v1.2
+  and v1.3; phase 2.8 removed it.
 - `microtel::leaf` is never a dependency of `microtel::microtel` (ICP 0031
   Decision 3).
 
 A backend is compiled into `leaf_core.c` through a macro,
 `MICROTEL_LEAF_BACKEND_ENCODE`, that names the backend's entry point. The
 entry points have different names (`microtel_leaf_internal_encode_upb`,
-`microtel_leaf_internal_encode_nanopb`, `microtel_leaf_internal_encode_wire`),
-so a test-only build can link all three into one binary and compare them
-(§7.2). Shipped builds contain one.
+`microtel_leaf_internal_encode_wire`), so a test-only build can link both into
+one binary and compare them (§7.2). Shipped builds contain one.
 
 ### 2.2 The backend contract
 
@@ -648,7 +647,7 @@ typedef struct microtel_leaf_internal_batch
 
 /* Cursor iteration over the record buffer: no array of span pointers has to
  * be materialised, and a cursor can be restarted as often as a backend likes
- * (nanopb runs its callbacks twice). */
+ * (wire walks the batch once to size it and again to write it). */
 int microtel_leaf_internal_next_resource_attr(const microtel_leaf_internal_batch *,
                                               microtel_leaf_internal_cursor *,
                                               microtel_leaf_kv_t *);
@@ -665,12 +664,8 @@ typedef struct microtel_leaf_internal_sink
     void *write_ctx;
 } microtel_leaf_internal_sink;
 
-/* One signature for every entry point; nanopb and wire ignore scratch. */
+/* One signature for every entry point; wire ignores scratch. */
 microtel_leaf_status_t microtel_leaf_internal_encode_upb(
-    const microtel_leaf_internal_batch *batch, const microtel_leaf_internal_sink *sink,
-    void *scratch, size_t scratch_size, size_t *written);
-
-microtel_leaf_status_t microtel_leaf_internal_encode_nanopb(
     const microtel_leaf_internal_batch *batch, const microtel_leaf_internal_sink *sink,
     void *scratch, size_t scratch_size, size_t *written);
 
@@ -700,13 +695,6 @@ initial block stores the allocator tagged with a "has initial block" bit
 `upb_malloc(NULL, …)` (`arena.c:273-274`), a NULL dereference once the scratch
 is exhausted. A refusing allocator gives the behaviour this section intends.
 
-**nanopb backend.** Encodes with `pb_encode` over the generated descriptors,
-using `FT_CALLBACK` for every string and repeated field so that no generated
-struct carries a fixed-size array (§2.4). The callbacks read directly from the
-record buffer. nanopb sizes a submessage by running its callbacks once with a
-sizing stream and again to write, so the callbacks must be pure functions of
-the batch; they are.
-
 **wire backend.** Writes the request straight to protobuf wire bytes, with no
 descriptors and no encoder runtime ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)).
 The message shape is fixed, so it is two flat families of functions, one per
@@ -722,33 +710,30 @@ are assembled a byte at a time, so no access is unaligned on ARMv6-M.
 
 ### 2.3 Byte identity
 
-ICP 0031 requires the backends to produce the same bytes for the same input,
-and ICP 0051 Decision 2 extends that to the third, `wire`: every comparison is
-three-way, `wire == nanopb == upb`. Protobuf does not define a canonical
+ICP 0031 requires the backends to produce the same bytes for the same input:
+every comparison is `wire == upb` (ICP 0051 Decisions 2 and 7; until phase 2.8
+it was three-way, with nanopb). Protobuf does not define a canonical
 encoding, so this holds only if every backend follows the same rules. The
 rules, enforced by the core and checked by the tests in §7.2:
 
 1. **Field order.** Fields are written in ascending field-number order. upb
    serialises in field-number order for messages without unknown fields or
-   extensions (it encodes backwards, from the last field), and nanopb writes
-   fields in descriptor order, which the generator sorts by tag. *Verified for
+   extensions (it encodes backwards, from the last field). *Verified for
    upb v29.4:* `encode_message` walks the MiniTable's field array from last to
    first into a back-to-front buffer (`third_party/upb/upb/wire/encode.c:600-610`),
    and the generated arrays are sorted by field number (for example
    `gen/opentelemetry/proto/trace/v1/trace.upb_minitable.c:102-119`); unknown
    fields and extensions come first (`encode.c:567-598`) but the leaf sets
    neither. `protoc --decode_raw` on the golden vectors shows ascending order.
-   The nanopb claim was verified when vendoring (see "Items to verify"). The
-   wire backend writes each message's fields in field-number order by
+   The wire backend writes each message's fields in field-number order by
    construction.
 2. **Presence.** proto3 scalars and strings equal to their default (0, false,
    empty) are omitted, except an `AnyValue` member: it is a `oneof`, so it is
    written even when it is 0, false or empty (upb tests the oneof case, not the
    value: `encode.c:500-504`). Submessages are present exactly when the core says so:
    `ResourceSpans.resource` and `ScopeSpans.scope` always; `Span.status` only
-   when its code is not UNSET or its message is non-empty. On nanopb this is the
-   generated `has_` flag; on upb it is whether the submessage was created; on
-   wire it is whether the field is written.
+   when its code is not UNSET or its message is non-empty. On upb this is
+   whether the submessage was created; on wire, whether the field is written.
 3. **Repeated order.** Spans in end order; attributes in first-set order (an
    overwrite keeps the position); events in add order.
 4. **Values.** Timestamps are `fixed64`; `double` values are written from
@@ -757,90 +742,22 @@ rules, enforced by the core and checked by the tests in §7.2:
 5. **One Resource, one scope.** Exactly one `ResourceSpans` and one
    `ScopeSpans` per payload. `schema_url` fields are never set.
 6. **`AnyValue`.** Only the four scalar alternatives in §1.5 are emitted.
-   nanopb's handling of callback fields inside a `oneof` is the part most
-   likely to be awkward. *Verify:* whether the pinned nanopb supports
-   `FT_CALLBACK` members in a `oneof`. If it does not, the nanopb backend writes
-   `KeyValue` with a hand-written callback that emits the tag and value through
-   `pb_encode_tag` / `pb_encode_string` / `pb_encode_varint` /
-   `pb_encode_fixed64`. That is about fifty lines and is probably smaller than
-   the descriptor anyway.
 
 ### 2.4 Generated code under `gen/`
 
-**Decision.** nanopb output goes in a sibling tree, so the upb tree and its
-`regen-check` job are unchanged:
-
-```
-gen/
-  opentelemetry/...            existing upb output, untouched
-  nanopb/opentelemetry/proto/
-    common/v1/common.pb.{c,h}
-    resource/v1/resource.pb.{c,h}
-    trace/v1/trace.pb.{c,h}
-    collector/trace/v1/trace_service.pb.{c,h}
-```
-
-Only the four trace-path protos are generated for nanopb; metrics and logs
-are not needed (§1.3). The generator options live in
-`leaf/nanopb/otlp_trace.options`. They are microtel's own file, so they do not
-belong in `proto/`, which holds only the vendored upstream schema. The key
-options:
-
-- every `string`, `bytes` and `repeated` field: `type:FT_CALLBACK`, except the
-  ids below
-- `trace_id`: `max_size:16 fixed_length:true`; `span_id`:
-  `max_size:8 fixed_length:true` (static, since they have a fixed size and are
-  always present)
-- `parent_span_id`: `max_size:8`, *without* `fixed_length`. A root span has no
-  parent, and nanopb always encodes a proto3 `fixed_length` bytes field
-  (`pb_check_proto3_default_value` in `pb_encode.c` never treats one as
-  default), so a root span would carry eight zero bytes where upb writes
-  nothing, breaking §2.3 rule 2. A static bytes array with a size is omitted
-  when the size is 0. (Found when vendoring; the first draft had
-  `fixed_length` here.)
-- no `FT_POINTER` anywhere, so `PB_ENABLE_MALLOC` is never defined
-
-Compile definitions for the nanopb archive: `PB_NO_ERRMSG` (saves the error
-strings) and no `PB_BUFFER_ONLY` (the streaming encode needs callback
-streams). `PB_WITHOUT_64BIT` cannot be used, because OTLP timestamps are
-`fixed64`.
+The leaf generates nothing of its own. The upb backend uses the upb output
+under `gen/opentelemetry/`, which the runtime shares, and the wire backend
+needs no generated code. In v1.2 and v1.3 the nanopb backend had a sibling
+tree, `gen/nanopb/`, generated with options in `leaf/nanopb/`; both went with
+the backend in phase 2.8 (ICP 0051 Decision 7).
 
 ### 2.5 Regeneration and renaming
 
-**Regen script.** `ci/scripts/regen-protos.sh` gains a `--nanopb-generator
-PATH` argument. When it is given, the script also runs `nanopb_generator.py`
-(through `protoc` with the nanopb plugin) over the four trace protos with the
-options file and writes to `gen/nanopb/`. When it is absent, the script
-behaves as today, so existing developer invocations keep working. The
-`regen-check` CI job installs the pinned nanopb generator (a Python package
-plus the protoc it already has) and passes the flag, so a diff under
-`gen/nanopb/` fails CI the same way `gen/opentelemetry/` does. The generator is
-a developer-time tool only (ICP 0031 Decision 4).
-
-**nanopb pin.** Vendored under `third_party/nanopb/` at a pinned 0.4.x
-release: the runtime sources `pb.h`, `pb_common.{c,h}`, `pb_encode.{c,h}`, its
-`LICENSE.txt` (zlib), and a `README.md` pin table in the same form as
-`third_party/upb/README.md`. The generator is not vendored; the regen script
-documents the exact version to install. The pinned release is
-`nanopb-0.4.9.2`; its generator is run from that git tag, since PyPI stops at
-0.4.9.1 (`third_party/nanopb/README.md`).
-
-**Renaming.** `third_party/nanopb/microtel_pb_rename.h` is force-included
-(`-include`) into every nanopb and generated-nanopb translation unit, exactly
-as `microtel_upb_rename.h` is for upb (ICP 0020 Decision 4). It maps each
-global the runtime defines (`pb_encode`, `pb_encode_tag`, `pb_ostream_from_buffer`,
-`pb_field_iter_begin` and the rest) to `microtel_pb_<name>`. The list is
-produced from `nm` over the unrenamed archive and committed, with the recipe in
-the header's comment.
-
-**Generated descriptors are renamed too.** nanopb's generated
-`opentelemetry_proto_*_msg` descriptors are global symbols. Unlike upb's
-generated names, which CLAUDE.md rule 13 leaves unchanged, these are likely to
-collide: a firmware that already generates OTLP with its own nanopb is exactly
-this leaf's audience. The rename header therefore also maps them to
-`microtel_pb_opentelemetry_proto_*`. This is within ICP 0031 Decision 4
-("its globally visible symbols get a `microtel_pb_` prefix"), and was
-decided at review because it differs from the upb precedent (§9, decision 9).
+`ci/scripts/regen-protos.sh` regenerates the upb output only, and the
+`regen-check` CI job checks it. Vendored upb is renamed as for the runtime
+(ICP 0020 Decision 4). The nanopb generator step, the vendored
+`third_party/nanopb/` and its `microtel_pb_*` rename header were removed in
+phase 2.8; the v1.3.0 tag has their design.
 
 ---
 
@@ -1304,8 +1221,8 @@ concatenation.
 **If v1.2 scope has to be cut,** cut the boot-relative time mode (§5.4), the
 only one that needs per-leaf state at the concentrator, rather than
 aggregation or streaming encode. Aggregation is what makes the concentrator
-usable at fleet scale, and streaming encode is what fits the nanopb leaf into
-its RAM budget (§9, decision 10).
+usable at fleet scale, and streaming encode is what fits a microcontroller
+leaf into its RAM budget (§9, decision 10).
 
 ### 3.7 Size limits
 
@@ -1830,8 +1747,8 @@ explains the two choices; and upb, as the backend with the longer history in
 the project.
 
 *Superseded in phase 2.8* ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)
-Decision 7): once the `wire` backend meets its Cortex-M0+ targets, it becomes
-the default and nanopb is removed. Until then the default stays `nanopb`.
+Decision 7): the default is `wire`, and nanopb is removed. `wire` met the flash
+target and the stack fallback of ICP 0051 Decision 3 (§7.6).
 
 ### 6.2 `MICROTEL_WITH_CONCENTRATOR`
 
@@ -1899,14 +1816,14 @@ the ICP requires.
 | 2. ingest fuzz target in the standing fuzz job | `leaf_ingest_fuzz` and `otlp_trace_decoder_fuzz` in `fuzz.yml` and `corpus-check` (§7.3) |
 | 3. end to end, leaf → in-memory transport → concentrator → real collector, both protocols | `tests/conformance/leaf/`, in the `conformance` job (§7.5) |
 | 4. footprints measured and published, Cortex-M CI job on every PR | the `leaf-footprint` job and [`bench-results/leaf-footprint.md`](bench-results/leaf-footprint.md) (§7.6) |
-| 5. gate 3 once per backend | `conformance_leaf_nanopb_test`, `conformance_leaf_upb_test` and, since ICP 0051, `conformance_leaf_wire_test` (§7.5) |
+| 5. gate 3 once per backend | `conformance_leaf_upb_test` and `conformance_leaf_wire_test` (§7.5); `conformance_leaf_nanopb_test` until phase 2.8 |
 | 6. example over UDP or a pipe | `examples/leaf/` (§7.7) |
 
 ### 7.1 Leaf unit tests (every backend)
 
 GoogleTest on the host, calling the C API through `leaf.h`. One test binary per
-backend (`microtel_leaf_upb_test`, `microtel_leaf_nanopb_test`,
-`microtel_leaf_wire_test`) from one test source. Coverage:
+backend (`microtel_leaf_upb_test`, `microtel_leaf_wire_test`) from one test
+source. Coverage:
 
 - init / free: every invalid config field, too-small buffer, `struct_size`
   older and newer than the library, use after free.
@@ -1955,13 +1872,14 @@ backend (`microtel_leaf_upb_test`, `microtel_leaf_nanopb_test`,
 - **Differential.** A test-only library, `microtel_leaf_dual`, links every
   backend (they have distinct entry-point names, §2.1). A fuzz target,
   `leaf_backend_diff_fuzz`, reads its input as a program of builder calls,
-  encodes the result with upb, nanopb and wire, and asserts identical statuses,
+  encodes the result with upb and wire, and asserts identical statuses,
   sizes and bytes and a successful decode by `IOtlpTraceDecoder`. It runs in
   the standing fuzz job with a corpus seeded from the golden vectors;
   `microtel_leaf_backend_diff_test` runs the golden vectors and 2,000 fixed
-  programs through the same three-way check on every PR, and also calls the
-  three entry points directly on a hand-built batch with an empty Resource,
-  which the public API cannot produce.
+  programs through the same check on every PR, and also calls both entry
+  points directly on a hand-built batch with an empty Resource, which the
+  public API cannot produce. Until phase 2.8 every comparison also included
+  nanopb.
 - The wire test suite (`tests/wire/`) lists the golden vectors so that
   "byte-for-byte comparison is part of the wire test suite" (ICP 0031
   Decision 3) is literally true.
@@ -2029,8 +1947,8 @@ the existing fake span processor and fake exporter:
 `tests/integration/leaf/leaf_e2e_test.cpp`: a leaf built with the backend
 under test → an in-memory byte queue standing in for the transport →
 `LeafReceiver::Ingest` → a Provider exporting to a real collector. The matrix
-is {upb, nanopb} × {OTLP/HTTP, OTLP/gRPC}, four runs (six since ICP 0051 added
-`wire`). The collector writes with
+is {upb, wire} × {OTLP/HTTP, OTLP/gRPC}, four runs (nanopb was the second
+backend until phase 2.8). The collector writes with
 its file exporter; the test asserts on the written spans: ids, names,
 attributes, events, status, the merged Resource with no `microtel.leaf.*` keys,
 and timestamps corrected per mode within a tolerance. Each run drives **several
@@ -2045,8 +1963,7 @@ otel-collector container.
 tier rather than `tests/integration/`, since that tier is the one that talks to
 a real collector (public headers only, `ci/scripts/conformance.sh`), and so in
 the per-PR `conformance` job rather than the weekly `interop.yml`. One source
-builds `conformance_leaf_nanopb_test`, `conformance_leaf_upb_test` and
-`conformance_leaf_wire_test`; each runs
+builds `conformance_leaf_upb_test` and `conformance_leaf_wire_test`; each runs
 every test over OTLP/HTTP (TLS, because of #166) and OTLP/gRPC. The collector
 gets a fifth receiver, `otlp/leaf`, whose pipeline has no batch processor and
 its own file exporter, so one output line is one request the collector
@@ -2057,8 +1974,8 @@ rather than within a tolerance: concentrator-stamped, sync-relative, and
 boot-relative including a low outlier that must not move the anchor. A
 truncated payload is checked as `Malformed`, counted in `LeafReceiverStats`
 and `leaf_payload_malformed`, and absent from the collector's output. Each
-binary also checks it runs the backend it names: nanopb and wire stream a
-payload in many `write` calls, upb in one.
+binary also checks it runs the backend it names: wire streams a payload in
+many `write` calls, upb in one.
 
 ### 7.6 Footprint and closure (gate 4)
 
@@ -2079,14 +1996,14 @@ payload in many `write` calls, upb in one.
 - **Published numbers.** Each release records both backends' figures in
   `docs/bench-results/leaf-footprint.md`, and the roadmap §6 table points at
   it.
-- **Closure scan.** `symbol-scan.sh` gains a leaf pass over `libmicrotel_leaf.a`
+- **Closure scan.** `symbol-scan.sh` has a leaf pass over `libmicrotel_leaf.a`
   and its backend archives. It fails on any C++ runtime symbol (`_Z*`,
-  `__cxa_*`, `__gxx_personality_*`), any unprefixed `pb_*` / `upb_*` /
-  `utf8_range_*` global, any global outside the `microtel_` prefix, and, for
-  the nanopb build, any **undefined** reference to `malloc`, `calloc`,
-  `realloc` or `free`. That last check is the mechanical form of "the nanopb
-  leaf needs no heap". The existing passes gain a check that no non-leaf
-  archive references `pb_*` or `microtel_pb_*` (ICP 0031 Decision 4).
+  `__cxa_*`, `__gxx_personality_*`), any unprefixed `upb_*` / `utf8_range_*`
+  global, any global outside the `microtel_` prefix, and, for the wire build,
+  any **undefined** reference to `malloc`, `calloc`, `realloc` or `free`. That
+  last check is the mechanical form of "the wire leaf needs no heap". Until
+  phase 2.8 it applied to the nanopb build, and two more passes kept nanopb
+  symbols renamed and inside the leaf (ICP 0031 Decision 4).
 
 *Implemented* as one `leaf-footprint` job with three cells, `cortex-m0plus`
 and `cortex-m4` (nanopb, `arm-none-eabi-gcc` with newlib-nano) and `aarch64`
@@ -2113,7 +2030,10 @@ nanopb's 3,552 (816 measured under QEMU). That misses ICP 0051's 512-byte
 target: the core's own frames on the encode path exceed it before any backend
 frame is counted (608 bytes: `encode_to` 40, `encode_with` 344 and the span
 cursor's `next_span` 136 and `get_slot` 88), so the ICP's fallback applies,
-at least 2,500 bytes below nanopb, and is met by 2,744.
+at least 2,500 bytes below nanopb, and is met by 2,744. On that result phase
+2.8 made `wire` the default and removed nanopb (ICP 0051 Decision 7): the
+footprint job has six cells, wire and upb on each target, the `leaf-target`
+runners are wire and upb, and the no-heap check applies to the wire leaf.
 
 ### 7.7 Example (gate 6)
 
@@ -2229,7 +2149,8 @@ review. Each is reflected in the section it names.
 
 1. **Default leaf backend: nanopb** (§6.1). The default should fit the
    targets the leaf exists for, and byte identity makes the choice invisible
-   to the concentrator.
+   to the concentrator. *Superseded by ICP 0051 Decision 7: the default is
+   `wire`, on the same reasoning.*
 2. **Public type name: `LeafReceiver`** (§3.1). It names what exists; a general
    `Receiver` abstraction waits until a second receiver does.
 3. **Three distinct `DropReason`s** (§3.3). Malformed firmware, mis-sized
@@ -2255,9 +2176,10 @@ review. Each is reflected in the section it names.
    a time mode goes first.
 9. **nanopb's generated descriptors are renamed** (§2.5). A firmware that
    generates OTLP with its own nanopb is exactly this leaf's audience, so the
-   collision is likely, unlike upb's.
-10. **Streaming encode stays** (§1.8). Without it the nanopb leaf holds the
-    payload twice in RAM and does not fit the 2 KB budget.
+   collision is likely, unlike upb's. *Moot since phase 2.8: the leaf no
+   longer contains nanopb.*
+10. **Streaming encode stays** (§1.8). Without it a microcontroller leaf holds
+    the payload twice in RAM and does not fit the 2 KB budget.
 11. **C11** (§1.2). `_Static_assert` is what makes the opaque-storage and size
     guards checkable, and every relevant embedded toolchain accepts C11.
 
@@ -2272,7 +2194,8 @@ sources:
   output order (§2.3): **confirmed**. The decoded-to-wire memory ratio behind
   the arena factor (§3.7) was measured when the decoder landed: 4 was too
   small, and the cap is now 16 × `max_payload_bytes` + 16 KiB.
-- nanopb: **checked against 0.4.9.2 when vendoring.** Descriptor field order
+- nanopb (removed in phase 2.8; kept as the record of v1.2 and v1.3):
+  **checked against 0.4.9.2 when vendoring.** Descriptor field order
   is tag order: the generator sorts the field list by tag whatever
   `sort_by_tag` says (`nanopb_generator.py`, "Field descriptor array must be
   sorted by tag number"), and `pb_encode` walks it in that order.
@@ -2284,7 +2207,7 @@ sources:
   times per encode. The rename list is in `third_party/nanopb/microtel_pb_rename.h`.
   `nanopb_encode_test` checks the first three against golden bytes. One
   assumption was wrong: `fixed_length` on `parent_span_id` (§2.4, now fixed).
-- nanopb backend (`leaf/src/backend_nanopb.c`): byte identity (§2.3)
+- nanopb backend (`leaf/src/backend_nanopb.c`, removed in phase 2.8): byte identity (§2.3)
   **confirmed**. All 13 golden vectors encode byte for byte as upb wrote them,
   with no change to the core, the options file or the vectors, and
   `leaf_backend_diff_fuzz` (§7.2) finds no difference. Three points the

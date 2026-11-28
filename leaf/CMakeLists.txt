@@ -6,19 +6,17 @@
 #
 # Works two ways:
 #
-#   - standalone:   cmake -S leaf -B build-leaf [-DMICROTEL_LEAF_ENCODER=upb|wire]
+#   - standalone:   cmake -S leaf -B build-leaf [-DMICROTEL_LEAF_ENCODER=wire|upb]
 #     Needs only a C compiler. Never enables CXX and never looks for nghttp2,
 #     OpenSSL or zlib, so a cross toolchain with no C++ runtime can build it.
-#   - in-tree:      cmake -S . -DMICROTEL_BUILD_LEAF=ON [-DMICROTEL_LEAF_ENCODER=upb|wire]
+#   - in-tree:      cmake -S . -DMICROTEL_BUILD_LEAF=ON [-DMICROTEL_LEAF_ENCODER=wire|upb]
 #     The top-level project adds this directory. `microtel_leaf` is exported
 #     as `microtel::leaf` and is never a dependency of `microtel::microtel`.
 #
 # The upb backend links the project's own microtel_upb_gen / microtel_upb_runtime
 # / microtel_utf8_range archives rather than compiling a second copy, so a process
-# that links both the runtime and a upb leaf gets one upb. The nanopb backend
-# (the default) links microtel_nanopb_gen / microtel_nanopb, which are built
-# for the leaf alone (ICP 0031 Decision 4). The wire backend writes protobuf
-# itself and links nothing but libc (ICP 0051).
+# that links both the runtime and a upb leaf gets one upb. The wire backend
+# (the default) writes protobuf itself and links nothing but libc (ICP 0051).
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -37,13 +35,19 @@ else()
 endif()
 
 # In-tree the top-level CMakeLists defines (and validates) this option; the
-# definition here only takes effect standalone. Same default: nanopb (§6.1).
-set(MICROTEL_LEAF_ENCODER "nanopb" CACHE STRING "Leaf encoder backend: nanopb, upb or wire")
-set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS nanopb upb wire)
+# definition here only takes effect standalone. Same default: wire (§6.1).
+set(MICROTEL_LEAF_ENCODER "wire" CACHE STRING "Leaf encoder backend: wire or upb")
+set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS wire upb)
 
-if(NOT MICROTEL_LEAF_ENCODER MATCHES "^(upb|nanopb|wire)$")
+# nanopb was retired in v1.4 (ICP 0051 Decision 7); wire writes the same bytes.
+if(MICROTEL_LEAF_ENCODER STREQUAL "nanopb")
     message(FATAL_ERROR
-        "MICROTEL_LEAF_ENCODER='${MICROTEL_LEAF_ENCODER}' invalid; expected nanopb, upb or wire")
+        "MICROTEL_LEAF_ENCODER=nanopb was removed (ICP 0051 Decision 7): "
+        "use MICROTEL_LEAF_ENCODER=wire, which encodes the same bytes")
+endif()
+if(NOT MICROTEL_LEAF_ENCODER MATCHES "^(wire|upb)$")
+    message(FATAL_ERROR
+        "MICROTEL_LEAF_ENCODER='${MICROTEL_LEAF_ENCODER}' invalid; expected wire or upb")
 endif()
 
 # In-tree, the test-only libraries below are built when the test tree or the
@@ -64,20 +68,15 @@ if(MICROTEL_LEAF_ENCODER STREQUAL "upb" AND NOT TARGET microtel_upb_gen)
     add_subdirectory(../third_party/upb ${CMAKE_CURRENT_BINARY_DIR}/upb)
     add_subdirectory(../gen ${CMAKE_CURRENT_BINARY_DIR}/gen)
 endif()
-if(MICROTEL_LEAF_ENCODER STREQUAL "nanopb" AND NOT TARGET microtel_nanopb_gen)
-    add_subdirectory(../third_party/nanopb ${CMAKE_CURRENT_BINARY_DIR}/nanopb)
-    add_subdirectory(../gen/nanopb ${CMAKE_CURRENT_BINARY_DIR}/gen_nanopb)
-endif()
 
 # Only backend_upb.c includes upb headers; it needs the rename header forced in
-# so it calls the renamed runtime (ICP 0020 Decision 4). The nanopb rename
-# header reaches backend_nanopb.c through microtel_nanopb's PUBLIC options.
+# so it calls the renamed runtime (ICP 0020 Decision 4).
 if(TARGET microtel_upb_gen)
     set_source_files_properties(src/backend_upb.c PROPERTIES
         COMPILE_OPTIONS "-include;${MICROTEL_UPB_RENAME_HEADER}")
 endif()
 
-# microtel_leaf_add_library(<name> <upb|nanopb|wire|dual> [extra sources...])
+# microtel_leaf_add_library(<name> <wire|upb|dual> [extra sources...])
 #
 # One leaf archive: the core plus one backend, named to leaf_core.c through
 # MICROTEL_LEAF_BACKEND_ENCODE (§2.1). `dual` is the test-only form that links
@@ -87,9 +86,6 @@ function(microtel_leaf_add_library name backend)
     set(sources src/leaf_core.c ${ARGN})
     if(backend STREQUAL "upb" OR backend STREQUAL "dual")
         list(APPEND sources src/backend_upb.c)
-    endif()
-    if(backend STREQUAL "nanopb" OR backend STREQUAL "dual")
-        list(APPEND sources src/backend_nanopb.c)
     endif()
     if(backend STREQUAL "wire" OR backend STREQUAL "dual")
         list(APPEND sources src/backend_wire.c)
@@ -123,9 +119,6 @@ function(microtel_leaf_add_library name backend)
     if(backend STREQUAL "upb" OR backend STREQUAL "dual")
         target_link_libraries(${name} PRIVATE microtel_upb_gen)
     endif()
-    if(backend STREQUAL "nanopb" OR backend STREQUAL "dual")
-        target_link_libraries(${name} PRIVATE microtel_nanopb_gen)
-    endif()
 endfunction()
 
 microtel_leaf_add_library(microtel_leaf ${MICROTEL_LEAF_ENCODER})
@@ -134,7 +127,7 @@ microtel_leaf_add_library(microtel_leaf ${MICROTEL_LEAF_ENCODER})
 # not built with, so each backend gets its own test binary from one test source
 # (tests/unit/leaf/), and microtel_leaf_dual for the differential comparison.
 if(MICROTEL_LEAF_TEST_LIBS)
-    foreach(backend upb nanopb wire)
+    foreach(backend wire upb)
         if(NOT backend STREQUAL MICROTEL_LEAF_ENCODER)
             microtel_leaf_add_library(microtel_leaf_${backend} ${backend})
         endif()
@@ -163,11 +156,8 @@ if(MICROTEL_LEAF_STANDALONE)
     if(MICROTEL_LEAF_ENCODER STREQUAL "upb")
         install(TARGETS microtel_leaf microtel_upb_gen microtel_upb_runtime microtel_utf8_range
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    elseif(MICROTEL_LEAF_ENCODER STREQUAL "wire")
-        install(TARGETS microtel_leaf ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
     else()
-        install(TARGETS microtel_leaf microtel_nanopb_gen microtel_nanopb
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        install(TARGETS microtel_leaf ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
     endif()
     install(FILES include/microtel/leaf.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/microtel)

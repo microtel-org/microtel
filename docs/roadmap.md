@@ -166,7 +166,7 @@ Python bindings are **not** part of v1.0. They ship post-v1.0 as **M18**, coveri
 **Leaf / concentrator (experimental).** Moved from v2.0. *(Done, experimental: [`docs/leaf-concentrator-design.md`](leaf-concentrator-design.md) describes what shipped. The C leaf with both backends, the ingest path, the `[concentrator]` configuration and the three time modes are in, and the ICP's ship gates are met: fuzzed ingest, a collector end-to-end test per backend and protocol, published footprints with a Cortex-M CI job ([`docs/bench-results/leaf-footprint.md`](bench-results/leaf-footprint.md)), and [`examples/leaf/`](../examples/leaf/).)*
 
 - **microtel-leaf**, a pure-C library for constrained embedded systems. No threading, no batching, no retries, no TLS, no HTTP. Encodes OTLP messages and hands the bytes to an application-supplied transport.
-- **Two encoder backends from the first release, three since [ICP 0051](icps/0051-leaf-wire-encoder-backend.md)**, chosen at build time with `MICROTEL_LEAF_ENCODER=nanopb|upb|wire`. upb covers Linux-on-ARM, OpenWrt-class and Cortex-A/R targets (`< 30 KB` flash target); nanopb covers Cortex-M (`< 15 KB` flash target); `wire` writes protobuf directly, with no encoder runtime, for Cortex-M (`< 7,500` bytes of flash on Cortex-M0+). Same leaf API and identical OTLP bytes from all three. nanopb is vendored, renamed to `microtel_pb_*`, and linked into the leaf only; phase 2.8 retires it and makes `wire` the default, leaving `wire` for microcontrollers and upb for Linux-class boards.
+- **Two encoder backends**, chosen at build time with `MICROTEL_LEAF_ENCODER=wire|upb`. `wire` (the default, [ICP 0051](icps/0051-leaf-wire-encoder-backend.md)) writes protobuf directly, with no encoder runtime, for Cortex-M (`< 7,500` bytes of flash on Cortex-M0+); upb covers Linux-on-ARM, OpenWrt-class and Cortex-A/R targets (`< 30 KB` flash target). Same leaf API and identical OTLP bytes from both. Through v1.3 the microcontroller backend was a vendored, renamed nanopb (`< 15 KB` flash target); phase 2.8 of ICP 0051 replaced it with `wire`, so the leaf links nothing but libc.
 - **Concentrator role** in main microtel: the application hands it leaf payloads through an ingest call; it decodes them, enriches with Resource attributes from config (`device-id → service.*`), runs the standard sampling / batching / export pipeline, and ships to the upstream collector over OTLP/HTTP or OTLP/gRPC. No inbound socket.
 - **Time handling:** three modes — concentrator-stamped, sync-relative, boot-relative — configurable per leaf in the concentrator's config.
 - **Late Resource enrichment** and the **Receiver abstraction** arrive as new public API, marked experimental.
@@ -294,7 +294,7 @@ Then implementation:
 **Status:** not started.
 
 - **Static memory pools throughout** the leaf. No malloc anywhere.
-- **Documented RAM/flash budgets** per leaf configuration, now **gated in CI**: **< 15 KB flash, < 2 KB RAM** for a minimal trace-only nanopb leaf on Cortex-M0+. (The nanopb backend itself moved to v1.3, per [ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md).)
+- **Documented RAM/flash budgets** per leaf configuration, now **gated in CI**: **< 15 KB flash, < 2 KB RAM** for a minimal trace-only microcontroller leaf on Cortex-M0+. (The microcontroller backend itself moved to v1.3, per [ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md), and is `wire` since [ICP 0051](icps/0051-leaf-wire-encoder-backend.md), whose own target is < 7,500 bytes.)
 - **Concrete reference ports:** STM32 HAL, Zephyr, FreeRTOS examples in `examples/leaf/`. Not formal RTOS integrations — examples.
 
 **Anti-goals in v2.1:** still no formal RTOS integrations as part of microtel core.
@@ -384,13 +384,13 @@ The v1.0 footprint targets in [`docs/bench-spec.md`](bench-spec.md) §14.5 are s
 |---|---|---|---|
 | v1.0 | < 800 KB stretch | < 1.5 MB stretch | < 3 MB stretch |
 | v1.1 | unchanged | + sugar (header-only-ish) | + spdlog |
-| v1.2 | + leaf (experimental): upb < 30 KB / nanopb < 15 KB flash targets | + logs SDK, + concentrator ingest | leaf closure: upb or nanopb, plus libc |
+| v1.2 | + leaf (experimental): upb < 30 KB / nanopb < 15 KB flash targets (wire < 7,500 bytes replaces nanopb, ICP 0051) | + logs SDK, + concentrator ingest | leaf closure: upb or nanopb, plus libc (wire: libc only) |
 | v1.3 | unchanged | + metrics SDK | unchanged |
 | v1.4 | + control plane (separate so) | unchanged | + ctl binary |
 | v1.5 | unchanged | + extension surface | + auto-instr packages (separate) |
 | v1.6 | refined | refined | + nghttp3 (optional) |
 | v2.0 | leaf API stable | unchanged | unchanged |
-| v2.1 | nanopb leaf: < 15 KB flash, gated | unchanged | unchanged |
+| v2.1 | microcontroller (wire) leaf: < 15 KB flash, gated | unchanged | unchanged |
 | v3.0 | TBD | TBD (full conformance) | TBD |
 
 **The overarching size discipline:** every minor release publishes its full footprint matrix as part of release notes. Regressions versus the previous release require a documented justification or a fix.

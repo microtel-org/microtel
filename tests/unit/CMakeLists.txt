@@ -78,15 +78,20 @@ if(MICROTEL_USE_SPDLOG OR MICROTEL_BUILD_GLOG_BRIDGE OR MICROTEL_BUILD_LOG4CXX_B
     add_subdirectory(adapters)
 endif()
 
-# v1.2 — vendored nanopb runtime + generated OTLP trace descriptors, built with
-# the leaf (MICROTEL_BUILD_LEAF=ON): for a nanopb leaf, and for the leaf tests,
-# which run on both backends.
-if(TARGET microtel_nanopb_gen)
-    add_subdirectory(nanopb)
-endif()
-
 # v1.2 — the leaf C library (docs/leaf-concentrator-design.md §7.1), only when
 # the top-level build enables it. Mirrors leaf/.
 if(TARGET microtel_leaf)
     add_subdirectory(leaf)
+
+    # The retired nanopb backend is a configure error that names its
+    # replacement (ICP 0051 Decision 7, Migration). Configures the standalone
+    # leaf, which needs only the C compiler this build already found.
+    add_test(NAME microtel_leaf_encoder_nanopb_rejected
+        COMMAND ${CMAKE_COMMAND} -E env CC=${CMAKE_C_COMPILER}
+                ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR}/leaf
+                -B ${CMAKE_CURRENT_BINARY_DIR}/leaf_encoder_nanopb_rejected
+                -DMICROTEL_LEAF_ENCODER=nanopb)
+    set_tests_properties(microtel_leaf_encoder_nanopb_rejected PROPERTIES
+        LABELS "unit"
+        PASS_REGULAR_EXPRESSION "MICROTEL_LEAF_ENCODER=nanopb.*removed.*MICROTEL_LEAF_ENCODER=wire")
 endif()

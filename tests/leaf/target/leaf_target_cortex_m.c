@@ -11,7 +11,7 @@
  * No heap is set up for the runner itself. The linker script (cortex_m.ld)
  * provides `end` for newlib's _sbrk only because the upb backend with no
  * scratch buffer, which the golden vectors use, allocates its arena (design
- * §2.2); the nanopb runner never calls it.
+ * §2.2); the wire runner never calls it.
  */
 
 #include "leaf_target_platform.h"

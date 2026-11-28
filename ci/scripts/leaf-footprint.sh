@@ -9,36 +9,33 @@
 # stack of every public entry point (ci/scripts/leaf-stack.py, from the call
 # graph GCC writes with -fcallgraph-info=su) to stdout and, in CI, to the job
 # summary, then runs symbol-scan over the installed archives with the target's
-# nm: no C++ runtime, every global prefixed, and for nanopb and wire no heap
-# allocator.
+# nm: no C++ runtime, every global prefixed, and for wire no heap allocator.
 #
-# Usage:  ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb|wire] [work-dir]
+# Usage:  ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [wire|upb] [work-dir]
 #
 #   cortex-m0plus, cortex-m4   arm-none-eabi-gcc with newlib-nano (apt
 #                              gcc-arm-none-eabi libnewlib-arm-none-eabi);
-#                              nanopb by default
+#                              wire by default
 #   aarch64                    aarch64-linux-gnu-gcc (apt gcc-aarch64-linux-gnu);
 #                              upb by default
 #
 # Every backend builds for every target, so they can be compared on the same
 # one (issue #351). The upb probe gets a caller-owned encode scratch.
 #
-# The flash figures are targets, not gates (< 15 KB nanopb, < 30 KB upb,
-# < 7,500 bytes wire per ICP 0051 Decision 3; v2.1 makes the nanopb one a
-# gate): the script prints OVER or UNDER and fails only if the build, the link,
-# the stack analysis or the closure scan fails.
+# The flash figures are targets, not gates (< 7,500 bytes wire per ICP 0051
+# Decision 3, < 30 KB upb): the script prints OVER or UNDER and fails only if
+# the build, the link, the stack analysis or the closure scan fails.
 set -euo pipefail
 
-TARGET="${1:?usage: leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb|wire] [work-dir]}"
+TARGET="${1:?usage: leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [wire|upb] [work-dir]}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-readonly NANOPB_TARGET_BYTES=$((15 * 1024))
 readonly UPB_TARGET_BYTES=$((30 * 1024))
 readonly WIRE_TARGET_BYTES=7500
 
 case "$TARGET" in
     cortex-m0plus | cortex-m4)
-        ENCODER="${2:-nanopb}"
+        ENCODER="${2:-wire}"
         PREFIX=arm-none-eabi
         TOOLCHAIN="${REPO_ROOT}/cmake/toolchains/arm-none-eabi.cmake"
         EXTRA_CONFIG=(-DMICROTEL_LEAF_CPU="$TARGET")
@@ -61,10 +58,6 @@ case "$TARGET" in
 esac
 
 case "$ENCODER" in
-    nanopb)
-        LIBS=(-lmicrotel_leaf -lmicrotel_nanopb_gen -lmicrotel_nanopb)
-        TARGET_BYTES=$NANOPB_TARGET_BYTES
-        ;;
     upb)
         # The upb backend encodes in an arena; give it caller-owned scratch.
         ARCH_FLAGS+=(-DPROBE_WITH_SCRATCH)

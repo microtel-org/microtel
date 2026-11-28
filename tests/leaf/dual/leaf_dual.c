@@ -25,10 +25,6 @@ microtel_leaf_status_t microtel_leaf_internal_encode_dual(const microtel_leaf_in
                                                           size_t scratch_size,
                                                           size_t* written)
 {
-    if (s_backend == MICROTEL_LEAF_DUAL_NANOPB)
-    {
-        return microtel_leaf_internal_encode_nanopb(batch, sink, scratch, scratch_size, written);
-    }
     if (s_backend == MICROTEL_LEAF_DUAL_WIRE)
     {
         return microtel_leaf_internal_encode_wire(batch, sink, scratch, scratch_size, written);

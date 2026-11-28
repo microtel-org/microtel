@@ -61,10 +61,10 @@ constexpr unsigned kSplitMixShift3 = 31;
 
 // One leaf per backend, in this order; the first is the reference the others
 // are compared with.
-constexpr std::size_t kSides = 3;
-constexpr std::array<microtel_leaf_dual_backend, kSides> kBackends = {
-    MICROTEL_LEAF_DUAL_UPB, MICROTEL_LEAF_DUAL_NANOPB, MICROTEL_LEAF_DUAL_WIRE};
-constexpr std::array<const char*, kSides> kBackendNames = {"upb", "nanopb", "wire"};
+constexpr std::size_t kSides = 2;
+constexpr std::array<microtel_leaf_dual_backend, kSides> kBackends = {MICROTEL_LEAF_DUAL_UPB,
+                                                                      MICROTEL_LEAF_DUAL_WIRE};
+constexpr std::array<const char*, kSides> kBackendNames = {"upb", "wire"};
 
 constexpr std::array<const char*, 6> kKeys = {
     "k", "http.method", "temp.c", "flag", "count", "unicode.ké"};

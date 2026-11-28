@@ -9,7 +9,7 @@
 #                                       microtel-X.Y.Z/ top-level directory
 #   dist/microtel-X.Y.Z.tar.gz.sha512   `sha512sum` output for it
 #
-# microtel has no submodules: upb, utf8_range, nanopb, tl::expected and the
+# microtel has no submodules: upb, utf8_range, tl::expected and the
 # generated protos are committed, so `git archive` alone is complete. Paths
 # marked export-ignore in .gitattributes (ci/, .github/, dotfiles) are left
 # out, as they are from GitHub's own tag archives.

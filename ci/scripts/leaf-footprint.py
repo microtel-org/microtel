@@ -9,10 +9,10 @@ ICP 0031 gate 4). The image is examples/leaf/size_probe.c linked with
 sums them per leaf archive and per section kind, and prints a Markdown report
 with one clear line against the flash target.
 
-The targets are not gates in v1.2 (ICP 0031: < 15 KB nanopb, < 30 KB upb;
-ICP 0051: < 7,500 bytes wire; v2.1 makes the nanopb one a gate), so the exit status is 0 whether the leaf
-is over or under. It is 1 only when the map holds no leaf section at all,
-which means the probe was not linked against the leaf.
+The targets are not gates (ICP 0051: < 7,500 bytes wire; ICP 0031: < 30 KB
+upb), so the exit status is 0 whether the leaf is over or under. It is 1 only
+when the map holds no leaf section at all, which means the probe was not
+linked against the leaf.
 
 Usage: leaf-footprint.py <map> <label> <target-bytes>
 """
@@ -25,8 +25,6 @@ from collections import defaultdict
 # core and one backend, told apart by object name (see part_of).
 PARTS = {
     "libmicrotel_leaf.a": "leaf core",
-    "libmicrotel_nanopb.a": "nanopb runtime",
-    "libmicrotel_nanopb_gen.a": "nanopb descriptors",
     "libmicrotel_upb_runtime.a": "upb runtime",
     "libmicrotel_upb_gen.a": "upb mini-tables",
     "libmicrotel_utf8_range.a": "utf8_range",

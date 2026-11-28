@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The microtel Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Dependency-closure gate. Two passes over every shipped microtel artifact:
+# Dependency-closure gate. Four passes over every shipped microtel artifact:
 #
 #   1. FORBIDDEN — no artifact defines or references a symbol from gRPC, abseil,
 #      or the protobuf C++ runtime.
@@ -13,21 +13,7 @@
 #      symbol. The glog and log4cxx bridges (issue #304) are header-only and
 #      compile in the consumer's build; a shipped archive that referenced
 #      either library would make it a link requirement for every consumer.
-#
-# and two nanopb passes (ICP 0031 Decision 4, docs/leaf-concentrator-design.md
-# §2.5 and §7.6). nanopb belongs to the leaf alone, so the passes split the
-# artifacts by name: leaf archives are `libmicrotel_leaf*.a` and
-# `libmicrotel_nanopb*.a`, everything else is non-leaf.
-#
-#   4. NANOPB OUTSIDE THE LEAF — no non-leaf artifact defines or references a
-#      nanopb symbol, renamed (`microtel_pb_*`) or not.
-#   5. UNPREFIXED NANOPB — no leaf artifact defines or references a nanopb
-#      global, or a generated nanopb descriptor, under its upstream name. They
-#      ship renamed by third_party/nanopb/microtel_pb_rename.h.
-#
-# and one toml++ pass:
-#
-#   6. UNDEFINED TOML — no artifact has an undefined toml:: reference. microtel
+#   4. UNDEFINED TOML — no artifact has an undefined toml:: reference. microtel
 #      compiles toml++ header-only (TOML_HEADER_ONLY=1) whether it was fetched
 #      or found with MICROTEL_USE_SYSTEM_DEPS, so the toml++ code it uses is
 #      inside libmicrotel_config.a. An undefined reference means the build
@@ -49,8 +35,8 @@
 #
 # --leaf-build adds the leaf archives of a build tree configured with
 # MICROTEL_BUILD_LEAF=ON to a --prefix scan, and fails if it finds none. The
-# leaf archives are not installed yet, so without it a --prefix scan never sees
-# nanopb. The build-dir form finds them in its own sweep.
+# leaf archives are not installed yet, so without it a --prefix scan never
+# runs the leaf pass. The build-dir form finds them in its own sweep.
 #
 # --prefix is the form CI uses. ICP 0020 Decision 5: once `cmake --install`
 # exists, "shipped" means the install tree, and a gate that scans the build tree
@@ -149,27 +135,8 @@ UNPREFIXED_VENDORED_PATTERN='^(_?upb_|_?kUpb_|kWyhashSalt$|UPB_linkarr|utf8_rang
 # reference them — only the header-only bridges, compiled by the consumer, do.
 # `google::protobuf::` also matches here; it is already reported by pass 1.
 LOG_BRIDGE_PATTERN='^(google::|gflags::|fL[BIS]::|log4cxx::)'
-# nanopb's descriptors for the generated OTLP messages: `<message>_msg` and the
-# `_field_info` / `_submsg_info` tables PB_BIND emits beside it. The suffix is
-# what separates them from upb's generated names, which also start with
-# `opentelemetry_proto_` (`..._proto_upb_file_layout`) and are legal anywhere.
-NANOPB_DESCRIPTOR='opentelemetry_proto_[A-Za-z0-9_]+_(msg|field_info|submsg_info)$'
-
-# Pass 4, non-leaf artifacts: any nanopb symbol at all, renamed or not. A
-# renamed runtime symbol starts `microtel_pb_`, and so does a renamed
-# descriptor (`microtel_pb_opentelemetry_proto_..._msg`).
-NANOPB_ANY_PATTERN="^((microtel_)?_?pb_|${NANOPB_DESCRIPTOR})"
-
-# Pass 5, leaf artifacts: nanopb under its upstream name. Anything this matches
-# escaped third_party/nanopb/microtel_pb_rename.h; regenerate that header (its
-# comment has the recipe) rather than widening this pattern.
-UNPREFIXED_NANOPB_PATTERN="^(_?pb_|${NANOPB_DESCRIPTOR})"
-
-# Pass 6: toml++ symbols, demangled and anchored, undefined only.
+# Pass 4: toml++ symbols, demangled and anchored, undefined only.
 TOML_PATTERN='^toml::'
-
-# Leaf archives, by basename. Only these may carry nanopb.
-LEAF_ARCHIVE_PATTERN='^libmicrotel_(leaf|nanopb)[A-Za-z0-9_]*\.a$'
 
 # This pass looks at *externally visible* symbols only (`nm -g`: `T`/`D`/`R`/`B`,
 # weak `W`/`V`, and undefined `U`). That is precisely the collision surface —
@@ -217,8 +184,7 @@ fi
 # for the same reason an empty scan does.
 if [[ -n "$LEAF_BUILD" ]]; then
     mapfile -t LEAF_ARTIFACTS < <(
-        find "$LEAF_BUILD" -type f \( -name "libmicrotel_leaf*.a" -o -name "libmicrotel_nanopb*.a" \) \
-            2>/dev/null | sort
+        find "$LEAF_BUILD" -type f -name "libmicrotel_leaf*.a" 2>/dev/null | sort
     )
     if [[ ${#LEAF_ARTIFACTS[@]} -eq 0 ]]; then
         echo "symbol-scan: no leaf archives found under '$LEAF_BUILD'" >&2
@@ -273,30 +239,26 @@ symbols_of() {
 #     (§1.9). Only defined symbols count: its undefined references are to libc
 #     and to the renamed upb archives, which the passes above already cover.
 #
-#   - a nanopb or wire leaf needs no heap: when libmicrotel_leaf.a is built
-#     with the nanopb backend (it defines microtel_leaf_internal_encode_nanopb)
-#     or the wire backend (microtel_leaf_internal_encode_wire, ICP 0051
-#     Decision 3), neither it nor the nanopb archives may reference an
-#     allocator. This is the mechanical form of §7.6's "the nanopb leaf needs
-#     no heap". A upb leaf does reference malloc: upb falls back to the heap
-#     when no scratch buffer is configured (§2.2).
+#   - a wire leaf needs no heap: when libmicrotel_leaf.a is built with the
+#     wire backend (it defines microtel_leaf_internal_encode_wire, ICP 0051
+#     Decision 3), it may not reference an allocator. This is the mechanical
+#     form of §7.6's "the wire leaf needs no heap". A upb leaf does reference
+#     malloc: upb falls back to the heap when no scratch buffer is configured
+#     (§2.2).
 #
 # The generated upb archive keeps its unprefixed `opentelemetry_*` names, as
 # CLAUDE.md rule 13 allows, so the prefix check applies to the leaf's own
 # archive only.
 LEAF_ARCHIVE_NAME='libmicrotel_leaf.a'
-LEAF_C_ARCHIVES_PATTERN='/libmicrotel_(leaf|upb_runtime|upb_gen|utf8_range|nanopb|nanopb_gen)\.a$'
+LEAF_C_ARCHIVES_PATTERN='/libmicrotel_(leaf|upb_runtime|upb_gen|utf8_range)\.a$'
 CXX_RUNTIME_PATTERN='^(_Z|__cxa_|__gxx_personality)'
 LEAF_PREFIX_PATTERN='^microtel_leaf_'
-NO_HEAP_LEAF_MARKER='^microtel_leaf_internal_encode_(nanopb|wire)$'
-NANOPB_LEAF_CLOSURE_PATTERN='/libmicrotel_(leaf|nanopb|nanopb_gen)\.a$'
+NO_HEAP_LEAF_MARKER='^microtel_leaf_internal_encode_wire$'
 HEAP_PATTERN='^(malloc|calloc|realloc|free|aligned_alloc|posix_memalign)$'
 
 forbidden_violations=0
 unprefixed_violations=0
 bridge_violations=0
-nanopb_outside_leaf_violations=0
-nanopb_unprefixed_violations=0
 leaf_violations=0
 toml_violations=0
 
@@ -333,30 +295,6 @@ for artifact in "${ARTIFACTS[@]}"; do
         toml_violations=$((toml_violations + 1))
     fi
 
-    # Globals only, as for upb: a file-local nanopb helper is not a collision.
-    if [[ "$(basename "$artifact")" =~ $LEAF_ARCHIVE_PATTERN ]]; then
-        hits=$(
-            symbols_of "$artifact" "${NM_VENDORED_FLAGS[@]}" \
-                | grep -E "$UNPREFIXED_NANOPB_PATTERN" \
-                | sort -u || true
-        )
-        if [[ -n "$hits" ]]; then
-            echo "symbol-scan: UNPREFIXED nanopb symbols in $artifact" >&2
-            echo "$hits" | sed 's/^/    /' >&2
-            nanopb_unprefixed_violations=$((nanopb_unprefixed_violations + 1))
-        fi
-    else
-        hits=$(
-            symbols_of "$artifact" "${NM_VENDORED_FLAGS[@]}" \
-                | grep -E "$NANOPB_ANY_PATTERN" \
-                | sort -u || true
-        )
-        if [[ -n "$hits" ]]; then
-            echo "symbol-scan: nanopb symbols in non-leaf artifact $artifact" >&2
-            echo "$hits" | sed 's/^/    /' >&2
-            nanopb_outside_leaf_violations=$((nanopb_outside_leaf_violations + 1))
-        fi
-    fi
 done
 
 leaf_present=0
@@ -378,7 +316,7 @@ if [[ $leaf_present -eq 1 ]]; then
         if [[ ! "$artifact" =~ $LEAF_C_ARCHIVES_PATTERN ]]; then
             continue
         fi
-        if [[ $heap_free_leaf -eq 1 && "$artifact" =~ $NANOPB_LEAF_CLOSURE_PATTERN ]]; then
+        if [[ $heap_free_leaf -eq 1 && "$(basename "$artifact")" == "$LEAF_ARCHIVE_NAME" ]]; then
             hits=$(symbols_of "$artifact" -A -u | grep -E "$HEAP_PATTERN" | sort -u || true)
             if [[ -n "$hits" ]]; then
                 echo "symbol-scan: heap allocator referenced by heap-free leaf archive $artifact" >&2
@@ -433,22 +371,8 @@ if [[ $leaf_violations -ne 0 ]]; then
     echo >&2
     echo "symbol-scan: $leaf_violations leaf check(s) failed. The leaf and its C archives" >&2
     echo "symbol-scan: carry no C++ runtime, every leaf global starts with microtel_leaf_," >&2
-    echo "symbol-scan: and a nanopb leaf references no heap allocator — see" >&2
+    echo "symbol-scan: and a wire leaf references no heap allocator — see" >&2
     echo "symbol-scan: docs/leaf-concentrator-design.md §1.9, §7.6." >&2
-fi
-
-if [[ $nanopb_outside_leaf_violations -ne 0 ]]; then
-    echo >&2
-    echo "symbol-scan: $nanopb_outside_leaf_violations non-leaf artifact(s) reference nanopb." >&2
-    echo "symbol-scan: nanopb is a dependency of the leaf only — see ICP 0031 Decision 4." >&2
-fi
-
-if [[ $nanopb_unprefixed_violations -ne 0 ]]; then
-    echo >&2
-    echo "symbol-scan: $nanopb_unprefixed_violations leaf artifact(s) ship nanopb symbols under" >&2
-    echo "symbol-scan: their upstream names. Every nanopb global and generated descriptor" >&2
-    echo "symbol-scan: must carry the microtel_pb_ prefix — see ICP 0031 Decision 4 and the" >&2
-    echo "symbol-scan: regeneration recipe in third_party/nanopb/microtel_pb_rename.h." >&2
 fi
 
 if [[ $toml_violations -ne 0 ]]; then
@@ -459,7 +383,6 @@ if [[ $toml_violations -ne 0 ]]; then
 fi
 
 total_violations=$((forbidden_violations + unprefixed_violations + bridge_violations))
-total_violations=$((total_violations + nanopb_outside_leaf_violations + nanopb_unprefixed_violations))
 total_violations=$((total_violations + leaf_violations + toml_violations))
 if [[ $total_violations -ne 0 ]]; then
     exit 1
@@ -468,7 +391,6 @@ fi
 echo "symbol-scan: clean — no gRPC, abseil, or protobuf-cpp symbols"
 echo "symbol-scan: clean — no unprefixed vendored upb/utf8_range symbols"
 echo "symbol-scan: clean — no glog, gflags or log4cxx symbols"
-echo "symbol-scan: clean — no nanopb outside the leaf, none unprefixed inside it"
 echo "symbol-scan: clean — no undefined toml++ symbols"
 if [[ $INSTRUMENTED -eq 1 ]]; then
     echo "symbol-scan: leaf pass skipped — instrumented build tree"
@@ -477,5 +399,5 @@ if [[ $leaf_present -eq 1 ]]; then
     echo "symbol-scan: clean — leaf closure has no C++ runtime; leaf globals are prefixed"
 fi
 if [[ $heap_free_leaf -eq 1 ]]; then
-    echo "symbol-scan: clean — the nanopb or wire leaf references no heap allocator"
+    echo "symbol-scan: clean — the wire leaf references no heap allocator"
 fi

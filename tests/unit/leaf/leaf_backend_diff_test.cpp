@@ -1,7 +1,7 @@
 // Copyright (c) 2026 The microtel Authors.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Byte identity between the upb, nanopb and wire backends in one binary
+// Byte identity between the upb and wire backends in one binary
 // (docs/leaf-concentrator-design.md §7.2), through microtel_leaf_dual. The
 // deterministic half of tests/fuzz/leaf_backend_diff_fuzz.cpp: every golden
 // vector, and a fixed set of pseudo-random builder programs, so the
@@ -76,10 +76,9 @@ using Backend = microtel_leaf_status_t (*)(const microtel_leaf_internal_batch*,
                                            std::size_t,
                                            std::size_t*);
 
-constexpr std::array<Backend, 3> kBackends = {&microtel_leaf_internal_encode_upb,
-                                              &microtel_leaf_internal_encode_nanopb,
+constexpr std::array<Backend, 2> kBackends = {&microtel_leaf_internal_encode_upb,
                                               &microtel_leaf_internal_encode_wire};
-constexpr std::array<const char*, 3> kBackendNames = {"upb", "nanopb", "wire"};
+constexpr std::array<const char*, 2> kBackendNames = {"upb", "wire"};
 constexpr std::size_t kRecordBytes = 1024;
 constexpr std::size_t kOutBytes = 64;
 

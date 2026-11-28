@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * BBC micro:bit (nRF51822, Cortex-M0) as QEMU models it (-M microbit):
- * 256 KiB flash at 0, 16 KiB SRAM at 0x20000000. The nanopb runner only, so
- * no heap.
+ * 256 KiB flash at 0, 16 KiB SRAM at 0x20000000. The wire runner only, so no
+ * heap.
  */
 
 MEMORY
