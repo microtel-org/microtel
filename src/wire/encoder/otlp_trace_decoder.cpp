@@ -59,6 +59,11 @@ using UpbRequest = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequ
 constexpr std::int32_t kMaxOtlpKind = 5;
 // OTLP StatusCode is UNSET = 0, OK = 1, ERROR = 2, as microtel's is.
 constexpr std::int32_t kMaxOtlpStatus = 2;
+// upb's string views point into the payload rather than at copies in the
+// arena. Safe because the payload outlives the call and every view is copied
+// into a std::string or an id before `Decode` returns; nothing upb-derived
+// leaves it.
+constexpr auto kDecodeOptions = static_cast<std::uint32_t>(kUpb_DecodeOption_AliasString);
 
 // ---------------------------------------------------------------------------
 // The per-call arena, over an allocator that counts and caps
@@ -521,7 +526,7 @@ Expected<std::vector<internal::DecodedResourceSpans>, internal::DecodeFailure> D
                    UPB_UPCAST(req),
                    &opentelemetry__proto__collector__trace__v1__ExportTraceServiceRequest_msg_init,
                    nullptr,
-                   static_cast<int>(upb_DecodeOptions_MaxDepth(limits.max_depth)),
+                   static_cast<int>(upb_DecodeOptions_MaxDepth(limits.max_depth) | kDecodeOptions),
                    arena.Get());
     if (status != kUpb_DecodeStatus_Ok)
     {
