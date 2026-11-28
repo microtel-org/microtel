@@ -2228,17 +2228,21 @@ TEST_F(LeafNanopbTest, Encode_BufferOneShort_ReportsExactSize)
 class LeafWireTest : public LeafTest
 {
 protected:
+    // A span with an attribute and an event.
+    void SpanWithEvent()
+    {
+        const microtel_leaf_span_t s = Start("span");
+        const auto kv = StrKv("key", "value");
+        ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &kv), MICROTEL_LEAF_OK);
+        ASSERT_EQ(microtel_leaf_span_add_event(&m_leaf, s, "ev", 2, &kv, 1), MICROTEL_LEAF_OK);
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    }
+
     // Two spans with an attribute and an event, and one with a status.
     void BuildBatch()
     {
-        for (int i = 0; i < 2; ++i)
-        {
-            const microtel_leaf_span_t s = Start("span");
-            const auto kv = StrKv("key", "value");
-            ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &kv), MICROTEL_LEAF_OK);
-            ASSERT_EQ(microtel_leaf_span_add_event(&m_leaf, s, "ev", 2, &kv, 1), MICROTEL_LEAF_OK);
-            ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
-        }
+        SpanWithEvent();
+        SpanWithEvent();
         const microtel_leaf_span_t s = Start("status");
         ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, s, MICROTEL_LEAF_STATUS_ERROR, "bad", 3),
                   MICROTEL_LEAF_OK);
