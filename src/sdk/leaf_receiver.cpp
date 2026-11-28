@@ -95,19 +95,22 @@ constexpr std::size_t kArenaFloor = std::size_t{16} * 1024U;
 /// a positive `microtel.leaf.dropped_*`, the only report of drops that reset
 /// on encode. An undeclared ResourceSpans has no reserved key, so for a full
 /// node this is "at least one span".
-[[nodiscard]] bool CarriesSpansOrDrops(
-    const std::vector<internal::DecodedResourceSpans>& decoded) noexcept
+/// @p infos is index-aligned with @p decoded.
+[[nodiscard]] bool CarriesSpansOrDrops(const std::vector<internal::DecodedResourceSpans>& decoded,
+                                       const std::vector<LeafWireInfo>& infos) noexcept
 {
-    return std::ranges::any_of(
-        decoded,
-        [](const internal::DecodedResourceSpans& rs)
+    for (std::size_t i = 0; i < decoded.size(); ++i)
+    {
+        const LeafWireInfo& info = infos[i];
+        if (NonNegative(info.dropped_spans) + NonNegative(info.dropped_items) > 0 ||
+            std::ranges::any_of(decoded[i].scopes,
+                                [](const internal::DecodedScopeSpans& scope)
+                                { return !scope.spans.empty(); }))
         {
-            const LeafWireInfo info = ReadWireInfo(rs.resource);
-            return NonNegative(info.dropped_spans) + NonNegative(info.dropped_items) > 0 ||
-                   std::ranges::any_of(rs.scopes,
-                                       [](const internal::DecodedScopeSpans& scope)
-                                       { return !scope.spans.empty(); });
-        });
+            return true;
+        }
+    }
+    return false;
 }
 
 /// @p d in nanoseconds, saturated rather than overflowing for durations
@@ -125,11 +128,16 @@ constexpr std::size_t kArenaFloor = std::size_t{16} * 1024U;
 struct SdkLeafReceiver::Payload
 {
     std::vector<internal::DecodedResourceSpans> decoded;
+    std::vector<LeafWireInfo> infos;  ///< index-aligned with `decoded`; read once
     std::vector<LeafTimeMode> modes;  ///< index-aligned with `decoded`
     std::string leaf_id;
     std::shared_ptr<const LeafSettings> settings;  ///< set by `Identify`
-    std::int64_t received = 0;                     ///< `R`, Unix nanoseconds (§5.1)
-    LeafTable::TimePoint now;                      ///< for the leaf table
+    /// The first ResourceSpans' declared-Resource hash and, if the table had
+    /// it, its Resource: looked up by `Identify` with the settings.
+    std::uint64_t first_hash = 0;
+    std::shared_ptr<const Resource> first_resource;
+    std::int64_t received = 0;  ///< `R`, Unix nanoseconds (§5.1)
+    LeafTable::TimePoint now;   ///< for the leaf table
 };
 
 SdkLeafReceiver::SdkLeafReceiver(LeafReceiverOptions options, LeafReceiverDeps deps)
@@ -181,9 +189,12 @@ void SdkLeafReceiver::IngestOrThrow(const IngestRequest& request, IngestResult& 
 {
     // R is read once, at the start of the call (§5.1).
     Payload payload{.decoded = {},
+                    .infos = {},
                     .modes = {},
                     .leaf_id = {},
                     .settings = nullptr,
+                    .first_hash = 0,
+                    .first_resource = nullptr,
                     .received = ReceivedNs(request),
                     .now = SteadyNow()};
     if (!Admit(request, payload, result) || !Identify(request, payload, result))
@@ -231,11 +242,14 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
 
     // All or nothing (§3.4): every ResourceSpans must carry a valid wire
     // header, or none (a full node's, checked against its config by
-    // Identify), and valid spans, or none of the payload is taken.
+    // Identify), and valid spans, or none of the payload is taken. Each
+    // header is read once here and kept for Enqueue.
+    payload.infos.reserve(payload.decoded.size());
     payload.modes.reserve(payload.decoded.size());
     for (const auto& rs : payload.decoded)
     {
-        const auto mode = CheckWireInfo(ReadWireInfo(rs.resource));
+        const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rs.resource));
+        const auto mode = CheckWireInfo(info);
         if (!mode.has_value() || !SpansValid(rs))
         {
             break;
@@ -243,7 +257,7 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
         payload.modes.push_back(*mode);
     }
     if (payload.decoded.empty() || payload.modes.size() != payload.decoded.size() ||
-        !CarriesSpansOrDrops(payload.decoded))
+        !CarriesSpansOrDrops(payload.decoded, payload.infos))
     {
         result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
         return false;
@@ -260,7 +274,14 @@ bool SdkLeafReceiver::Identify(const IngestRequest& request, Payload& payload, I
         return false;
     }
 
-    payload.settings = SettingsFor(payload.leaf_id, payload.now);
+    // One acquisition of the table's lock for a leaf it has seen: the
+    // settings and the first ResourceSpans' Resource together. Both are
+    // plain reads, so nothing is called with the lock held (§3.5).
+    payload.first_hash = HashDeclaredResource(payload.decoded.front().resource);
+    LeafHit hit = m_table.Lookup(payload.leaf_id, payload.first_hash, payload.now);
+    payload.first_resource = std::move(hit.resource);
+    payload.settings = hit.settings != nullptr ? std::move(hit.settings)
+                                               : UncachedSettings(payload.leaf_id, payload.now);
     if (payload.settings == nullptr)
     {
         result = Reject(IngestStatus::UnknownLeaf, DropReason::LeafUnknown);
@@ -345,13 +366,9 @@ void SdkLeafReceiver::CountIdConflict(const IngestRequest& request, const Payloa
     }
 }
 
-std::shared_ptr<const LeafSettings> SdkLeafReceiver::SettingsFor(std::string_view leaf_id,
-                                                                 LeafTable::TimePoint now)
+std::shared_ptr<const LeafSettings> SdkLeafReceiver::UncachedSettings(std::string_view leaf_id,
+                                                                      LeafTable::TimePoint now)
 {
-    if (auto cached = m_table.Settings(leaf_id, now); cached != nullptr)
-    {
-        return cached;
-    }
     const bool rejects = m_options.unknown_leaf == UnknownLeafPolicy::Reject;
     if (rejects && m_unknown.Contains(leaf_id, now))
     {
@@ -431,10 +448,14 @@ std::optional<LeafConfig> SdkLeafReceiver::AskResolver(std::string_view leaf_id)
 }
 
 std::shared_ptr<const Resource> SdkLeafReceiver::ResourceFor(const Payload& payload,
-                                                             const std::vector<KeyValue>& declared)
+                                                             std::size_t index)
 {
-    const std::uint64_t hash = HashDeclaredResource(declared);
-    if (auto cached = m_table.Find(payload.leaf_id, hash, payload.now); cached != nullptr)
+    const std::vector<KeyValue>& declared = payload.decoded[index].resource;
+    const bool first = index == 0;
+    const std::uint64_t hash = first ? payload.first_hash : HashDeclaredResource(declared);
+    if (auto cached =
+            first ? payload.first_resource : m_table.Find(payload.leaf_id, hash, payload.now);
+        cached != nullptr)
     {
         return cached;
     }
@@ -511,7 +532,7 @@ void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
     for (std::size_t i = 0; i < payload.decoded.size(); ++i)
     {
         auto& rs = payload.decoded[i];
-        const LeafWireInfo info = ReadWireInfo(rs.resource);
+        const LeafWireInfo& info = payload.infos[i];
         m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_spans) +
                                                      NonNegative(info.dropped_items),
                                                  std::memory_order_relaxed);
@@ -521,7 +542,7 @@ void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
 
         const TimeCorrection correction =
             CorrectionFor(payload, payload.modes.at(i), info, fell_back);
-        EnqueueResourceSpans(ResourceFor(payload, rs.resource), correction, rs, result);
+        EnqueueResourceSpans(ResourceFor(payload, i), correction, rs, result);
     }
     if (fell_back)
     {

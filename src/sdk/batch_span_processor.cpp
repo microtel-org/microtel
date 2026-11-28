@@ -9,9 +9,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -72,6 +75,108 @@ constexpr std::size_t kScalarValueBytes = 8;
     }
     return total;
 }
+
+/// Up to this many groups, a drained record finds its group by a scan; past
+/// it, through a hash map. An in-process drain has one group per scope, rarely
+/// more than a few, and a scan of a handful of pointers beats hashing two
+/// strings. A concentrator's has one per leaf in the drain, about fifty at the
+/// default batch size and ten spans per payload, where the scan was
+/// O(records x groups).
+constexpr std::size_t kScanGroupLimit = 8;
+
+/// What a drained record is grouped by (ICP 0023, design §3.6). The scope
+/// strings are borrowed from the batch.
+struct GroupKey
+{
+    const Resource* resource = nullptr;
+    std::string_view name;
+    std::string_view version;
+
+    [[nodiscard]] bool operator==(const GroupKey&) const noexcept = default;
+};
+
+struct GroupKeyHash
+{
+    [[nodiscard]] std::size_t operator()(const GroupKey& key) const noexcept
+    {
+        // boost::hash_combine's mix: the golden-ratio constant and two shifts.
+        constexpr auto kGolden = static_cast<std::size_t>(0x9e3779b97f4a7c15ULL);
+        constexpr unsigned kLeft = 6;
+        constexpr unsigned kRight = 2;
+        std::size_t h = std::hash<const Resource*>{}(key.resource);
+        for (const std::string_view s : {key.name, key.version})
+        {
+            h ^= std::hash<std::string_view>{}(s) + kGolden + (h << kLeft) + (h >> kRight);
+        }
+        return h;
+    }
+};
+
+/// @brief The group of each record of one drain, in first-seen order.
+///
+/// A scan while there are at most `kScanGroupLimit` groups, then a hash map.
+/// Kept per worker thread and cleared between drains, so a concentrator's
+/// map reuses its buckets rather than allocating them for every drain.
+class GroupIndex
+{
+public:
+    /// @brief The index of @p key's group, adding it as the next group if it
+    ///        is new; a new group's index is the previous group count.
+    /// @throws std::bad_alloc if the index cannot grow.
+    [[nodiscard]] std::size_t FindOrAdd(const GroupKey& key)
+    {
+        // A group's records tend to arrive together (one leaf payload's
+        // spans, a burst from one scope), so the last record's group is
+        // tried first.
+        if (m_last < m_keys.size() && m_keys[m_last] == key)
+        {
+            return m_last;
+        }
+        m_last = m_keys.size() > kScanGroupLimit ? FindOrAddHashed(key) : FindOrAddScanned(key);
+        return m_last;
+    }
+
+    /// @brief Forget every key, keeping the storage.
+    void Clear() noexcept
+    {
+        m_keys.clear();
+        m_map.clear();
+        m_last = 0;
+    }
+
+private:
+    [[nodiscard]] std::size_t FindOrAddScanned(const GroupKey& key)
+    {
+        if (const auto it = std::ranges::find(m_keys, key); it != m_keys.end())
+        {
+            return static_cast<std::size_t>(std::distance(m_keys.begin(), it));
+        }
+        m_keys.push_back(key);
+        if (m_keys.size() > kScanGroupLimit)
+        {
+            // Past the limit: every key so far goes into the map.
+            for (std::size_t i = 0; i < m_keys.size(); ++i)
+            {
+                m_map.emplace(m_keys[i], i);
+            }
+        }
+        return m_keys.size() - 1;
+    }
+
+    [[nodiscard]] std::size_t FindOrAddHashed(const GroupKey& key)
+    {
+        const auto [it, added] = m_map.try_emplace(key, m_keys.size());
+        if (added)
+        {
+            m_keys.push_back(key);
+        }
+        return it->second;
+    }
+
+    std::vector<GroupKey> m_keys;                                   ///< by group index
+    std::unordered_map<GroupKey, std::size_t, GroupKeyHash> m_map;  ///< past the limit only
+    std::size_t m_last = 0;  ///< the group the previous record joined
+};
 
 }  // namespace
 
@@ -209,41 +314,38 @@ void BatchSpanProcessor::ExportBatch(std::vector<QueuedSpan> batch) noexcept
     // moves the records. Growing the vectors one record at a time cost a fan-in
     // drain — ~50 small groups, not one large one — enough reallocations and
     // record moves that the worker fell behind a fast ingest loop (issue #345).
+    // A group's scope stays in its first record's slot until the handles are
+    // built, so the index can borrow its strings.
     struct Group
     {
-        const Resource* resource;
         std::shared_ptr<const Resource> owner;
-        internal::InstrumentationScope scope;
+        std::size_t first = 0;  ///< the batch slot whose scope the group takes
         std::vector<internal::SpanRecord> records;
         std::size_t count = 0;
     };
+    // Worker thread only, so one index per worker, reused drain to drain.
+    thread_local GroupIndex s_group_index;
+    s_group_index.Clear();
     std::vector<Group> groups;
     std::vector<std::size_t> group_of;
     group_of.reserve(batch.size());
-    for (auto& item : batch)
+    for (std::size_t i = 0; i < batch.size(); ++i)
     {
+        const QueuedSpan& item = batch[i];
         const std::shared_ptr<const Resource>& owner =
             item.record.resource != nullptr ? item.record.resource : m_resource;
-        const Resource* const key = owner.get();
-        const auto same_group = [&item, key](const Group& group)
-        {
-            return group.resource == key && group.scope.name == item.scope.name &&
-                   group.scope.version == item.scope.version;
-        };
-        auto it = std::ranges::find_if(groups, same_group);
-        if (it == groups.end())
+        const std::size_t g = s_group_index.FindOrAdd(GroupKey{
+            .resource = owner.get(), .name = item.scope.name, .version = item.scope.version});
+        if (g == groups.size())
         {
             // The one refcount taken per group, not per record.
-            groups.push_back(Group{.resource = key,
-                                   .owner = owner,
-                                   .scope = std::move(item.scope),
-                                   .records = {},
-                                   .count = 0});
-            it = std::prev(groups.end());
+            groups.push_back(Group{.owner = owner, .first = i, .records = {}, .count = 0});
         }
-        ++it->count;
-        group_of.push_back(static_cast<std::size_t>(std::distance(groups.begin(), it)));
+        ++groups[g].count;
+        group_of.push_back(g);
     }
+    // The index borrows the batch's scope strings, which the handles take.
+    s_group_index.Clear();
     for (auto& group : groups)
     {
         group.records.reserve(group.count);
@@ -258,7 +360,7 @@ void BatchSpanProcessor::ExportBatch(std::vector<QueuedSpan> batch) noexcept
     for (auto& group : groups)
     {
         handles.emplace_back(
-            std::move(group.records), std::move(group.owner), std::move(group.scope));
+            std::move(group.records), std::move(group.owner), std::move(batch[group.first].scope));
     }
     if (m_group_exporter != nullptr)
     {
