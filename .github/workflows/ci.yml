@@ -201,7 +201,7 @@ jobs:
       # v1.1 and nothing asked the example to build again.
       # MICROTEL_LEAF_ENCODER: the gcc cells ship a upb leaf, the clang cells the
       # default nanopb one. Either way the test tree builds and runs the leaf
-      # tests against both backends (docs/leaf-concentrator-design.md §7.1).
+      # tests against every backend (docs/leaf-concentrator-design.md §7.1).
       - name: Configure
         if: needs.changes.outputs.code != 'false'
         run: |
@@ -381,8 +381,9 @@ jobs:
   # The leaf's standalone build (docs/leaf-concentrator-design.md §2.1): only a
   # C compiler, no CXX language, no nghttp2 / OpenSSL / zlib. This is the form
   # a firmware toolchain uses, so it must keep configuring on its own, with
-  # either backend. The installed archives then go through the same
-  # symbol-scan gate, leaf pass included (for nanopb, the no-heap check).
+  # every backend. The installed archives then go through the same
+  # symbol-scan gate, leaf pass included (for nanopb and wire, the no-heap
+  # check).
   leaf-standalone:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -391,7 +392,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        encoder: [nanopb, upb]
+        encoder: [nanopb, upb, wire]
     name: leaf-standalone / ${{ matrix.encoder }}
     steps:
       - uses: actions/checkout@v4
@@ -432,9 +433,10 @@ jobs:
   # examples/leaf/size_probe.c with --gc-sections and writes the leaf's
   # .text / .rodata / .data / .bss and the worst-case stack of every public
   # entry point (ci/scripts/leaf-stack.py) to the job summary, with an OVER /
-  # UNDER line against the flash target (< 15 KB nanopb, < 30 KB upb). The
-  # targets are not gates in v1.2: the job fails only if the build, the link,
-  # the stack analysis or the closure scan (target nm; nanopb: no heap) fails.
+  # UNDER line against the flash target (< 15 KB nanopb, < 30 KB upb, < 7,500
+  # bytes wire). The targets are not gates: the job fails only if the build,
+  # the link, the stack analysis or the closure scan (target nm; nanopb and
+  # wire: no heap) fails.
   leaf-footprint:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -444,7 +446,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [cortex-m0plus, cortex-m4, aarch64]
-        encoder: [nanopb, upb]
+        encoder: [nanopb, upb, wire]
         include:
           - { target: cortex-m0plus, packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
           - { target: cortex-m4,     packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
@@ -645,7 +647,7 @@ jobs:
       # libFuzzer is clang-only, hence plain `clang` rather than the clang-18
       # used elsewhere: -fsanitize=fuzzer must match the driver that links it.
       # Tests off — the harnesses are the only targets this job needs.
-      # MICROTEL_BUILD_LEAF=ON: leaf_backend_diff_fuzz links both leaf backends.
+      # MICROTEL_BUILD_LEAF=ON: leaf_backend_diff_fuzz links every leaf backend.
       - name: Configure fuzz harnesses
         run: |
           cmake -S . -B build-fuzz -G Ninja \
@@ -772,8 +774,8 @@ jobs:
       - name: Build
         run: cmake --build build
       # The leaf and the concentrator are on so the leaf end-to-end gate
-      # (tests/conformance/leaf/, ICP 0031 gates 3 and 5) runs here: both
-      # encoder backends, over both protocols, into the collector's otlp/leaf
+      # (tests/conformance/leaf/, ICP 0031 gates 3 and 5) runs here: every
+      # encoder backend, over both protocols, into the collector's otlp/leaf
       # receiver.
       # Docker is preinstalled on the runner; conformance.sh detects podman
       # first and falls back to it. The script starts the pinned collector

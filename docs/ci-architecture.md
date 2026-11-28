@@ -243,14 +243,15 @@ The leaf is C and links into firmware that may have no C++ runtime, so neither
 its archive nor the C archives it links (upb runtime, generated upb accessors,
 utf8_range, or the nanopb runtime and descriptors) may define or reference a
 C++ runtime symbol (`_Z*`, `__cxa_*`, `__gxx_personality*`); every global the
-leaf archive defines must start with `microtel_leaf_`; and a nanopb leaf (one
-whose archive defines `microtel_leaf_internal_encode_nanopb`) and its nanopb
-archives must not reference `malloc`, `calloc`, `realloc`, `free`,
-`aligned_alloc` or `posix_memalign` — the mechanical form of "the nanopb leaf
-needs no heap" (design §7.6).
+leaf archive defines must start with `microtel_leaf_`; and a nanopb or wire
+leaf (one whose archive defines `microtel_leaf_internal_encode_nanopb` or
+`microtel_leaf_internal_encode_wire`) and its nanopb archives must not
+reference `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc` or
+`posix_memalign` — the mechanical form of "the nanopb leaf needs no heap"
+(design §7.6) and of ICP 0051 Decision 3 for wire.
 
 The `symbol-scan` job runs this pass on the default nanopb leaf. The
-`leaf-standalone` job, a matrix over both backends, builds the leaf the way a
+`leaf-standalone` job, a matrix over the three backends, builds the leaf the way a
 firmware toolchain does — `cmake -S leaf` with only a C compiler, asserting
 that no C++ compiler was configured — installs it, and runs this script over
 that install tree.
@@ -283,8 +284,9 @@ leaf archives.
 
 ICP 0031 gate 4 ([`leaf-concentrator-design.md`](leaf-concentrator-design.md)
 §7.6): the leaf's flash, RAM and stack, measured on every PR for the targets it
-exists for, with both backends on each so they compare like for like (issue
-#351). A matrix of six cells, target × backend, each running
+exists for, with every backend on each so they compare like for like (issue
+#351). A matrix of nine cells, target × backend (`nanopb`, `upb`, `wire`; ICP
+0051 added `wire`), each running
 [`ci/scripts/leaf-footprint.sh <target> <backend>`](../ci/scripts/leaf-footprint.sh):
 
 | Target | Toolchain (apt) |
@@ -302,14 +304,14 @@ worst-case stack of every public entry point with
 with `-fcallgraph-info=su`; write the tables, the caller-owned RAM and the
 whole-image `size` to the job summary; then run
 `symbol-scan.sh --prefix` over the install with `NM=<target>-nm`, so the
-closure checks (no C++ runtime, prefixed globals, and for nanopb no heap) run on
+closure checks (no C++ runtime, prefixed globals, and for nanopb and wire no heap) run on
 the target's objects.
 
 **Pass condition:** the build, the link, the stack analysis (every indirect
 call resolved, no undeclared recursion) and the closure scan succeed. The
 flash figures are compared with ICP 0031's targets (< 15 KB nanopb, < 30 KB upb)
-and printed as OVER or UNDER, but do not fail the job: they are targets in
-v1.2, and v2.1 makes the nanopb one a gate. Release figures are recorded in
+and ICP 0051's (< 7,500 bytes wire) and printed as OVER or UNDER, but do not
+fail the job: they are targets, and v2.1 makes the nanopb one a gate. Release figures are recorded in
 [`bench-results/leaf-footprint.md`](bench-results/leaf-footprint.md).
 
 ### `leaf-target` (job in `.github/workflows/ci.yml`)
@@ -321,8 +323,8 @@ project in [`tests/leaf/target/`](../tests/leaf/target/):
 
 | Cell | Runs on | What runs | Toolchain (apt) |
 |---|---|---|---|
-| `cortex-m0plus` | `qemu-system-arm -M microbit` (Cortex-M0; QEMU has no M0+, both are ARMv6-M) | the C runner, nanopb, and an alignment control | `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `qemu-system-arm` |
-| `cortex-m4` | `qemu-system-arm -M mps2-an386` | the C runner, nanopb and upb | the same |
+| `cortex-m0plus` | `qemu-system-arm -M microbit` (Cortex-M0; QEMU has no M0+, both are ARMv6-M) | the C runner, nanopb and wire, and an alignment control | `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `qemu-system-arm` |
+| `cortex-m4` | `qemu-system-arm -M mps2-an386` | the C runner, nanopb, upb and wire | the same |
 | `aarch64` | `qemu-aarch64` user mode | the gtest leaf suite and the C runner | `gcc-aarch64-linux-gnu`, `g++-aarch64-linux-gnu`, `qemu-user` |
 | `i686` | the runner itself (32-bit, static) | the same | `gcc-i686-linux-gnu`, `g++-i686-linux-gnu` |
 
