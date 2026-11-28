@@ -237,8 +237,31 @@ bool BatchSpanProcessor::Enqueue(internal::SpanRecord&& record,
     // owes nothing to the queue, and holding `m_mu` across it would serialise
     // every other tracer thread behind one span's attribute list.
     const std::size_t record_bytes = EstimateRecordBytes(record);
+    // Built before the lock for the same reason: the copy of the scope's
+    // strings is this caller's, and under `m_mu` every other caller would wait
+    // for it. A refused record is then destroyed here, off the lock too.
+    QueuedSpan item{.record = std::move(record), .scope = scope, .bytes = record_bytes};
 
-    const std::scoped_lock lock{m_mu};
+    bool wake = false;
+    {
+        const std::scoped_lock lock{m_mu};
+        if (!AdmitLocked(record_bytes))
+        {
+            return false;
+        }
+        m_queue_bytes += record_bytes;
+        m_queue.PushBack(std::move(item));
+        wake = BatchJustFilledLocked();
+    }
+    if (wake)
+    {
+        WakeWorker();
+    }
+    return true;
+}
+
+bool BatchSpanProcessor::AdmitLocked(std::size_t record_bytes) noexcept
+{
     if (m_shutdown)
     {
         RecordDropped(DropReason::PostShutdown);
@@ -252,15 +275,7 @@ bool BatchSpanProcessor::Enqueue(internal::SpanRecord&& record,
         RecordDropped(DropReason::RecordTooLarge);
         return false;
     }
-    if (!MakeRoomFor(record_bytes))
-    {
-        return false;
-    }
-    m_queue_bytes += record_bytes;
-    m_queue.push_back(
-        QueuedSpan{.record = std::move(record), .scope = scope, .bytes = record_bytes});
-    NotifyIfBatchFull();
-    return true;
+    return MakeRoomFor(record_bytes);
 }
 
 bool BatchSpanProcessor::MakeRoomFor(std::size_t record_bytes) noexcept
@@ -272,7 +287,7 @@ bool BatchSpanProcessor::MakeRoomFor(std::size_t record_bytes) noexcept
     // (`docs/interfaces.md` §3.5) for a distinction an operator reads the same
     // way. The byte cap can need more than one eviction, so this loops where
     // the count cap alone never had to.
-    while (m_queue.size() >= m_opts.max_queue_size ||
+    while (m_queue.Size() >= m_opts.max_queue_size ||
            m_queue_bytes + record_bytes > m_max_total_queue_bytes)
     {
         // One span is lost per turn of the loop; the policy chooses which one.
@@ -281,15 +296,15 @@ bool BatchSpanProcessor::MakeRoomFor(std::size_t record_bytes) noexcept
         {
             return false;  // DropNewest: discard incoming record
         }
-        if (m_queue.empty())
+        if (m_queue.Empty())
         {
             // A record larger than the whole budget: there is nothing left to
             // evict, so evicting more cannot help and the incoming record is
             // the one that goes. Without this the loop would spin forever.
             return false;
         }
-        m_queue_bytes -= m_queue.front().bytes;
-        m_queue.pop_front();
+        m_queue_bytes -= m_queue.Front().bytes;
+        m_queue.PopFront();
     }
     return true;
 }

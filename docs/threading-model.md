@@ -83,14 +83,14 @@ The two roles are separated by a queue, and conflating them is what the old text
 - **Owns:** batch construction state — the record queue and its batching deadline.
 - **Drains:** the record queue (consumer side; multiple producers).
 - **Calls into:** `IExporter::Export` / `ILogExporter::Export`, which **enqueues** to the exporter's own queue and returns (`BatchSpanProcessor::ExportBatch`). The hand-off is where this thread's work ends.
-- **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: enqueue notification, batch-deadline timer, `ForceFlush` request, `Shutdown` request.
+- **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: the enqueue that brings the queue to exactly `max_export_batch_size` (notified after the processor's lock is released), batch-deadline timer, `ForceFlush` request, `SetOptions` (ICP 0026), `Shutdown` request.
 
 **Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction; joined at `Shutdown` or destruction.
 
 - **Owns:** retry orchestration state for the in-flight batch, the per-thread randomness source for backoff jitter.
 - **Drains:** the exporter's batch queue, filled by the processor worker (or, for metrics, by the reader thread).
 - **Calls into:** `IOtlpEncoder::Encode` (synchronously), `IWireCodec::Send` (synchronously, but the I/O it triggers happens on the I/O thread), `IDiagnosticsSink::Record*`.
-- **Sleep state.** Waits on a condition variable when its queue is empty. Wake sources: enqueue notification, `ForceFlush` request, `Shutdown` request.
+- **Sleep state.** Waits on its own condition variable when its queue is empty. Wake sources: the enqueue that makes the queue non-empty (notified after the exporter's lock is released), `Shutdown` request. `ForceFlush` and `Shutdown` wait on a second condition variable, notified after each drained round; a flush needs no wake of its own, since the worker is awake while the queue is non-empty.
 
 **Neither may** call any caller-facing API. A worker thread never invokes `Tracer::StartSpan` or any other public API; doing so would risk a queue self-feed.
 

@@ -19,7 +19,6 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <exception>
 #include <mutex>
 #include <string>
@@ -34,7 +33,7 @@ namespace microtel::exporter
 /// @brief The export pipeline `OtlpExporter`, `OtlpMetricExporter` and
 ///        `OtlpLogExporter` share.
 ///
-/// Owns the batch queue, its lock and condition variable, the flush tracker,
+/// Owns the batch queue, its lock and condition variables, the flush tracker,
 /// the retry engine, the shutdown flag and the worker thread, and implements
 /// everything that drives them: `Export`, `ForceFlush`, `Shutdown`, the
 /// worker loop and its drain, and the drop and drain-failure accounting. The
@@ -84,6 +83,12 @@ namespace microtel::exporter
 /// flush tracker. `DrainQueue` releases it before `ProcessBatches`, so the
 /// worker never holds it across a call out.
 ///
+/// **Wakes.** Two condition variables, so that a wake meant for one waiter
+/// cannot land on the other. `m_work_cv` wakes the worker when the queue goes
+/// from empty to non-empty and on `Shutdown`, notified after `m_mu` is
+/// released. `m_flush_cv` wakes `ForceFlush` and `Shutdown` after each
+/// drained round's `m_flush.Complete`.
+///
 /// @tparam Derived the exporter; `final`.
 /// @tparam Interface the exporter interface it realises, whose `Export`,
 ///         `ForceFlush` and `Shutdown` this base overrides.
@@ -108,17 +113,18 @@ public:
     ///         the queue is at capacity, otherwise `Success`.
     [[nodiscard]] internal::ExportResult Export(Handle&& batch) noexcept override
     {
-        const internal::ExportResult result = [this, &batch]
+        bool wake = false;
+        const internal::ExportResult result = [this, &batch, &wake]
         {
             const std::scoped_lock lock{m_mu};
-            return EnqueueLocked(std::move(batch));
+            const bool was_empty = m_queue.empty();
+            const internal::ExportResult queued = EnqueueLocked(std::move(batch));
+            wake = was_empty && queued == internal::ExportResult::Success;
+            return queued;
         }();
-        if (result == internal::ExportResult::Success)
+        if (wake)
         {
-            // notify_all, not notify_one: flushes wait on m_cv too, and one
-            // wake that reached a flush instead of the worker would leave the
-            // batch queued.
-            m_cv.notify_all();
+            WakeWorker();
         }
         return result;
     }
@@ -130,7 +136,7 @@ public:
     [[nodiscard]] microtel::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override
     {
         std::unique_lock lock{m_mu};
-        return m_flush.Wait(lock, m_cv, timeout).status;
+        return m_flush.Wait(lock, m_flush_cv, timeout).status;
     }
 
     /// @brief Stop accepting batches, wait up to @p timeout for the queued
@@ -152,8 +158,16 @@ public:
             {
                 return microtel::Status::AlreadyShutDown;
             }
-            outcome =
-                m_flush.WaitAfter(lock, m_cv, timeout, [this]() noexcept { m_retry.Abort(); });
+            // The worker is woken with the lock released. It reads
+            // m_shutdown under m_mu, so it cannot miss the flag set above.
+            outcome = m_flush.WaitAfter(lock,
+                                        m_flush_cv,
+                                        timeout,
+                                        [this]() noexcept
+                                        {
+                                            WakeWorker();
+                                            m_retry.Abort();
+                                        });
         }
         const auto& on_timeout = Self().OnShutdownTimeout();
         if (!outcome.in_time && on_timeout)
@@ -216,20 +230,19 @@ protected:
     {
         std::vector<Handle> group = std::move(batches);
         bool queued = false;
+        bool was_empty = false;
         {
             const std::scoped_lock lock{m_mu};
+            was_empty = m_queue.empty();
             for (auto& batch : group)
             {
                 queued =
                     (EnqueueLocked(std::move(batch)) == internal::ExportResult::Success) || queued;
             }
         }
-        if (queued)
+        if (was_empty && queued)
         {
-            // notify_all, not notify_one: flushes wait on m_cv too, and one
-            // wake that reached a flush instead of the worker would leave it
-            // queued.
-            m_cv.notify_all();
+            WakeWorker();
         }
     }
 
@@ -299,14 +312,26 @@ private:
         return internal::ExportResult::Success;
     }
 
+    /// @brief Wake the worker. Called without `m_mu`, once the queue has gone
+    ///        from empty to non-empty, or `m_shutdown` has been set, under it.
+    ///
+    /// Only those two need a wake. The worker sleeps only after it has seen,
+    /// under `m_mu`, an empty queue and no shutdown. A batch queued while it
+    /// is draining is found by `DrainQueue`'s own loop, so a wake that finds
+    /// the worker busy loses nothing.
+    void WakeWorker() noexcept
+    {
+        m_work_cv.notify_one();
+    }
+
     void WorkerLoop() noexcept
     {
         while (true)
         {
             std::unique_lock lock{m_mu};
-            m_cv.wait(lock,
-                      [this]
-                      { return !m_queue.empty() || m_shutdown.load(std::memory_order_relaxed); });
+            m_work_cv.wait(
+                lock,
+                [this] { return !m_queue.empty() || m_shutdown.load(std::memory_order_relaxed); });
 
             DrainQueue(lock);
 
@@ -316,9 +341,10 @@ private:
             }
         }
 
-        // The worker is gone and every batch was drained: wake any waiter.
+        // The worker is gone and every batch was drained, the last round's
+        // Complete reported: wake any flush still waiting.
         const std::scoped_lock lock{m_mu};
-        m_cv.notify_all();
+        m_flush_cv.notify_all();
     }
 
     /// @brief Drain until the queue is empty. Caller holds @p lock.
@@ -327,36 +353,45 @@ private:
     /// enqueue more batches mid-drain. Each round reports its outcomes to
     /// `m_flush`, which is what a flush waits on: the batches queued before
     /// it, not an empty queue (ICP 0041).
+    ///
+    /// A round takes the whole queue by swapping it with `m_drain`. The lock
+    /// is held for the swap, not for a move per batch, and neither buffer is
+    /// reallocated once both have grown to the deepest queue seen.
     void DrainQueue(std::unique_lock<std::mutex>& lock) noexcept
     {
         while (!m_queue.empty())
         {
-            std::vector<Handle> batches;
-            while (!m_queue.empty())
-            {
-                batches.push_back(std::move(m_queue.front()));
-                m_queue.pop_front();
-            }
+            m_drain.swap(m_queue);
             Self().OnDrainedLocked();
             lock.unlock();
-            std::vector<bool> delivered;
-            try
-            {
-                Self().ProcessBatches(batches, delivered);
-            }
-            // The batches are gone either way — the worker is `noexcept` and
-            // there is nowhere to put them — but a swallowed failure that
-            // nothing counts leaves GetExporterHealth() reporting a clean
-            // pipeline, against error-model.md §5.1 (issue #224).
-            catch (const std::exception& e)
-            {
-                RecordDrainFailure(e.what());
-            }
+            const std::size_t count = m_drain.size();
+            ProcessDrained();
             lock.lock();
-            m_flush.Complete(batches.size(), delivered);
-            m_cv.notify_all();
+            m_flush.Complete(count, m_delivered);
+            m_flush_cv.notify_all();
             PublishQueueDepth();
         }
+    }
+
+    /// @brief One round's `ProcessBatches`, over `m_drain` into
+    ///        `m_delivered`. Worker thread, no lock held. Leaves `m_drain`
+    ///        empty: its batches are destroyed here, not under `m_mu`.
+    void ProcessDrained() noexcept
+    {
+        m_delivered.clear();
+        try
+        {
+            Self().ProcessBatches(m_drain, m_delivered);
+        }
+        // The batches are gone either way — the worker is `noexcept` and
+        // there is nowhere to put them — but a swallowed failure that
+        // nothing counts leaves GetExporterHealth() reporting a clean
+        // pipeline, against error-model.md §5.1 (issue #224).
+        catch (const std::exception& e)
+        {
+            RecordDrainFailure(e.what());
+        }
+        m_drain.clear();
     }
 
     /// @brief Add @p n to the counter for @p reason. No-op without a sink.
@@ -410,9 +445,21 @@ private:
     ///        which uses it from the moment it starts.
     RetryEngine m_retry;
 
-    std::deque<Handle> m_queue;
+    /// @brief The queued batches, oldest first. Guarded by `m_mu`.
+    std::vector<Handle> m_queue;
+    /// @brief The round being processed: swapped with `m_queue` under `m_mu`,
+    ///        then read and emptied by the worker alone, without it.
+    std::vector<Handle> m_drain;
+    /// @brief One round's outcomes, one per batch of `m_drain`. Written by
+    ///        the worker without `m_mu`; read by `m_flush.Complete` under it.
+    std::vector<bool> m_delivered;
     std::mutex m_mu;
-    std::condition_variable m_cv;
+    /// @brief Wakes the worker, its only waiter. See `WakeWorker`.
+    std::condition_variable m_work_cv;
+    /// @brief Wakes `ForceFlush` and `Shutdown`, which wait on `m_flush`.
+    ///        Notified after each `m_flush.Complete`, the only change to what
+    ///        they wait for.
+    std::condition_variable m_flush_cv;
     /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
     FlushTracker m_flush;
     std::atomic<bool> m_shutdown{false};

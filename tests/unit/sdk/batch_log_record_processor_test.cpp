@@ -15,6 +15,7 @@
 #include "microtel/status.hpp"
 
 #include "fakes/fake_blocking_exporter.hpp"
+#include "fakes/fake_counting_exporter.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_exporter.hpp"
 
@@ -415,6 +416,93 @@ TEST(BatchLogRecordProcessorTest, SetOptionsNewQueueSizeBoundsTheQueue)
     Emit(*blp);
     EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), std::uint64_t{1});
 
+    (void)blp->Shutdown(kShort);
+}
+
+// ---------------------------------------------------------------------------
+// Worker wakes — phase 2.3
+//
+// OnEmit wakes the worker only when the queue reaches exactly one batch, and
+// after releasing m_mu. As in batch_span_processor_test, these read what was
+// exported without a ForceFlush, which would wake the worker itself.
+// ---------------------------------------------------------------------------
+
+constexpr auto kWakeTimeout = std::chrono::seconds(5);
+
+std::unique_ptr<mts::BatchLogRecordProcessor> MakeCountingBlp(mtfk::FakeCountingLogExporter& exp,
+                                                              mt::BatchOptions opts)
+{
+    return std::make_unique<mts::BatchLogRecordProcessor>(
+        &exp, std::make_shared<const mt::Resource>(), opts, nullptr);
+}
+
+/// Let the worker reach its wait before the test acts, as SettleWorker in
+/// batch_span_processor_test does: a slow worker only lets a missing wake go
+/// unnoticed, it cannot make a test fail.
+void SettleWorker(mts::BatchLogRecordProcessor& blp)
+{
+    constexpr auto kSettle = std::chrono::milliseconds(50);
+    ASSERT_EQ(blp.ForceFlush(kWakeTimeout), mt::Status::Completed);
+    std::this_thread::sleep_for(kSettle);
+}
+
+TEST(BatchLogRecordProcessorTest, FullBatchWakesTheWorkerWithoutAFlush)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_export_batch_size = 3;
+    mtfk::FakeCountingLogExporter exp;
+    auto blp = MakeCountingBlp(exp, opts);
+    SettleWorker(*blp);
+
+    EmitN(*blp, 3);
+
+    ASSERT_TRUE(exp.batches.WaitFor(1, kWakeTimeout)) << "a full batch did not wake the worker";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{3}));
+    (void)blp->Shutdown(kShort);
+}
+
+TEST(BatchLogRecordProcessorTest, FullBatchReachedWhileTheWorkerExportsIsDrainedOnItsNextWait)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_export_batch_size = 3;
+    mtfk::ExportGate gate;
+    mtfk::FakeCountingLogExporter exp;
+    exp.gate = &gate;
+    auto blp = MakeCountingBlp(exp, opts);
+
+    Emit(*blp);
+    auto flush = std::async(std::launch::async,
+                            [&blp] { return blp->ForceFlush(std::chrono::seconds(10)); });
+    ASSERT_TRUE(gate.WaitEntered(kWakeTimeout)) << "the worker never reached the exporter";
+
+    // The queue reaches a batch, and passes it, while nothing is waiting for
+    // the wake; the worker must find the batch when it comes back.
+    EmitN(*blp, 4);
+    gate.Release();
+
+    EXPECT_EQ(flush.get(), mt::Status::Completed);
+    ASSERT_TRUE(exp.batches.WaitFor(2, kWakeTimeout))
+        << "the batch queued while the worker exported was not drained";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{1, 3}));
+    (void)blp->Shutdown(kShort);
+}
+
+TEST(BatchLogRecordProcessorTest, SetOptionsBatchBelowTheQueueDrainsWithoutAFlushOrAnotherRecord)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    mtfk::FakeCountingLogExporter exp;
+    auto blp = MakeCountingBlp(exp, opts);
+    SettleWorker(*blp);
+
+    EmitN(*blp, 3);
+
+    // No emit reaches the new batch size: the queue is already past it
+    // (ICP 0026). SetOptions has to wake the worker itself.
+    opts.max_export_batch_size = 2;
+    blp->SetOptions(opts);
+
+    ASSERT_TRUE(exp.batches.WaitFor(1, kWakeTimeout)) << "SetOptions did not wake the worker";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{2}));
     (void)blp->Shutdown(kShort);
 }
 

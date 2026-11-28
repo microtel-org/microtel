@@ -18,6 +18,7 @@
 #include "microtel/trace.hpp"
 
 #include "fakes/fake_blocking_exporter.hpp"
+#include "fakes/fake_counting_exporter.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_exporter.hpp"
 
@@ -1166,5 +1167,149 @@ TEST(BatchSpanProcessorTest, SetOptions_LeavesTheMemoryLimitsAlone)
     EndSpan(*bsp, "a");
     EXPECT_EQ(DropCount(sink, mt::DropReason::RecordTooLarge), std::uint64_t{1});
 
+    (void)bsp->Shutdown(std::chrono::milliseconds(500));
+}
+
+// ---------------------------------------------------------------------------
+// Worker wakes — phase 2.3
+//
+// The enqueue path wakes the worker only when the queue reaches exactly one
+// batch, and after releasing m_mu. These pin what that relies on: every other
+// change to the worker's predicate wakes it, or is seen when the worker next
+// waits. None calls ForceFlush before reading what was exported, because
+// ForceFlush wakes the worker itself and would hide a missing wake.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+constexpr auto kWakeTimeout = std::chrono::seconds(5);
+
+std::unique_ptr<mt::sdk::BatchSpanProcessor> MakeCountingBsp(mtfk::FakeCountingExporter& exp,
+                                                             mt::BatchOptions opts)
+{
+    return std::make_unique<mt::sdk::BatchSpanProcessor>(
+        &exp,
+        std::make_shared<const mt::Resource>(),
+        opts,
+        mt::MemoryLimitOptions{}.max_record_bytes,
+        mt::MemoryLimitOptions{}.max_total_queue_bytes,
+        nullptr);
+}
+
+/// No timer drain: only a wake moves the worker.
+mt::BatchOptions NoTimerOptions(std::uint32_t batch_size)
+{
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_export_batch_size = batch_size;
+    return opts;
+}
+
+/// Let the worker reach its wait before the test acts, so that what wakes
+/// it is the test's enqueue or SetOptions and not its own start-up check of
+/// the queue. A flush on the empty queue runs one turn of the worker; the
+/// sleep lets it get back into its wait. A worker that is slower than that
+/// only lets a missing wake go unnoticed: it cannot make a test fail.
+void SettleWorker(mt::sdk::BatchSpanProcessor& bsp)
+{
+    constexpr auto kSettle = std::chrono::milliseconds(50);
+    ASSERT_EQ(bsp.ForceFlush(kWakeTimeout), mt::Status::Completed);
+    std::this_thread::sleep_for(kSettle);
+}
+
+/// Park the worker inside the exporter with one exported span, through a
+/// flush that the returned future completes once the gate opens.
+std::future<mt::Status> ParkWorkerInExport(mt::sdk::BatchSpanProcessor& bsp, mtfk::ExportGate& gate)
+{
+    EndSpan(bsp, "parked");
+    auto flush =
+        std::async(std::launch::async, [&bsp] { return bsp.ForceFlush(std::chrono::seconds(10)); });
+    EXPECT_TRUE(gate.WaitEntered(kWakeTimeout)) << "the worker never reached the exporter";
+    return flush;
+}
+
+}  // namespace
+
+TEST(BatchSpanProcessorTest, FullBatch_WakesTheWorkerWithoutAFlush)
+{
+    mtfk::FakeCountingExporter exp;
+    auto bsp = MakeCountingBsp(exp, NoTimerOptions(3));
+    SettleWorker(*bsp);
+
+    EndSpan(*bsp, "a");
+    EndSpan(*bsp, "b");
+    EndSpan(*bsp, "c");
+
+    ASSERT_TRUE(exp.batches.WaitFor(1, kWakeTimeout)) << "a full batch did not wake the worker";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{3}));
+    (void)bsp->Shutdown(std::chrono::milliseconds(500));
+}
+
+TEST(BatchSpanProcessorTest, FullBatch_ReachedWhileTheWorkerExports_IsDrainedOnItsNextWait)
+{
+    mtfk::ExportGate gate;
+    mtfk::FakeCountingExporter exp;
+    exp.gate = &gate;
+    auto bsp = MakeCountingBsp(exp, NoTimerOptions(3));
+    auto flush = ParkWorkerInExport(*bsp, gate);
+
+    // The queue reaches a batch, and passes it, while nothing is waiting for
+    // the wake; the worker must find the batch when it comes back.
+    for (int i = 0; i < 4; ++i)
+    {
+        EndSpan(*bsp, "s" + std::to_string(i));
+    }
+    gate.Release();
+
+    EXPECT_EQ(flush.get(), mt::Status::Completed);
+    ASSERT_TRUE(exp.batches.WaitFor(2, kWakeTimeout))
+        << "the batch queued while the worker exported was not drained";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{1, 3}));
+    (void)bsp->Shutdown(std::chrono::milliseconds(500));
+}
+
+TEST(BatchSpanProcessorTest, SetOptions_BatchBelowTheQueue_DrainsWithoutAFlushOrAnotherSpan)
+{
+    mtfk::FakeCountingExporter exp;
+    mt::BatchOptions opts = NoTimerOptions(512);
+    auto bsp = MakeCountingBsp(exp, opts);
+    SettleWorker(*bsp);
+
+    EndSpan(*bsp, "a");
+    EndSpan(*bsp, "b");
+    EndSpan(*bsp, "c");
+
+    // No enqueue reaches the new batch size: the queue is already past it
+    // (ICP 0026). SetOptions has to wake the worker itself.
+    opts.max_export_batch_size = 2;
+    bsp->SetOptions(opts);
+
+    ASSERT_TRUE(exp.batches.WaitFor(1, kWakeTimeout)) << "SetOptions did not wake the worker";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{2}));
+    (void)bsp->Shutdown(std::chrono::milliseconds(500));
+}
+
+TEST(BatchSpanProcessorTest, SetOptions_WhileTheWorkerExports_IsSeenOnItsNextWait)
+{
+    mtfk::ExportGate gate;
+    mtfk::FakeCountingExporter exp;
+    exp.gate = &gate;
+    mt::BatchOptions opts = NoTimerOptions(512);
+    auto bsp = MakeCountingBsp(exp, opts);
+    auto flush = ParkWorkerInExport(*bsp, gate);
+
+    EndSpan(*bsp, "a");
+    EndSpan(*bsp, "b");
+    EndSpan(*bsp, "c");
+    // Its wake finds the worker busy in the exporter.
+    opts.max_export_batch_size = 2;
+    bsp->SetOptions(opts);
+    gate.Release();
+
+    EXPECT_EQ(flush.get(), mt::Status::Completed);
+    ASSERT_TRUE(exp.batches.WaitFor(2, kWakeTimeout))
+        << "the worker slept on a queue already past the new batch size";
+    EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{1, 2}));
     (void)bsp->Shutdown(std::chrono::milliseconds(500));
 }

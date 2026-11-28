@@ -21,7 +21,8 @@ the wire codecs, which know nothing about OpenTelemetry semantics.
 | [`retry_engine.hpp`](retry_engine.hpp) | `RetryEngine` | all three |
 
 The three exporters share one pipeline, `OtlpExporterBase`, a CRTP base that
-owns the queue, its lock and condition variable, the `FlushTracker`, the
+owns the queue, its lock and its two condition variables (one wakes the
+worker, one wakes `ForceFlush` and `Shutdown`), the `FlushTracker`, the
 `RetryEngine`, the shutdown flag and the worker thread, and implements
 `Export`, `ForceFlush`, `Shutdown`, the worker loop and its drain, and the
 drop and drain-failure accounting. Each exporter supplies only what is its

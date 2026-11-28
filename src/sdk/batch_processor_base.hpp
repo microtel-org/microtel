@@ -7,13 +7,13 @@
 #include "microtel/status.hpp"
 
 #include "common/deadline.hpp"
+#include "sdk/ring_queue.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -188,14 +188,29 @@ protected:
         JoinWorker();
     }
 
-    /// @brief Wake the worker if the queue holds a full batch. Call with
-    ///        `m_mu` held, after a push.
-    void NotifyIfBatchFull() noexcept
+    /// @brief Whether the push just made filled a batch: the queue is now
+    ///        exactly `max_export_batch_size` long. Call with `m_mu` held,
+    ///        after a push; if it is true, call `WakeWorker` once `m_mu` is
+    ///        released.
+    ///
+    /// Only that crossing needs a wake. The worker sleeps only after it has
+    /// seen, under `m_mu`, a queue shorter than a batch, and a push adds one
+    /// record, so a queue that reaches a batch while it sleeps passes through
+    /// exactly this length. Two other ways change its predicate, and both
+    /// wake it themselves: `SetOptions`, which can shrink the batch below the
+    /// queue's length (ICP 0026), and `ForceFlush`. A worker that is
+    /// exporting when the crossing happens re-checks its predicate before it
+    /// next sleeps, so a wake that finds it busy loses nothing.
+    [[nodiscard]] bool BatchJustFilledLocked() const noexcept
     {
-        if (m_queue.size() >= m_opts.max_export_batch_size)
-        {
-            m_cv.notify_one();
-        }
+        return m_queue.Size() == m_opts.max_export_batch_size;
+    }
+
+    /// @brief Wake the worker. Called without `m_mu`, after
+    ///        `BatchJustFilledLocked` said so.
+    void WakeWorker() noexcept
+    {
+        m_cv.notify_one();
     }
 
     /// Guarded by `m_mu` (ICP 0026). Every read is inside the lock — the
@@ -205,10 +220,12 @@ protected:
     /// critical section, and none into the worker's thread lambda.
     BatchOptions m_opts;
     std::mutex m_mu;
-    /// Wakes the worker. Notified under `m_mu`.
+    /// Wakes the worker, its only waiter. `ForceFlush`, `Shutdown` and
+    /// `SetOptions` notify it under `m_mu`; the enqueue path, through
+    /// `WakeWorker`, after releasing it.
     std::condition_variable m_cv;
     /// Guarded by `m_mu`.
-    std::deque<Item> m_queue;
+    RingQueue<Item> m_queue;
     /// Summed `Derived::BytesOf` of everything currently in `m_queue`: the
     /// span processor's byte budget, always 0 for a processor without one.
     /// Guarded by `m_mu`. The derived enqueue path adds; `WaitAndCollect`
@@ -250,29 +267,28 @@ private:
                         [this]
                         {
                             return m_shutdown || m_flush_seq > m_flush_done_seq ||
-                                   m_queue.size() >= m_opts.max_export_batch_size;
+                                   m_queue.Size() >= m_opts.max_export_batch_size;
                         });
 
         const std::size_t count =
-            std::min(m_queue.size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
+            std::min(m_queue.Size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
         std::vector<Item> batch;
         batch.reserve(count);
         for (std::size_t i = 0; i < count; ++i)
         {
-            m_queue_bytes -= Derived::BytesOf(m_queue.front());
-            batch.push_back(std::move(m_queue.front()));
-            m_queue.pop_front();
+            m_queue_bytes -= Derived::BytesOf(m_queue.Front());
+            m_queue.PopFrontInto(batch);
         }
 
         std::size_t pending_flush_seq = 0;
-        if (m_flush_seq > m_flush_done_seq && m_queue.empty())
+        if (m_flush_seq > m_flush_done_seq && m_queue.Empty())
         {
             pending_flush_seq = m_flush_seq;
         }
 
         return {
             .batch = std::move(batch),
-            .done = m_shutdown && m_queue.empty(),
+            .done = m_shutdown && m_queue.Empty(),
             .pending_flush_seq = pending_flush_seq,
         };
     }

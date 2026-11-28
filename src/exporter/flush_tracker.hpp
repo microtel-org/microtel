@@ -40,7 +40,7 @@ namespace microtel::exporter
 ///
 /// @threadsafety None of its own. Every member, and every `Waiter`
 ///   constructor and destructor, runs under the owning exporter's `m_mu`; the
-///   exporter's condition variable carries the wake-ups.
+///   exporter's flush condition variable carries the wake-ups.
 class FlushTracker final
 {
 public:
@@ -134,7 +134,7 @@ public:
     ///        before the call. The worker is already awake while the queue is
     ///        non-empty.
     /// @param lock holds the owning exporter's `m_mu`; released while waiting.
-    /// @param cv the owning exporter's condition variable.
+    /// @param cv the owning exporter's flush condition variable.
     Outcome Wait(std::unique_lock<std::mutex>& lock,
                  std::condition_variable& cv,
                  std::chrono::milliseconds timeout) noexcept
@@ -143,13 +143,14 @@ public:
         return WaitFor(waiter, lock, cv, timeout);
     }
 
-    /// @brief `Shutdown`: as `Wait`, but first wakes the worker and runs
-    ///        @p unlocked with @p lock released.
+    /// @brief `Shutdown`: as `Wait`, but first runs @p unlocked with @p lock
+    ///        released.
     ///
     /// The flush registers before the lock is released, so every batch
     /// queued now counts towards its status.
-    /// @param unlocked a `noexcept` step that must not run under `m_mu`, such
-    ///        as aborting the retry engine, whose lock is a leaf
+    /// @param unlocked a `noexcept` step that must not run under `m_mu`: waking
+    ///        the exporter's worker, which waits on its own condition
+    ///        variable, and aborting the retry engine, whose lock is a leaf
     ///        (threading-model.md §4).
     template <typename Unlocked>
     Outcome WaitAfter(std::unique_lock<std::mutex>& lock,
@@ -158,7 +159,6 @@ public:
                       Unlocked&& unlocked) noexcept
     {
         const Waiter waiter{*this};
-        cv.notify_all();
         lock.unlock();
         std::forward<Unlocked>(unlocked)();
         lock.lock();
