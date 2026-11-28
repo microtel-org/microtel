@@ -548,7 +548,7 @@ and normatively in [error-model.md](error-model.md) §2.3.
   `Completed` means the queues were processed within the timeout, not that the
   collector accepted the data: the trace exporter reports `Completed` once its
   worker has drained the queue, whatever the outcome of each batch
-  (`src/exporter/otlp_exporter.cpp`, `ForceFlush`). Check `batches_failed`
+  (`src/exporter/otlp_exporter_base.hpp`, `ForceFlush`). Check `batches_failed`
   and `last_error_message`.
 - **If you see `TimedOut`** **→** work was still in flight at the deadline;
   one `ForceFlushTimeout` or `ShutdownTimeout` is counted. Common causes: the

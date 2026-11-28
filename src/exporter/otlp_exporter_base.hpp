@@ -1,0 +1,422 @@
+// Copyright (c) 2026 The microtel Authors.
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include "microtel/error.hpp"
+#include "microtel/internal/clock.hpp"
+#include "microtel/internal/diagnostics_sink.hpp"
+#include "microtel/internal/exporter.hpp"
+#include "microtel/provider.hpp"
+#include "microtel/status.hpp"
+
+#include "exporter/flush_tracker.hpp"
+#include "exporter/retry_engine.hpp"
+#include "exporter/retry_policy.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace microtel::exporter
+{
+
+/// @brief The export pipeline `OtlpExporter`, `OtlpMetricExporter` and
+///        `OtlpLogExporter` share.
+///
+/// Owns the batch queue, its lock and condition variable, the flush tracker,
+/// the retry engine, the shutdown flag and the worker thread, and implements
+/// everything that drives them: `Export`, `ForceFlush`, `Shutdown`, the
+/// worker loop and its drain, and the drop and drain-failure accounting. The
+/// derived exporter owns what a drained batch turns into on the wire.
+///
+/// It is a CRTP base, so the worker reaches the derived exporter without a
+/// virtual call. `Derived` befriends the base and provides:
+///
+/// ```cpp
+/// // Worker thread, no lock held. Appends one entry per batch, in order:
+/// // whether it was exported. May throw; DrainQueue counts the loss.
+/// void ProcessBatches(std::vector<Handle>& batches, std::vector<bool>& delivered);
+/// // The records in one batch, for drop accounting.
+/// static std::size_t ItemCount(const Handle& batch) noexcept;
+/// // The queue bound in batches; read under m_mu.
+/// std::size_t MaxQueueSize() const noexcept;
+/// // Called by Shutdown when its drain wait expires; may be empty.
+/// const std::function<void()>& OnShutdownTimeout() const noexcept;
+/// ```
+///
+/// and may hide these defaults, which the trace exporter does for its span
+/// budget and its queue-depth gauge:
+///
+/// ```cpp
+/// // Under m_mu: a further admission bound, past MaxQueueSize.
+/// static bool AdmitsLocked(std::uint64_t items) noexcept;   // true
+/// // Under m_mu: a batch of `items` records was queued.
+/// static void OnQueuedLocked(std::uint64_t items) noexcept; // nothing
+/// // Under m_mu: the whole queue was taken by the worker.
+/// static void OnDrainedLocked() noexcept;                   // nothing
+/// // Whether this exporter publishes IDiagnosticsSink::SetQueueDepth.
+/// static constexpr bool kPublishesQueueDepth = false;
+/// ```
+///
+/// Only the trace exporter publishes the queue depth: one sink serves all
+/// three signals, and `queue_depth_now` is the trace queue's.
+///
+/// It keeps two rules, because the worker calls back into the derived
+/// exporter:
+///
+/// - the derived constructor calls `StartWorker()` last, once every member
+///   the worker touches is built;
+/// - the derived destructor calls `ShutdownAndJoinWorker()` first, before any
+///   of those members is destroyed.
+///
+/// **Locks** (`docs/threading-model.md` §4). `m_mu` guards the queue and the
+/// flush tracker. `DrainQueue` releases it before `ProcessBatches`, so the
+/// worker never holds it across a call out.
+///
+/// @tparam Derived the exporter; `final`.
+/// @tparam Interface the exporter interface it realises, whose `Export`,
+///         `ForceFlush` and `Shutdown` this base overrides.
+/// @tparam Handle one queued batch.
+///
+/// @threadsafety `Export` is thread-safe. `ForceFlush` and `Shutdown` are
+///   caller-thread-safe and idempotent.
+template <typename Derived, typename Interface, typename Handle>
+class OtlpExporterBase : public Interface
+{
+public:
+    ~OtlpExporterBase() noexcept override = default;
+
+    OtlpExporterBase(const OtlpExporterBase&) = delete;
+    OtlpExporterBase& operator=(const OtlpExporterBase&) = delete;
+    OtlpExporterBase(OtlpExporterBase&&) = delete;
+    OtlpExporterBase& operator=(OtlpExporterBase&&) = delete;
+
+    /// @brief Enqueue a batch for export. Non-blocking.
+    ///
+    /// @return `AlreadyShutDown` if `Shutdown` has been called, `Dropped` if
+    ///         the queue is at capacity, otherwise `Success`.
+    [[nodiscard]] internal::ExportResult Export(Handle&& batch) noexcept override
+    {
+        const internal::ExportResult result = [this, &batch]
+        {
+            const std::scoped_lock lock{m_mu};
+            return EnqueueLocked(std::move(batch));
+        }();
+        if (result == internal::ExportResult::Success)
+        {
+            // notify_all, not notify_one: flushes wait on m_cv too, and one
+            // wake that reached a flush instead of the worker would leave the
+            // batch queued.
+            m_cv.notify_all();
+        }
+        return result;
+    }
+
+    /// @brief Wait up to @p timeout for every batch accepted before the call.
+    ///
+    /// Waits for those batches, not for an empty queue: under sustained load
+    /// the queue never empties (ICP 0041, #484).
+    [[nodiscard]] microtel::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override
+    {
+        std::unique_lock lock{m_mu};
+        return m_flush.Wait(lock, m_cv, timeout).status;
+    }
+
+    /// @brief Stop accepting batches, wait up to @p timeout for the queued
+    ///        ones, then join the worker.
+    ///
+    /// The drain wait aborts the retry engine, so a backoff sleep ends at
+    /// once. When the wait expires, `OnShutdownTimeout` runs before the join:
+    /// the worker may be inside a `Send` only it wakes. The join itself is not
+    /// bounded by @p timeout.
+    ///
+    /// @return the drain wait's status, or `AlreadyShutDown` on every call
+    ///         after the first.
+    [[nodiscard]] microtel::Status Shutdown(std::chrono::milliseconds timeout) noexcept override
+    {
+        FlushTracker::Outcome outcome;
+        {
+            std::unique_lock lock{m_mu};
+            if (m_shutdown.exchange(true, std::memory_order_relaxed))
+            {
+                return microtel::Status::AlreadyShutDown;
+            }
+            outcome =
+                m_flush.WaitAfter(lock, m_cv, timeout, [this]() noexcept { m_retry.Abort(); });
+        }
+        const auto& on_timeout = Self().OnShutdownTimeout();
+        if (!outcome.in_time && on_timeout)
+        {
+            // Before the join: the worker may be inside a Send only this wakes.
+            on_timeout();
+        }
+        if (m_worker.joinable())
+        {
+            m_worker.join();
+        }
+        return outcome.status;
+    }
+
+    /// @brief A snapshot of the flush accounting, for tests that must wait on
+    ///        it rather than sleep. Production code never reads it.
+    struct FlushProgress
+    {
+        std::uint64_t processed = 0;  ///< batches processed so far
+        std::size_t waiting = 0;      ///< flushes waiting now
+    };
+
+    /// @threadsafety Thread-safe; takes `m_mu`.
+    [[nodiscard]] FlushProgress FlushProgressForTesting() noexcept
+    {
+        const std::scoped_lock lock{m_mu};
+        return FlushProgress{.processed = m_flush.Processed(), .waiting = m_flush.Waiting()};
+    }
+
+protected:
+    /// @param retry_policy copied into the retry engine.
+    /// @param diag non-owning diagnostics sink, or `nullptr` to disable drop
+    ///        and batch accounting. Borrowed for the exporter's lifetime.
+    /// @param clock non-owning steady clock for the retry budget, or `nullptr`
+    ///        for `std::chrono::steady_clock`. Borrowed, as `diag` is.
+    OtlpExporterBase(const RetryPolicyConfig& retry_policy,
+                     internal::IDiagnosticsSink* diag,
+                     internal::ISteadyClock* clock) noexcept
+        : m_diag(diag), m_retry(retry_policy, diag, clock)
+    {
+    }
+
+    /// @brief Start the worker. The derived constructor's last step.
+    void StartWorker() noexcept
+    {
+        m_worker = std::thread([this] { WorkerLoop(); });
+    }
+
+    /// @brief The implicit shutdown. The derived destructor's first step.
+    void ShutdownAndJoinWorker() noexcept
+    {
+        (void)OtlpExporterBase::Shutdown(kDestructorShutdownTimeout);
+    }
+
+    /// @brief Queue every batch of @p batches under one lock, so the worker
+    ///        cannot wake between two of them and send the first alone
+    ///        (`docs/leaf-concentrator-design.md` §3.6.1). A batch that cannot
+    ///        be queued is counted, as `Export` counts it.
+    void EnqueueGroup(std::vector<Handle>&& batches) noexcept
+    {
+        std::vector<Handle> group = std::move(batches);
+        bool queued = false;
+        {
+            const std::scoped_lock lock{m_mu};
+            for (auto& batch : group)
+            {
+                queued =
+                    (EnqueueLocked(std::move(batch)) == internal::ExportResult::Success) || queued;
+            }
+        }
+        if (queued)
+        {
+            // notify_all, not notify_one: flushes wait on m_cv too, and one
+            // wake that reached a flush instead of the worker would leave it
+            // queued.
+            m_cv.notify_all();
+        }
+    }
+
+    /// @brief Retry loop and final-outcome accounting, for `ProcessBatches`.
+    [[nodiscard]] RetryEngine& Retry() noexcept
+    {
+        return m_retry;
+    }
+
+    /// @brief Default: no admission bound past `MaxQueueSize`.
+    [[nodiscard]] static bool AdmitsLocked(std::uint64_t /*items*/) noexcept
+    {
+        return true;
+    }
+
+    /// @brief Default: nothing to track per queued batch.
+    static void OnQueuedLocked(std::uint64_t /*items*/) noexcept {}
+
+    /// @brief Default: nothing to reset when the queue is taken.
+    static void OnDrainedLocked() noexcept {}
+
+    /// @brief Default: the queue depth is not published.
+    static constexpr bool kPublishesQueueDepth = false;
+
+private:
+    /// @brief How long the destructor waits for the worker to drain.
+    static constexpr std::chrono::seconds kDestructorShutdownTimeout{5};
+
+    [[nodiscard]] Derived& Self() noexcept
+    {
+        return static_cast<Derived&>(*this);
+    }
+
+    /// @brief Queue one batch, or count why not. Caller must hold `m_mu`.
+    [[nodiscard]] internal::ExportResult EnqueueLocked(Handle&& batch) noexcept
+    {
+        // Read before the move: a rejected batch is still counted in records,
+        // and after `push_back` consumes it there is nothing left to count.
+        const auto items = static_cast<std::uint64_t>(Derived::ItemCount(batch));
+        if (m_shutdown.load(std::memory_order_relaxed))
+        {
+            RecordDropped(DropReason::PostShutdown, items);
+            return internal::ExportResult::AlreadyShutDown;
+        }
+        if (m_queue.size() >= Self().MaxQueueSize() || !Self().AdmitsLocked(items))
+        {
+            RecordDropped(DropReason::QueueFull, items);
+            return internal::ExportResult::Dropped;
+        }
+        try
+        {
+            m_queue.push_back(std::move(batch));
+        }
+        // std::exception, not std::bad_alloc: push_back can also throw
+        // std::length_error, and Export is noexcept, so anything that escapes
+        // terminates the host process rather than dropping one batch.
+        catch (const std::exception&)
+        {
+            // Same loss as a full queue from the caller's side: the batch
+            // never entered the pipeline because it would not fit.
+            RecordDropped(DropReason::QueueFull, items);
+            return internal::ExportResult::Dropped;
+        }
+        Self().OnQueuedLocked(items);
+        m_flush.Accept();
+        PublishQueueDepth();
+        return internal::ExportResult::Success;
+    }
+
+    void WorkerLoop() noexcept
+    {
+        while (true)
+        {
+            std::unique_lock lock{m_mu};
+            m_cv.wait(lock,
+                      [this]
+                      { return !m_queue.empty() || m_shutdown.load(std::memory_order_relaxed); });
+
+            DrainQueue(lock);
+
+            if (m_shutdown.load(std::memory_order_relaxed))
+            {
+                break;
+            }
+        }
+
+        // The worker is gone and every batch was drained: wake any waiter.
+        const std::scoped_lock lock{m_mu};
+        m_cv.notify_all();
+    }
+
+    /// @brief Drain until the queue is empty. Caller holds @p lock.
+    ///
+    /// The lock is released while `ProcessBatches` runs, so `Export` can
+    /// enqueue more batches mid-drain. Each round reports its outcomes to
+    /// `m_flush`, which is what a flush waits on: the batches queued before
+    /// it, not an empty queue (ICP 0041).
+    void DrainQueue(std::unique_lock<std::mutex>& lock) noexcept
+    {
+        while (!m_queue.empty())
+        {
+            std::vector<Handle> batches;
+            while (!m_queue.empty())
+            {
+                batches.push_back(std::move(m_queue.front()));
+                m_queue.pop_front();
+            }
+            Self().OnDrainedLocked();
+            lock.unlock();
+            std::vector<bool> delivered;
+            try
+            {
+                Self().ProcessBatches(batches, delivered);
+            }
+            // The batches are gone either way — the worker is `noexcept` and
+            // there is nowhere to put them — but a swallowed failure that
+            // nothing counts leaves GetExporterHealth() reporting a clean
+            // pipeline, against error-model.md §5.1 (issue #224).
+            catch (const std::exception& e)
+            {
+                RecordDrainFailure(e.what());
+            }
+            lock.lock();
+            m_flush.Complete(batches.size(), delivered);
+            m_cv.notify_all();
+            PublishQueueDepth();
+        }
+    }
+
+    /// @brief Add @p n to the counter for @p reason. No-op without a sink.
+    ///        Lock-free, so it is safe under `m_mu`.
+    void RecordDropped(DropReason reason, std::uint64_t n) noexcept
+    {
+        if (m_diag != nullptr)
+        {
+            m_diag->RecordDrop(reason, n);
+        }
+    }
+
+    /// @brief Account for a batch lost to an exception escaping
+    ///        `ProcessBatches`. No-op without a sink.
+    ///
+    /// The worker is `noexcept` and holds nowhere to put the batch, so the
+    /// loss is unavoidable — but it is recorded rather than swallowed, which
+    /// is what `error-model.md` §5.1 requires of the worker's top-level catch
+    /// (issue #224). Counted as a failed batch, not a `DropReason`: no
+    /// existing reason names this, and adding one is an ICP
+    /// (`docs/interfaces.md` §3.5) — so the failed-batch counter and the last
+    /// error carry it, which is what an operator reads out of
+    /// `GetExporterHealth()`.
+    ///
+    /// @param what the exception's `what()`. Borrowed; copied into the error.
+    void RecordDrainFailure(std::string_view what) noexcept
+    {
+        if (m_diag == nullptr)
+        {
+            return;
+        }
+        m_diag->RecordBatchFailed(Error{
+            .kind = Error::Kind::InternalFailure, .message = std::string{what}, .os_errno = 0});
+    }
+
+    /// @brief Publish the current queue depth, if `Derived` does. Caller must
+    ///        hold `m_mu`.
+    void PublishQueueDepth() noexcept
+    {
+        if constexpr (Derived::kPublishesQueueDepth)
+        {
+            if (m_diag != nullptr)
+            {
+                m_diag->SetQueueDepth(static_cast<std::uint64_t>(m_queue.size()));
+            }
+        }
+    }
+
+    internal::IDiagnosticsSink* m_diag;
+    /// @brief Retry loop and final-outcome accounting. Before `m_worker`,
+    ///        which uses it from the moment it starts.
+    RetryEngine m_retry;
+
+    std::deque<Handle> m_queue;
+    std::mutex m_mu;
+    std::condition_variable m_cv;
+    /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
+    FlushTracker m_flush;
+    std::atomic<bool> m_shutdown{false};
+    std::thread m_worker;
+};
+
+}  // namespace microtel::exporter
