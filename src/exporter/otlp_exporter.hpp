@@ -10,20 +10,13 @@
 #include "microtel/internal/otlp_encoder.hpp"
 #include "microtel/internal/wire_codec.hpp"
 
-#include "exporter/flush_tracker.hpp"
-#include "exporter/retry_engine.hpp"
+#include "exporter/otlp_exporter_base.hpp"
 #include "exporter/retry_policy.hpp"
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <mutex>
-#include <string_view>
-#include <thread>
 #include <vector>
 
 namespace microtel::exporter
@@ -112,10 +105,16 @@ struct OtlpExporterConfig
 /// - `IDiagnosticsSink` — optional; used from M3-C onward.
 /// - `ISteadyClock` — optional; used for the retry budget.
 ///
+/// The queue, worker, flush and shutdown machinery is `OtlpExporterBase`'s,
+/// shared with the metric and log exporters; this class adds the span budget
+/// and the multi-Resource request grouping.
+///
 /// @threadsafety `Export` is thread-safe. `ForceFlush` and `Shutdown` are
 ///   caller-thread-safe and idempotent.
 /// @see docs/interfaces.md §4.4
-class OtlpExporter final : public internal::IExporter, public internal::IBatchGroupExporter
+class OtlpExporter final
+    : public OtlpExporterBase<OtlpExporter, internal::IExporter, internal::BatchHandle>,
+      public internal::IBatchGroupExporter
 {
 public:
     explicit OtlpExporter(internal::IOtlpEncoder* encoder,
@@ -131,26 +130,12 @@ public:
     OtlpExporter(OtlpExporter&&) = delete;
     OtlpExporter& operator=(OtlpExporter&&) = delete;
 
-    [[nodiscard]] internal::ExportResult Export(internal::BatchHandle&& batch) noexcept override;
-
     void ExportGroup(std::vector<internal::BatchHandle>&& batches) noexcept override;
 
-    [[nodiscard]] microtel::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override;
-
-    [[nodiscard]] microtel::Status Shutdown(std::chrono::milliseconds timeout) noexcept override;
-
-    /// @brief A snapshot of the flush accounting, for tests that must wait on
-    ///        it rather than sleep. Production code never reads it.
-    struct FlushProgress
-    {
-        std::uint64_t processed = 0;  ///< batches processed so far
-        std::size_t waiting = 0;      ///< flushes waiting now
-    };
-
-    /// @threadsafety Thread-safe; takes `m_mu`.
-    [[nodiscard]] FlushProgress FlushProgressForTesting() noexcept;
-
 private:
+    using Base = OtlpExporterBase<OtlpExporter, internal::IExporter, internal::BatchHandle>;
+    friend Base;
+
     /// @brief The batches `[first, first + count)` of one drain, sent as one
     ///        request.
     struct RequestRange
@@ -159,8 +144,9 @@ private:
         std::size_t count = 0;
     };
 
-    void WorkerLoop() noexcept;
-    void DrainQueue(std::unique_lock<std::mutex>& lock) noexcept;
+    /// @brief `OtlpExporterBase` hook: one drain's batches, sent by
+    ///        `FanOutAndProcess`.
+    void ProcessBatches(std::vector<internal::BatchHandle>& batches, std::vector<bool>& delivered);
     /// @param delivered appended to, one entry per batch in order: whether it
     ///        was exported. Kept by the caller if this throws part-way.
     void FanOutAndProcess(const std::vector<internal::BatchHandle>& batches,
@@ -170,49 +156,50 @@ private:
     [[nodiscard]] std::vector<RequestRange> GroupIntoRequests(
         const std::vector<internal::BatchHandle>& batches,
         const std::vector<internal::EncodedPayload>& parts) const;
-    /// @brief Queue one batch, or count why not. Caller must hold `m_mu`.
-    [[nodiscard]] internal::ExportResult EnqueueLocked(internal::BatchHandle&& batch) noexcept;
     /// @brief Encode the batches `[first, first + count)` of @p batches and
     ///        join them into one request.
     [[nodiscard]] internal::EncodedPayload EncodeRequest(
         const std::vector<internal::BatchHandle>& batches, std::size_t first, std::size_t count);
-    /// @brief Add `n` to the counter for `reason`. No-op when no sink was
-    ///        supplied. Lock-free, so it is safe under `m_mu`.
-    void RecordDropped(DropReason reason, std::uint64_t n) noexcept;
-    /// @brief Account for a batch lost to an exception escaping
-    ///        `FanOutAndProcess`. No-op when no sink was supplied.
-    ///
-    /// The worker is `noexcept` and holds nowhere to put the batch, so the
-    /// loss is unavoidable — but it is recorded rather than swallowed, which
-    /// is what `error-model.md` §5.1 requires of the worker's top-level catch
-    /// (issue #224). Counted as a failed batch, not a `DropReason`: no
-    /// existing reason names this, and adding one is an ICP
-    /// (`docs/interfaces.md` §3.5).
-    ///
-    /// @param what the exception's `what()`. Borrowed; copied into the error.
-    void RecordDrainFailure(std::string_view what) noexcept;
-    /// @brief Publish the current queue depth. Caller must hold `m_mu`.
-    void PublishQueueDepth() noexcept;
+
+    /// @name `OtlpExporterBase` hooks: the span budget and the queue depth.
+    /// @{
+    [[nodiscard]] static std::size_t ItemCount(const internal::BatchHandle& batch) noexcept
+    {
+        return batch.Spans().size();
+    }
+    [[nodiscard]] std::size_t MaxQueueSize() const noexcept
+    {
+        return m_config.max_queue_size;
+    }
+    [[nodiscard]] const std::function<void()>& OnShutdownTimeout() const noexcept
+    {
+        return m_config.on_shutdown_timeout;
+    }
+    /// @brief Both bounds: batches, and the spans they carry (issue #345).
+    ///        The span budget is the one a fan-in drain meets, since it
+    ///        arrives as one small batch per leaf.
+    [[nodiscard]] bool AdmitsLocked(std::uint64_t spans) const noexcept
+    {
+        return m_queued_spans + spans <= m_config.max_queued_spans;
+    }
+    void OnQueuedLocked(std::uint64_t spans) noexcept
+    {
+        m_queued_spans += spans;
+    }
+    /// @brief The whole queue was taken, so the whole budget is free again.
+    void OnDrainedLocked() noexcept
+    {
+        m_queued_spans = 0;
+    }
+    static constexpr bool kPublishesQueueDepth = true;
+    /// @}
 
     internal::IOtlpEncoder* m_encoder;
     internal::IWireCodec* m_codec;
     OtlpExporterConfig m_config;
-    // NOLINTNEXTLINE(clang-diagnostic-unused-private-field) — used from M3-C onward
-    internal::IDiagnosticsSink* m_diag;
-    /// @brief Retry loop and final-outcome accounting. Before `m_worker`,
-    ///        which uses it from the moment it starts.
-    RetryEngine m_retry;
-
-    std::deque<internal::BatchHandle> m_queue;
-    /// Summed span count of the batches in `m_queue`, held against
-    /// `OtlpExporterConfig::max_queued_spans`. Guarded by `m_mu`.
+    /// Summed span count of the batches in the queue, held against
+    /// `OtlpExporterConfig::max_queued_spans`. Guarded by the base's `m_mu`.
     std::size_t m_queued_spans = 0;
-    std::mutex m_mu;
-    std::condition_variable m_cv;
-    /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
-    FlushTracker m_flush;
-    std::atomic<bool> m_shutdown{false};
-    std::thread m_worker;
 };
 
 }  // namespace microtel::exporter

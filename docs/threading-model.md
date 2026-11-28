@@ -39,7 +39,7 @@ v1 has **four thread roles** — producer, processor worker, exporter worker, I/
 
 This section said "exactly three thread roles" until ICP 0021 checked it. Both halves were wrong: the count, and the taxonomy behind it — §2.2 described one "exporter worker" that drained the span queue *and* encoded *and* sent. Those are two threads, one per side of a hand-off.
 
-**Thread inventory** (LOCKED — cites `src/sdk/batch_processor_base.hpp:m_worker`, `src/sdk/periodic_exporting_metric_reader.hpp:m_thread`, `src/exporter/otlp_exporter.hpp:m_worker`, `src/exporter/otlp_metric_exporter.hpp:m_worker`, `src/exporter/otlp_log_exporter.hpp:m_worker`, `src/transport/http2_transport.hpp:m_io_thread`).
+**Thread inventory** (LOCKED — cites `src/sdk/batch_processor_base.hpp:m_worker`, `src/sdk/periodic_exporting_metric_reader.hpp:m_thread`, `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/transport/http2_transport.hpp:m_io_thread`).
 
 | Role | Thread | Loop | Signal |
 |---|---|---|---|
@@ -47,9 +47,9 @@ This section said "exactly three thread roles" until ICP 0021 checked it. Both h
 | Processor worker | `BatchSpanProcessor::m_worker` | `WorkerLoop` | traces |
 | Processor worker | `BatchLogRecordProcessor::m_worker` | `WorkerLoop` | logs |
 | Processor worker (timer-driven) | `PeriodicExportingMetricReader::m_thread` | `RunLoop` | metrics |
-| Exporter worker | `OtlpExporter::m_worker` | `WorkerLoop` | traces |
-| Exporter worker | `OtlpMetricExporter::m_worker` | `WorkerLoop` | metrics |
-| Exporter worker | `OtlpLogExporter::m_worker` | `WorkerLoop` | logs |
+| Exporter worker | `OtlpExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | traces |
+| Exporter worker | `OtlpMetricExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | metrics |
+| Exporter worker | `OtlpLogExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | logs |
 | I/O | `Http2Transport::m_io_thread` (an `IoThreadRunner`) | `IoThreadTurn`, called until `Close` | all (one shared transport) |
 
 Seven, not eight: the producer row is the application's own thread, not one microtel creates. The metric reader is grouped with the processor workers because it plays their part in the metrics pipeline — it collects and hands off to an exporter — but it is woken by an interval rather than by an enqueue, which is why it is called out.
@@ -72,7 +72,7 @@ The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger`
 
 ### 2.2 Pipeline worker threads — processor workers and exporter workers
 
-**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_processor_base.hpp:WorkerLoop`, `src/exporter/otlp_exporter.cpp:WorkerLoop`, `src/exporter/otlp_metric_exporter.cpp:WorkerLoop`, `src/exporter/otlp_log_exporter.cpp:WorkerLoop`), of which a fully-configured `Provider` has **five**: a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
+**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_processor_base.hpp:WorkerLoop`, `src/exporter/otlp_exporter_base.hpp:WorkerLoop`), of which a fully-configured `Provider` has **five**: a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
 
 This section said "v1 always has exactly one worker per process", justified by multi-profile being a v1.1 feature. The justification was a non-sequitur even when it was written: the multiplicity comes from **three signals inside one `Provider`**, not from multiple `Provider` instances. One `Provider` was v1.0's supported configuration; from v1.1 a process may run several named ones ([ICP 0027](icps/0027-multi-profile-threading.md), shipped — `SdkBuilder::WithProfileName`, `microtel::GetProvider`). Neither fact touches the per-pipeline rule, which was always a statement about one `Provider`'s internals.
 
@@ -85,7 +85,7 @@ The two roles are separated by a queue, and conflating them is what the old text
 - **Calls into:** `IExporter::Export` / `ILogExporter::Export`, which **enqueues** to the exporter's own queue and returns (`BatchSpanProcessor::ExportBatch`). The hand-off is where this thread's work ends.
 - **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: enqueue notification, batch-deadline timer, `ForceFlush` request, `Shutdown` request.
 
-**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`. Created at exporter construction; joined at `Shutdown` or destruction.
+**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction; joined at `Shutdown` or destruction.
 
 - **Owns:** retry orchestration state for the in-flight batch, the per-thread randomness source for backoff jitter.
 - **Drains:** the exporter's batch queue, filled by the processor worker (or, for metrics, by the reader thread).
@@ -224,7 +224,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_error_mu` | `DiagnosticsCounters` | last-error timestamp + message write |
 | `m_mu` | `BatchSpanProcessor` | span queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
 | `m_mu` | `BatchLogRecordProcessor` | log queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
-| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter` | batch queue enqueue / drain, flush bookkeeping |
+| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter` (from `OtlpExporterBase`) | batch queue enqueue / drain, flush bookkeeping |
 | `m_mu`, `m_collect_mu` | `PeriodicExportingMetricReader` | wake flag **and `m_interval` read or write**; one collect+export cycle (`CollectSlot`) |
 | `m_mu` | `MetricProducer` | snapshot of the scope / stream structure |
 | `m_mu` | `SumStorage`, `GaugeStorage`, `HistogramStorage`, `ExponentialHistogramStorage` | one point update, or one collect |
@@ -243,11 +243,11 @@ There is **no completion lock and no shutdown lock**: request completion is a `s
 **Rules.** Each is LOCKED and cites the code that keeps it true.
 
 1. **`m_error_mu` is a leaf** (LOCKED — cites `src/sdk/diagnostics_counters.cpp:RecordBatchFailed`) — no other lock is acquired while it is held. It guards two fields, a timestamp and a bounded string; every counter is a `std::atomic<uint64_t>` and takes no lock at all (`RecordDrop`).
-2. **A thread holds at most one non-leaf lock at a time** (LOCKED — cites `src/sdk/metric_producer.cpp:SnapshotScopes`, `src/exporter/otlp_exporter.cpp:DrainQueue`, `src/sdk/batch_span_processor.cpp:ExportBatch`). v1 intentionally has no nested locks, and the code is written to keep it that way: `MetricProducer::Collect` snapshots the structure under `m_mu` and releases it before calling `IMetricStream::Collect`, which takes its own; `OtlpExporter::DrainQueue` unlocks before `FanOutAndProcess`; `BatchSpanProcessor` releases `m_mu` when `WaitAndCollect` returns, before `ExportBatch`. Any future code that wants to break this needs an ICP.
+2. **A thread holds at most one non-leaf lock at a time** (LOCKED — cites `src/sdk/metric_producer.cpp:SnapshotScopes`, `src/exporter/otlp_exporter_base.hpp:DrainQueue`, `src/sdk/batch_span_processor.cpp:ExportBatch`). v1 intentionally has no nested locks, and the code is written to keep it that way: `MetricProducer::Collect` snapshots the structure under `m_mu` and releases it before calling `IMetricStream::Collect`, which takes its own; `OtlpExporterBase::DrainQueue` unlocks before the signal's `ProcessBatches` (`FanOutAndProcess` for traces); `BatchSpanProcessor` releases `m_mu` when `WaitAndCollect` returns, before `ExportBatch`. Any future code that wants to break this needs an ICP.
 
     The four hot-reload setters (ICP 0026) are written to the same rule, and it is what shapes them. `SdkProvider::SetBatchOptions` is **two phases, never nested**: it retunes the span processor, then takes `m_logger_mu` only long enough to store the seed and read back the borrowed log processor, releases it, and retunes that — the price being that the change is not atomic across the two pipelines. `SetMetricInterval` does the same around `m_meter_mu`. `SetSamplerRatio` takes no provider lock at all, and a composite sampler recomposes its description *after* forwarding to its delegates rather than around the call, so a chain never holds two setter locks at once. `SetLogLevel` takes no lock: it is one atomic store.
 3. **The transport's queue locks are leaves** (LOCKED — cites `src/transport/http2_transport.cpp:Send`, `src/transport/http2_transport.cpp:DrainPendingRequests`). Per ICP 0009, `m_pending_mu` is a leaf *any* submitting thread may take — three exporter workers do. `m_cancel_mu` is the same shape for cancellations. Both are held only for a push or a drain, never across a call-out.
-4. **Completion and shutdown take no lock** (LOCKED — cites `src/transport/http2_transport.hpp:StreamState`, `src/sdk/sdk_provider.hpp:m_shut_down`). The I/O thread fulfils a `std::promise` and the waiting worker is parked in `future::wait_for`; `SdkProvider::m_shut_down`, `OtlpExporter::m_shutdown` and `Http2Transport::m_state` are atomics, read and written without a mutex. The old rules 3 and 4 governed a `m_completion` and an `m_shutdown` mutex that have never existed.
+4. **Completion and shutdown take no lock** (LOCKED — cites `src/transport/http2_transport.hpp:StreamState`, `src/sdk/sdk_provider.hpp:m_shut_down`). The I/O thread fulfils a `std::promise` and the waiting worker is parked in `future::wait_for`; `SdkProvider::m_shut_down`, `OtlpExporterBase::m_shutdown` and `Http2Transport::m_state` are atomics, read and written without a mutex. The old rules 3 and 4 governed a `m_completion` and an `m_shutdown` mutex that have never existed.
 
 ---
 

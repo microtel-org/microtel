@@ -15,8 +15,21 @@ the wire codecs, which know nothing about OpenTelemetry semantics.
 | [`otlp_exporter.hpp`](otlp_exporter.hpp) | `OtlpExporter` | traces |
 | [`otlp_metric_exporter.hpp`](otlp_metric_exporter.hpp) | `OtlpMetricExporter` | metrics |
 | [`otlp_log_exporter.hpp`](otlp_log_exporter.hpp) | `OtlpLogExporter` | logs |
+| [`otlp_exporter_base.hpp`](otlp_exporter_base.hpp) | `OtlpExporterBase` | all three |
+| [`flush_tracker.hpp`](flush_tracker.hpp) | `FlushTracker` | all three |
 | [`retry_policy.hpp`](retry_policy.hpp) | `RetryPolicyConfig`, `ComputeBackoff` | all three |
 | [`retry_engine.hpp`](retry_engine.hpp) | `RetryEngine` | all three |
+
+The three exporters share one pipeline, `OtlpExporterBase`, a CRTP base that
+owns the queue, its lock and condition variable, the `FlushTracker`, the
+`RetryEngine`, the shutdown flag and the worker thread, and implements
+`Export`, `ForceFlush`, `Shutdown`, the worker loop and its drain, and the
+drop and drain-failure accounting. Each exporter supplies only what is its
+signal's: what a drained batch turns into on the wire (`ProcessBatches`;
+`FanOutAndProcess` for traces), and, for traces only, the span budget
+(`max_queued_spans`) and the queue-depth gauge. The base's class comment lists
+the hooks, and the two rules a derived exporter keeps: `StartWorker()` last in
+its constructor, `ShutdownAndJoinWorker()` first in its destructor.
 
 All three exporters retry through one `RetryEngine`. It applies a retry
 budget, exponential backoff with jitter and a per-export deadline
@@ -103,6 +116,6 @@ Track A — Trace SDK.
 - **Per-encode arena** (LOCKED — `memory-model.md` §3.1): on retry, the
   exporter calls `IOtlpEncoder::Encode` again rather than reusing the
   failed `EncodedPayload`. The encoder produces fresh bytes each time.
-- `OtlpExporter::DrainQueue` releases its queue lock before fanning out to the
-  codec, so the worker never holds two non-leaf locks
+- `OtlpExporterBase::DrainQueue` releases its queue lock before calling the
+  exporter's `ProcessBatches`, so the worker never holds two non-leaf locks
   (`docs/threading-model.md` §4 rule 2).
