@@ -53,10 +53,10 @@ TEST(DeadlineAfterTest, TimeoutJustOverTheBoundarySaturates)
 TEST(DeadlineAfterTest, TimeoutThatLandsExactlyOnMaxIsMax)
 {
     // A "now" whose headroom is a whole number of milliseconds.
-    constexpr TimePoint now = TimePoint::max() - 7ms;
-    EXPECT_EQ(mtc::DeadlineAfter(now, 7ms), TimePoint::max());
-    EXPECT_EQ(mtc::DeadlineAfter(now, 6ms), TimePoint::max() - 1ms);
-    EXPECT_EQ(mtc::DeadlineAfter(now, 8ms), TimePoint::max());
+    constexpr TimePoint kNearMax = TimePoint::max() - 7ms;
+    EXPECT_EQ(mtc::DeadlineAfter(kNearMax, 7ms), TimePoint::max());
+    EXPECT_EQ(mtc::DeadlineAfter(kNearMax, 6ms), TimePoint::max() - 1ms);
+    EXPECT_EQ(mtc::DeadlineAfter(kNearMax, 8ms), TimePoint::max());
 }
 
 TEST(DeadlineAfterTest, ZeroTimeoutIsAlreadyDue)
