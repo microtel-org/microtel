@@ -31,12 +31,19 @@ namespace microtel::wire
 class OtlpTraceDecoder final : public internal::IOtlpTraceDecoder
 {
 public:
+    /// @brief The decode arena's first block, on the calling thread's stack.
+    ///        Used only when `max_arena_bytes` is at least this large, and
+    ///        counted against it like any other block.
+    static constexpr std::size_t kInitialArenaBlockBytes = 4096;
+
     /// @brief What one `Decode` call's arena cost, for tests and the fuzzer
     ///        (design §7.3: "the decode arena never exceeds its cap").
     struct ArenaStats
     {
-        std::size_t used = 0;  ///< bytes the counting allocator handed out
-        std::size_t cap = 0;   ///< the `max_arena_bytes` the call was given
+        /// bytes the arena took: its stack first block, if it had one, and
+        /// what the counting allocator handed out
+        std::size_t used = 0;
+        std::size_t cap = 0;  ///< the `max_arena_bytes` the call was given
     };
 
     OtlpTraceDecoder() noexcept = default;

@@ -102,14 +102,26 @@ void* CountingAllocFunc(upb_alloc* alloc, void* ptr, std::size_t oldsize, std::s
     return grown;
 }
 
-/// RAII owner of one decode arena and its allocator. Neither movable nor
-/// copyable: upb holds the allocator's address for the arena's life.
+/// The bytes of the stack first block a decode under @p cap may use: the
+/// whole block, or none when the cap is smaller, so a small cap meets the
+/// arena exactly as it would with no block at all.
+constexpr std::size_t InitialBlockFor(std::size_t cap) noexcept
+{
+    constexpr std::size_t kBlock = OtlpTraceDecoder::kInitialArenaBlockBytes;
+    return cap >= kBlock ? kBlock : 0;
+}
+
+/// RAII owner of one decode arena and its allocator. The arena starts in a
+/// block on the stack, which is charged to the counter up front, so the cap
+/// bounds the whole arena and not only its heap blocks. Neither movable nor
+/// copyable: upb keeps its state inside the block and holds the allocator's
+/// address for the arena's life.
 class CountingArena
 {
 public:
     explicit CountingArena(std::size_t cap) noexcept
-        : m_alloc{.base = {.func = &CountingAllocFunc}, .used = 0, .cap = cap},
-          m_arena(upb_Arena_Init(nullptr, 0, &m_alloc.base))
+        : m_alloc{.base = {.func = &CountingAllocFunc}, .used = InitialBlockFor(cap), .cap = cap},
+          m_arena(upb_Arena_Init(m_block.data(), m_alloc.used, &m_alloc.base))
     {
     }
 
@@ -132,13 +144,19 @@ public:
         return m_arena;
     }
 
-    /// Bytes the allocator has handed out so far; never more than the cap.
+    /// Bytes the arena has taken so far, its stack block included; never
+    /// more than the cap.
     [[nodiscard]] std::size_t Used() const noexcept
     {
         return m_alloc.used;
     }
 
 private:
+    // Left uninitialised: upb writes every byte it hands out before reading
+    // it, and zeroing the block on every call would cost what it saves.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
+    alignas(
+        std::max_align_t) std::array<std::byte, OtlpTraceDecoder::kInitialArenaBlockBytes> m_block;
     CountingAlloc m_alloc;
     upb_Arena* m_arena;
 };

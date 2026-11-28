@@ -386,6 +386,74 @@ TEST(OtlpTraceDecoderTest, AnArenaThatRunsOutPartWayIsTooLarge)
               mti::DecodeFailure::TooLarge);
 }
 
+// What the cap means: the decode arena, every block of it, never holds more
+// than max_arena_bytes, and a decode fits exactly when its cap covers what the
+// same decode uses with room to spare. Swept across caps from nothing to past
+// that use, so the arena's first block is inside the range.
+TEST(OtlpTraceDecoderTest, ADecodeFitsExactlyWhenTheCapCoversItsArena)
+{
+    constexpr int kSpans = 60;
+    constexpr std::size_t kCapStep = 128;
+    std::vector<mti::SpanRecord> spans;
+    for (int i = 0; i < kSpans; ++i)
+    {
+        auto s = Span(1, static_cast<std::uint8_t>(i + 1));
+        s.attributes.push_back({.key = "key", .value = std::string{"a value"}});
+        spans.push_back(std::move(s));
+    }
+    const auto bytes = Encode({}, std::move(spans));
+    mtw::OtlpTraceDecoder::ArenaStats stats;
+    const mtw::OtlpTraceDecoder decoder{&stats};
+    ASSERT_TRUE(decoder.Decode(bytes, kGenerous).has_value());
+    const std::size_t needed = stats.used;
+
+    std::vector<std::size_t> caps{needed - 1, needed};
+    for (std::size_t cap = 0; cap <= needed + kCapStep; cap += kCapStep)
+    {
+        caps.push_back(cap);
+    }
+    for (const std::size_t cap : caps)
+    {
+        const auto r =
+            decoder.Decode(bytes, {.max_spans = 1000, .max_depth = 16, .max_arena_bytes = cap});
+        EXPECT_EQ(r.has_value(), cap >= needed) << "cap " << cap << ", needed " << needed;
+        if (!r.has_value())
+        {
+            EXPECT_EQ(r.error(), mti::DecodeFailure::TooLarge) << "cap " << cap;
+        }
+        EXPECT_LE(stats.used, cap) << "cap " << cap;
+    }
+}
+
+// The arena's first block lives on the stack, not in the counting allocator,
+// and still counts against the cap: a cap of exactly that block leaves no room
+// to grow.
+TEST(OtlpTraceDecoderTest, TheArenasFirstBlockCountsAgainstTheCap)
+{
+    constexpr std::size_t kBlock = mtw::OtlpTraceDecoder::kInitialArenaBlockBytes;
+    constexpr mti::DecodeLimits kBlockOnly{
+        .max_spans = 1000, .max_depth = 16, .max_arena_bytes = kBlock};
+    mtw::OtlpTraceDecoder::ArenaStats stats;
+    const mtw::OtlpTraceDecoder decoder{&stats};
+
+    const auto small = Encode({}, {Span(1, 1)});
+    ASSERT_TRUE(decoder.Decode(small, kGenerous).has_value());
+    EXPECT_GE(stats.used, kBlock);
+    ASSERT_TRUE(decoder.Decode(small, kBlockOnly).has_value());
+    EXPECT_EQ(stats.used, kBlock);
+
+    constexpr int kSpans = 60;
+    std::vector<mti::SpanRecord> spans;
+    for (int i = 0; i < kSpans; ++i)
+    {
+        spans.push_back(Span(1, static_cast<std::uint8_t>(i + 1)));
+    }
+    const auto large = Encode({}, std::move(spans));
+    ASSERT_TRUE(decoder.Decode(large, kGenerous).has_value());
+    ASSERT_GT(stats.used, kBlock);
+    EXPECT_EQ(FailureOf(large, kBlockOnly), mti::DecodeFailure::TooLarge);
+}
+
 TEST(OtlpTraceDecoderTest, AKeyValueWithNoValueIsDroppedAndCounted)
 {
     const auto bytes = Build(
