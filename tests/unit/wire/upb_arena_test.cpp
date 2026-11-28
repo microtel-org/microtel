@@ -18,6 +18,10 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -108,6 +112,53 @@ TEST(UpbArenaTest, DestructorRunsWhenScopeExitsViaException)
     };
 
     EXPECT_THROW(allocate_then_throw(), std::runtime_error);
+}
+
+// The initial-block constructor: small allocations come from the caller's
+// block, and the arena grows through the caller's allocator, which also frees
+// what it grew when the arena dies.
+struct CountingAlloc
+{
+    upb_alloc base{};
+    int allocations = 0;
+    int frees = 0;
+};
+
+void* CountingAllocFunc(upb_alloc* alloc, void* ptr, std::size_t /*oldsize*/, std::size_t size)
+{
+    auto* const self = reinterpret_cast<CountingAlloc*>(alloc);
+    if (size == 0)
+    {
+        ++self->frees;
+        // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+        std::free(ptr);
+        return nullptr;
+    }
+    ++self->allocations;
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+    return std::realloc(ptr, size);
+}
+
+TEST(UpbArenaTest, AnInitialBlockServesSmallAllocationsAndTheAllocatorTheRest)
+{
+    constexpr std::size_t kBlockBytes = 1024;
+    constexpr std::size_t kSmall = 64;
+    constexpr std::size_t kLarge = 4096;
+    alignas(std::max_align_t) std::array<std::byte, kBlockBytes> block{};
+    CountingAlloc alloc{.base = {.func = &CountingAllocFunc}};
+    {
+        const UpbArena arena{std::span{block}, &alloc.base};
+        ASSERT_TRUE(arena.IsValid());
+
+        const auto* const small = static_cast<std::byte*>(upb_Arena_Malloc(arena.Get(), kSmall));
+        EXPECT_GE(small, block.data());
+        EXPECT_LT(small, block.data() + block.size());
+        EXPECT_EQ(alloc.allocations, 0);
+
+        EXPECT_NE(upb_Arena_Malloc(arena.Get(), kLarge), nullptr);
+        EXPECT_EQ(alloc.allocations, 1);
+    }
+    EXPECT_EQ(alloc.frees, alloc.allocations);
 }
 
 TEST(UpbArenaTest, ManyArenasLeakNothing)

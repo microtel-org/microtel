@@ -1087,7 +1087,9 @@ directory. The arena uses a counting `upb_alloc` that refuses to grow past
 `TooLarge`. `upb_Decode` runs with `upb_DecodeOptions_MaxDepth(max_depth)`.
 `kUpb_DecodeOption_AliasString` is **not** used: strings are copied into the
 `SpanRecord`s anyway, and aliasing would only add a lifetime hazard to save one
-copy of data that is already small.
+copy of data that is already small. The arena starts in a 4 KiB block on the
+caller's stack when `max_arena_bytes` allows it, charged against the cap like
+any other block.
 
 The decoder accepts any valid `ExportTraceServiceRequest`, not only the
 subset a microtel leaf emits. Values that `microtel::AttributeValue` cannot

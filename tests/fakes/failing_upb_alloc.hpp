@@ -63,4 +63,65 @@ private:
     upb_alloc_func* m_saved;
 };
 
+/// @brief While alive, upb's global allocator grants the first @p allowed
+/// allocations and refuses every one after, so a test can fail an encode at
+/// each of its allocation points in turn. Frees and grants go to the
+/// allocator it replaced.
+///
+/// `Granted()` counts the allocations it let through, so one run with a large
+/// budget measures how many an encode makes.
+///
+/// @threadsafety As `ScopedFailingUpbAlloc`: process-wide and unsynchronised.
+/// The budget lives in statics, because upb hands the function only the
+/// global `upb_alloc`; one instance at a time.
+class ScopedCountdownUpbAlloc
+{
+public:
+    explicit ScopedCountdownUpbAlloc(std::size_t allowed) noexcept
+    {
+        s_saved = upb_alloc_global.func;
+        s_left = allowed;
+        s_granted = 0;
+        upb_alloc_global.func = &Countdown;
+    }
+
+    ~ScopedCountdownUpbAlloc() noexcept
+    {
+        upb_alloc_global.func = s_saved;
+    }
+
+    ScopedCountdownUpbAlloc(const ScopedCountdownUpbAlloc&) = delete;
+    ScopedCountdownUpbAlloc& operator=(const ScopedCountdownUpbAlloc&) = delete;
+    ScopedCountdownUpbAlloc(ScopedCountdownUpbAlloc&&) = delete;
+    ScopedCountdownUpbAlloc& operator=(ScopedCountdownUpbAlloc&&) = delete;
+
+    /// @brief Allocations granted so far.
+    [[nodiscard]] static std::size_t Granted() noexcept
+    {
+        return s_granted;
+    }
+
+private:
+    static void* Countdown(upb_alloc* alloc,
+                           void* ptr,
+                           std::size_t oldsize,
+                           std::size_t size) noexcept
+    {
+        if (size != 0)
+        {
+            if (s_left == 0)
+            {
+                return nullptr;
+            }
+            --s_left;
+            ++s_granted;
+        }
+        return s_saved(alloc, ptr, oldsize, size);
+    }
+
+    static inline upb_alloc_func* s_saved = nullptr;
+    static inline std::size_t s_left = 0;
+    static inline std::size_t s_granted = 0;
+};
+
 }  // namespace microtel::testing

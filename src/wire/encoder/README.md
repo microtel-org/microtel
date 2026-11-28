@@ -65,6 +65,9 @@ C and E could unblock (`docs/development.md` §2).
 - `tests/unit/wire/otlp_metric_encoder_test.cpp` and
   `otlp_log_encoder_test.cpp`: the same for metrics and logs.
 - `tests/unit/wire/upb_arena_test.cpp`: arena lifetime.
+- `tests/unit/wire/otlp_encoder_alloc_failure_test.cpp`: each signal's encode
+  failed at every one of its upb allocations in turn; each yields nothing or
+  the complete payload.
 - `tests/unit/wire/otlp_trace_decoder_test.cpp`: the decoder, round-tripped
   against the encoder and fed shapes the encoder cannot produce;
   `tests/fuzz/otlp_trace_decoder_fuzz.cpp` fuzzes it.
@@ -82,6 +85,12 @@ C and E could unblock (`docs/development.md` §2).
   call for the decoder (`memory-model.md` §3.1). The arena is
   constructed at entry and destroyed before `Encode` returns. No arena
   outlives a single call, and no upb pointer survives it.
+- **The arena starts on the stack.** Its first block is 16 KiB of the
+  encoding thread's stack (an exporter worker), 4 KiB of the ingest caller's
+  for the decoder, where it counts against `max_arena_bytes`. Later blocks
+  come from the heap. The encoder's allocator records any failure, and a
+  failure anywhere makes `Encode` return an empty payload without serializing
+  (`error-model.md` §7.3).
 - **`EncodedPayload` is a `std::unique_ptr<std::byte[]>` + `size_t`
   pair** (LOCKED — `memory-model.md` §3.2, ICP 0003). The encoder
   allocates a fresh byte buffer on each call and transfers ownership; the

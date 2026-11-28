@@ -111,13 +111,16 @@ TEST(OtlpMetricEncoderTest, EmptyBatch_ReturnsEmptyPayload)
 
 // ── Arena allocation failure → empty payload ─────────────────────────────────
 
+// The batch outgrows the arena's initial block, so the encode needs upb's
+// allocator.
 TEST(OtlpMetricEncoderTest, ArenaAllocationFailure_ReturnsEmptyPayload)
 {
+    constexpr std::size_t kMetrics = 1000;
     const mti::MetricRecord rec{
         .name = "requests",
         .data = mti::GaugeData{.points = {{.value = std::int64_t{1}}}},
     };
-    const mti::MetricBatchHandle batch = MakeBatch({rec});
+    const mti::MetricBatchHandle batch = MakeBatch(std::vector<mti::MetricRecord>(kMetrics, rec));
     mtw::OtlpEncoder enc;
 
     mti::EncodedPayload payload;
