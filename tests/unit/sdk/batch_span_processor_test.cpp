@@ -162,6 +162,28 @@ TEST(BatchSpanProcessorTest, Shutdown_WorkerStalledInExport_ReturnsTimedOutWithi
     bsp->JoinWorker();
 }
 
+// A zero timeout is a budget already spent (ICP 0041 hands each stage 0 ms
+// once the provider's deadline has passed). The worker only exits after
+// Shutdown signals it, so in no time at all it cannot have been seen to
+// finish: Shutdown(0) is always TimedOut, never a race the worker sometimes
+// wins. SdkProviderTest.TracerOutlivesProvider_AfterTimedOutShutdown_WorkerIsJoined
+// relies on it. Repeated, because the race it rules out is a narrow one.
+TEST(BatchSpanProcessorTest, Shutdown_ZeroTimeout_IsAlwaysTimedOut)
+{
+    constexpr int kRounds = 200;
+    int completed = 0;
+    for (int i = 0; i < kRounds; ++i)
+    {
+        mtfk::FakeExporter exp;
+        auto bsp = MakeBsp(exp);
+        if (bsp->Shutdown(std::chrono::milliseconds{0}) != mt::Status::TimedOut)
+        {
+            ++completed;
+        }
+    }
+    EXPECT_EQ(completed, 0) << "Shutdown(0ms) reported the worker finished";
+}
+
 TEST(BatchSpanProcessorTest, OnStart_IsNoOp)
 {
     mtfk::FakeExporter exp;

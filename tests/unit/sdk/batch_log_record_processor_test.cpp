@@ -136,6 +136,24 @@ TEST(BatchLogRecordProcessorTest, ShutdownWithWorkerStalledInExportReturnsTimedO
     blp->JoinWorker();
 }
 
+// The log-side twin of BatchSpanProcessorTest.Shutdown_ZeroTimeout_IsAlwaysTimedOut:
+// a zero budget cannot observe the worker's exit, so it is always TimedOut.
+TEST(BatchLogRecordProcessorTest, ShutdownWithZeroTimeoutIsAlwaysTimedOut)
+{
+    constexpr int kRounds = 200;
+    int completed = 0;
+    for (int i = 0; i < kRounds; ++i)
+    {
+        mtfk::FakeLogExporter exp;
+        auto blp = MakeBlp(exp);
+        if (blp->Shutdown(std::chrono::milliseconds{0}) != mt::Status::TimedOut)
+        {
+            ++completed;
+        }
+    }
+    EXPECT_EQ(completed, 0) << "Shutdown(0ms) reported the worker finished";
+}
+
 TEST(BatchLogRecordProcessorTest, ForceFlushEmptyReturnsCompleted)
 {
     mtfk::FakeLogExporter exp;
