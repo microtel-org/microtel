@@ -78,7 +78,7 @@ This section said "v1 always has exactly one worker per process", justified by m
 
 The two roles are separated by a queue, and conflating them is what the old text did:
 
-**Processor worker.** Owned by a `BatchSpanProcessor` / `BatchLogRecordProcessor`. Created at processor construction; joined at `Shutdown` or destruction.
+**Processor worker.** Owned by a `BatchSpanProcessor` / `BatchLogRecordProcessor`. Created at processor construction. `Shutdown(timeout)` waits for it up to the timeout and joins it if it exited, returning `TimedOut` if it did not; a worker still inside the exporter is joined later, by `JoinWorker` or the destructor, never detached.
 
 - **Owns:** batch construction state — the record queue and its batching deadline.
 - **Drains:** the record queue (consumer side; multiple producers).
@@ -235,6 +235,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_mu` | `EpollReactor` | `m_callbacks` register / unregister / dispatch lookup |
 | `m_pending_mu`, `m_cancel_mu` | `Http2Transport` | request-queue push / drain; cancel-queue push / drain |
 | `m_io_done_mu` | `Http2Transport` | the I/O-loop-exited flag `Close` waits on |
+| `m_done_mu` | `BatchSpanProcessor`, `BatchLogRecordProcessor` | the worker-exited flag `Shutdown` waits on; a leaf, never held with `m_mu` |
 | `m_mu` | `LeafTable` (the leaf receiver's, v1.2 concentrator builds only) | one leaf lookup, insert (with its idle and LRU evictions) or boot-anchor update; a leaf lock, never held across a call out — the leaf's settings (including the user's resolver) and its Resource are resolved before it is taken and the processor is called after it is released ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.5) |
 
 There is **no completion lock and no shutdown lock**: request completion is a `std::promise` / `std::future` pair (§3.3), and shutdown is a set of atomic flags (§5.3).

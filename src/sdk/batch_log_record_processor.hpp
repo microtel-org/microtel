@@ -135,6 +135,12 @@ private:
     std::size_t m_flush_done_seq{0};
     std::condition_variable m_flush_cv;
 
+    /// Guards `m_done`, the worker-exited flag `Shutdown` waits on. A leaf:
+    /// held for the flag's read or write, never with `m_mu`.
+    std::mutex m_done_mu;
+    std::condition_variable m_done_cv;
+    bool m_done{false};
+
     std::thread m_worker;
 };
 

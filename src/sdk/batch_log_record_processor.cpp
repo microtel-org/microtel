@@ -98,16 +98,26 @@ microtel::Status BatchLogRecordProcessor::ForceFlush(std::chrono::milliseconds t
 
 bool BatchLogRecordProcessor::JoinWithTimeout(std::chrono::milliseconds timeout) noexcept
 {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (m_worker.joinable())
+    // Wait for the worker to publish its exit, bounded by the caller's
+    // timeout. This used to check the deadline and then call a bare join(),
+    // so a worker stalled in a slow exporter hung Shutdown -- and through it
+    // Provider::Shutdown -- and still reported Completed.
+    const bool exited_in_time = [&]
     {
-        if (std::chrono::steady_clock::now() >= deadline)
-        {
-            return false;
-        }
-        m_worker.join();
+        std::unique_lock lock{m_done_mu};
+        return m_done_cv.wait_for(lock, timeout, [this] { return m_done; });
+    }();
+
+    // Not detached on a timeout: the worker touches members of `this`, so
+    // detaching a thread that has not finished would leave it running against
+    // a destroyed processor. The timeout governs how long the caller waits
+    // before being told the truth, not whether the join happens -- JoinWorker
+    // or the destructor joins it later.
+    if (exited_in_time)
+    {
+        JoinWorker();
     }
-    return true;
+    return exited_in_time;
 }
 
 microtel::Status BatchLogRecordProcessor::Shutdown(std::chrono::milliseconds timeout) noexcept
@@ -178,6 +188,11 @@ void BatchLogRecordProcessor::WorkerLoop() noexcept
             break;
         }
     }
+    // The worker's last act. Notified under the lock, so a Shutdown that sees
+    // m_done cannot race the notify.
+    const std::scoped_lock lock{m_done_mu};
+    m_done = true;
+    m_done_cv.notify_all();
 }
 
 void BatchLogRecordProcessor::RecordDropped(DropReason reason) noexcept
