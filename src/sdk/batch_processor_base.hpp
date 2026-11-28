@@ -96,6 +96,8 @@ public:
     /// whether the worker finished in it. A worker still inside the exporter
     /// when the timeout runs out is left running, and `TimedOut` is returned;
     /// it is joined later, by `JoinWorker` or the destructor, never detached.
+    /// A zero timeout always returns `TimedOut`: the worker exits only after
+    /// this signals it, so no wait at all cannot see it finish.
     ///
     /// @return `Completed` if the worker exited in time, `TimedOut` if not,
     ///         `AlreadyShutDown` on every call after the first.
@@ -294,6 +296,15 @@ private:
     /// @return whether it exited in time.
     [[nodiscard]] bool WaitForWorkerExit(std::chrono::milliseconds timeout) noexcept
     {
+        // No budget, no wait: ICP 0041 hands a stage 0 ms once the provider's
+        // deadline has passed. The worker exits only after Shutdown signals
+        // it, so a zero-length wait could see it finish only by winning a
+        // race; report TimedOut every time instead, as the old deadline check
+        // did, and leave the join to JoinWorker.
+        if (timeout <= std::chrono::milliseconds::zero())
+        {
+            return false;
+        }
         // Wait for the worker to publish its exit, bounded by the caller's
         // timeout. This used to check the deadline and then call a bare
         // join(), so a worker stalled in a slow exporter hung Shutdown -- and
