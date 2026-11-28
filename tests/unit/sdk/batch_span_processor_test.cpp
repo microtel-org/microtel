@@ -184,6 +184,53 @@ TEST(BatchSpanProcessorTest, Shutdown_ZeroTimeout_IsAlwaysTimedOut)
     EXPECT_EQ(completed, 0) << "Shutdown(0ms) reported the worker finished";
 }
 
+// A caller's "wait forever" (issue #572). The wait used to add the timeout to
+// "now", which overflowed and wrapped into the past, so Shutdown gave up at
+// once on a worker still exporting. Released after kStallTimeout: a Shutdown
+// that has not returned by then is waiting, as asked.
+TEST(BatchSpanProcessorTest, Shutdown_UnboundedTimeout_WaitsForTheWorker)
+{
+    mtfk::FakeBlockingExporter exp;
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_export_batch_size = 1;
+    auto bsp = std::make_unique<mt::sdk::BatchSpanProcessor>(
+        &exp, std::make_shared<const mt::Resource>(), opts);
+    EndSpan(*bsp, "stalled");
+    ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
+
+    auto shutdown = std::async(std::launch::async,
+                               [&bsp] { return bsp->Shutdown(std::chrono::milliseconds::max()); });
+    const bool waited = shutdown.wait_for(kStallTimeout) == std::future_status::timeout;
+    exp.gate.Release();
+
+    EXPECT_TRUE(waited) << "Shutdown(milliseconds::max()) returned while the worker was exporting";
+    EXPECT_EQ(shutdown.get(), mt::Status::Completed);
+    bsp->JoinWorker();
+}
+
+TEST(BatchSpanProcessorTest, ForceFlush_UnboundedTimeout_WaitsForTheFlush)
+{
+    mtfk::FakeBlockingExporter exp;
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_export_batch_size = 1;
+    auto bsp = std::make_unique<mt::sdk::BatchSpanProcessor>(
+        &exp, std::make_shared<const mt::Resource>(), opts);
+    EndSpan(*bsp, "stalled");
+    ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
+
+    auto flush = std::async(std::launch::async,
+                            [&bsp] { return bsp->ForceFlush(std::chrono::milliseconds::max()); });
+    const bool waited = flush.wait_for(kStallTimeout) == std::future_status::timeout;
+    exp.gate.Release();
+
+    EXPECT_TRUE(waited)
+        << "ForceFlush(milliseconds::max()) returned while the worker was exporting";
+    EXPECT_EQ(flush.get(), mt::Status::Completed);
+    (void)bsp->Shutdown(kReturnBound);
+}
+
 TEST(BatchSpanProcessorTest, OnStart_IsNoOp)
 {
     mtfk::FakeExporter exp;

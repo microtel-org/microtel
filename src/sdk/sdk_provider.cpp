@@ -12,6 +12,7 @@
 #include "microtel/tracer.hpp"
 
 #include "common/config/config_validator.hpp"
+#include "common/deadline.hpp"
 #include "common/internal_log.hpp"
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/batch_span_processor.hpp"
@@ -294,8 +295,9 @@ Status SdkProvider::FlushPipeline(std::chrono::milliseconds timeout) noexcept
     // queue first, then drain the exporter queue (the actual sends). Every
     // stage runs whatever the ones before it returned, against one shared
     // deadline, and the statuses fold worst-first (ICP 0041, #486): a slow
-    // trace stage must not stop the logs being flushed.
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    // trace stage must not stop the logs being flushed. Saturated, so a
+    // caller's milliseconds::max() means no deadline (issue #572).
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
     Status status = m_trace->processor->ForceFlush(Remaining(deadline));
     status = WorseOf(status, m_exporter->ForceFlush(Remaining(deadline)));
     // Metric reader ForceFlush: collect a snapshot then flush the exporter.
@@ -343,7 +345,7 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     m_shut_down.store(true, std::memory_order_release);
     // One deadline for the whole sequence: each component is handed the time
     // remaining, not the caller's whole timeout (ICP 0041).
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
     if (m_export_channel != nullptr)
     {
         // Every Send from here on gets a deadline no later than this one

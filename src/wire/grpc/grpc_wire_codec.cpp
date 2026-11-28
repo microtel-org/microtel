@@ -9,6 +9,7 @@
 #include "microtel/internal/wire_result.hpp"
 #include "microtel/version.hpp"
 
+#include "common/deadline.hpp"
 #include "common/internal_log.hpp"
 #include "wire/grpc/grpc_status.hpp"
 #include "wire/gzip.hpp"
@@ -1065,7 +1066,12 @@ internal::WireResult GrpcWireCodec::Send(internal::EncodedPayload&& payload,
     // mid-connection drop path did until ICP 0018. That path now fulfils, so
     // this is defence in depth: a future bug that abandons a promise costs one
     // deadline, not a permanently wedged exporter thread.
-    if (fut.wait_for(deadline) != std::future_status::ready)
+    //
+    // wait_until on a saturated deadline: libstdc++'s wait_for adds the
+    // deadline to now() unsaturated, so milliseconds::max() wrapped into the
+    // past and the request was cancelled at once (issue #572).
+    if (fut.wait_until(common::DeadlineAfter<std::chrono::steady_clock>(deadline)) !=
+        std::future_status::ready)
     {
         m_transport->Cancel(handle);
         return internal::WireResult{

@@ -214,3 +214,34 @@ TEST(RetryEngineTest, MaxAttemptsCountsTheFanOut)
 
     EXPECT_EQ(retries, 2) << "3 attempts = the fan-out + 2 retries";
 }
+
+// An unbounded retry budget (issue #572). `ClockNow() + milliseconds::max()`
+// used to overflow and wrap into the past, so the look-ahead found the first
+// backoff already past the budget and never retried.
+TEST(RetryEngineTest, UnboundedBudget_Retries)
+{
+    mtmk::FakeSteadyClock clock;
+    clock.now = mti::TimePointSteady{} + std::chrono::hours{1};
+    mte::RetryEngine engine{
+        Policy(2, std::chrono::milliseconds{0}, std::chrono::milliseconds::max()), nullptr, &clock};
+
+    const auto timing = SettleAndTimeFirstRetry(engine, Retryable());
+
+    EXPECT_EQ(timing.retries, 1);
+}
+
+// A Retry-After too long to add to "now" (a peer can send one) is a backoff
+// past any finite budget. `ClockNow() + backoff` used to wrap into the past,
+// pass the look-ahead, and retry at once instead of giving up.
+TEST(RetryEngineTest, RetryAfterTooLongToAdd_IsPastTheBudget)
+{
+    mtmk::FakeSteadyClock clock;
+    clock.now = mti::TimePointSteady{} + std::chrono::hours{1};
+    mte::RetryEngine engine{
+        Policy(5, std::chrono::milliseconds{0}, std::chrono::minutes(5)), nullptr, &clock};
+
+    const auto timing =
+        SettleAndTimeFirstRetry(engine, Retryable(std::chrono::milliseconds::max()));
+
+    EXPECT_EQ(timing.retries, 0);
+}

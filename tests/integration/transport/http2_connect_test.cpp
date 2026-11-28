@@ -507,6 +507,33 @@ TEST(Http2TransportIntegrationTest, Connect_InsecureLoopback_Succeeds)
 // off the frame, so the assertion is on what nghttp2 recorded as in force.
 // ---------------------------------------------------------------------------
 
+// A caller's "wait forever" (issue #572). `now + milliseconds::max()` used to
+// overflow and wrap into the past, so Connect gave up on the TCP connect or
+// the SETTINGS ACK before either had a chance, and Close reported TimedOut
+// without waiting for the I/O thread.
+TEST(Http2TransportIntegrationTest, UnboundedTimeouts_ConnectAndCloseComplete)
+{
+    MinimalHttp2Server server;
+    const int port = server.Start();
+    ASSERT_GT(port, 0);
+
+    auto reactor_result = mtt::EpollReactor::Create();
+    ASSERT_TRUE(reactor_result.has_value());
+    auto transport_result = mtt::Http2Transport::Create(std::move(*reactor_result));
+    ASSERT_TRUE(transport_result.has_value());
+    auto& t = *transport_result;
+
+    mti::ConnectOptions opts;
+    opts.endpoint = "http://127.0.0.1:" + std::to_string(port);
+    opts.insecure = true;
+    opts.connect_timeout = std::chrono::milliseconds::max();
+
+    const auto result = t->Connect(opts);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    EXPECT_EQ(t->Close(std::chrono::milliseconds::max()), mt::Status::Completed);
+    server.Stop();
+}
+
 TEST(Http2TransportIntegrationTest, Connect_AdvertisesMaxHeaderListSize)
 {
     MinimalHttp2Server server;

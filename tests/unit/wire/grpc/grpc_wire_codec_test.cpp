@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -1082,6 +1083,32 @@ TEST(GrpcWireCodecTest, Send_PromiseNeverFulfilled_TimesOutInsteadOfHanging)
     // Returned near the deadline rather than blocking indefinitely.
     EXPECT_LT(elapsed, std::chrono::seconds(5));
     EXPECT_EQ(transport.cancel_call_count, 1) << "the abandoned request must be cancelled";
+}
+
+// A caller's "wait forever" (issue #572). The wait used to add the deadline to
+// "now", which overflowed and wrapped into the past, so the request was
+// cancelled as soon as it was sent. The transport answers after the hold: a
+// Send that has not returned by then is waiting, as asked.
+TEST(GrpcWireCodecTest, Send_UnboundedDeadline_WaitsForTheResponse)
+{
+    constexpr auto kHold = std::chrono::milliseconds(50);
+    constexpr auto kBound = std::chrono::seconds(5);
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    std::promise<void> sent;
+    transport.on_abandon = [&sent] { sent.set_value(); };
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    auto send = std::async(std::launch::async,
+                           [&codec]
+                           { return codec.Send(MakePayload(), std::chrono::milliseconds::max()); });
+    ASSERT_EQ(sent.get_future().wait_for(kBound), std::future_status::ready);
+    const bool waited = send.wait_for(kHold) == std::future_status::timeout;
+    transport.abandoned.front().set_value(mti::TransportResult{});
+    (void)send.get();
+
+    EXPECT_TRUE(waited) << "Send(milliseconds::max()) gave up before the response";
+    EXPECT_EQ(transport.cancel_call_count, 0) << "the request must not be cancelled";
 }
 
 // ---------------------------------------------------------------------------

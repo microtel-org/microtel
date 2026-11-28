@@ -7,6 +7,7 @@
 #include "microtel/internal/transport.hpp"
 #include "microtel/log_sink.hpp"
 
+#include "common/deadline.hpp"
 #include "common/internal_log.hpp"
 #include "transport/nosignal_io.hpp"
 
@@ -381,7 +382,7 @@ internal::RequestHandle Http1Transport::Send(internal::RequestSpec spec) noexcep
     const std::uint64_t id = m_next_id.fetch_add(1, std::memory_order_relaxed);
     std::promise<internal::TransportResult> promise;
     auto future = promise.get_future();
-    const auto deadline = std::chrono::steady_clock::now() + spec.deadline;
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(spec.deadline);
     {
         const std::scoped_lock lk{m_mu};
         if (m_queue.size() >= m_max_pending_requests.load(std::memory_order_relaxed))

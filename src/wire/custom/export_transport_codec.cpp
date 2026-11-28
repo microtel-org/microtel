@@ -6,6 +6,7 @@
 #include "microtel/error.hpp"
 #include "microtel/log_sink.hpp"
 
+#include "common/deadline.hpp"
 #include "common/internal_log.hpp"
 
 #include <algorithm>
@@ -107,7 +108,7 @@ internal::WireResult ExportTransportChannel::Send(ExportSignal signal,
         // be handed a deadline already gone, and a transport told to stop.
         return Failure(false, Error::Kind::Network, "export transport: shut down");
     }
-    internal::TimePointSteady deadline = now + per_export;
+    internal::TimePointSteady deadline = common::DeadlineAfter(now, per_export);
     {
         const std::scoped_lock lock{m_mu};
         if (m_shutdown_deadline.has_value())
@@ -194,7 +195,7 @@ void ExportTransportChannel::NoteOutcome(bool success) noexcept
 
 void ExportTransportChannel::BeginShutdown(std::chrono::milliseconds timeout) noexcept
 {
-    const internal::TimePointSteady deadline = Now() + timeout;
+    const internal::TimePointSteady deadline = common::DeadlineAfter(Now(), timeout);
     const std::scoped_lock lock{m_mu};
     if (!m_shutdown_deadline.has_value())
     {

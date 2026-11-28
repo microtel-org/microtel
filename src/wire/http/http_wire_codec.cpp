@@ -8,6 +8,7 @@
 #include "microtel/internal/transport.hpp"
 #include "microtel/internal/wire_result.hpp"
 
+#include "common/deadline.hpp"
 #include "wire/gzip.hpp"
 #include "wire/header_validation.hpp"
 #include "wire/otlp_response.hpp"
@@ -460,7 +461,10 @@ internal::WireResult HttpWireCodec::Send(internal::EncodedPayload&& payload,
     auto handle = m_transport->Send(std::move(spec));
     auto& fut = handle.Future();
 
-    const auto status = fut.wait_for(deadline);
+    // wait_until on a saturated deadline: libstdc++'s wait_for adds the
+    // deadline to now() unsaturated, so milliseconds::max() wrapped into the
+    // past and the request was cancelled at once (issue #572).
+    const auto status = fut.wait_until(common::DeadlineAfter<std::chrono::steady_clock>(deadline));
     if (status != std::future_status::ready)
     {
         m_transport->Cancel(handle);
@@ -510,12 +514,8 @@ internal::WireResult HttpWireCodec::ClassifyResponse(const internal::TransportRe
 internal::WireResult HttpWireCodec::CollectOneResult(
     InFlight& item, std::chrono::steady_clock::time_point deadline_point)
 {
-    const auto remaining = deadline_point - std::chrono::steady_clock::now();
-    const auto wait_ms = (remaining > std::chrono::nanoseconds{0})
-                             ? std::chrono::duration_cast<std::chrono::milliseconds>(remaining)
-                             : std::chrono::milliseconds{0};
-
-    const auto status = item.handle.Future().wait_for(wait_ms);
+    // A deadline already past is a poll, as a zero wait_for was.
+    const auto status = item.handle.Future().wait_until(deadline_point);
     if (status != std::future_status::ready)
     {
         m_transport->Cancel(item.handle);
@@ -566,7 +566,7 @@ std::vector<internal::WireResult> HttpWireCodec::SendAll(
     // loop.
     std::vector<InFlight> in_flight;
     in_flight.reserve(payloads.size());
-    const auto deadline_point = std::chrono::steady_clock::now() + deadline;
+    const auto deadline_point = common::DeadlineAfter<std::chrono::steady_clock>(deadline);
 
     // Indexed rather than appended: a payload that fails to compress never
     // reaches `in_flight`, so `results[i]` would otherwise drift out of step

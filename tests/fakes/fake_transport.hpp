@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <future>
 #include <utility>
 #include <vector>
@@ -64,6 +65,10 @@ public:
     /// Holds the unfulfilled promises alive; letting them destruct would set
     /// broken_promise and the future would throw instead of blocking.
     std::vector<std::promise<internal::TransportResult>> abandoned;
+    /// Called by `Send`, on the caller's thread, after it has stored an
+    /// abandoned promise. A test that runs `Send` on another thread waits for
+    /// it before touching `abandoned`, so that it can fulfil the promise late.
+    std::function<void()> on_abandon;
     /// Default-constructed (`success=false`); test sets `default_response.success = true`
     /// to opt in to a successful default.
     internal::TransportResult default_response{};
@@ -88,6 +93,10 @@ public:
             // Keeping it alive (rather than letting ~promise set broken_promise)
             // is what makes the wait block rather than throw.
             abandoned.push_back(std::move(p));
+            if (on_abandon)
+            {
+                on_abandon();
+            }
             return internal::RequestHandle{static_cast<std::uint64_t>(sent_specs.size()),
                                            std::move(f)};
         }

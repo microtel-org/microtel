@@ -5,6 +5,8 @@
 
 #include "microtel/status.hpp"
 
+#include "common/deadline.hpp"
+
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -210,7 +212,13 @@ private:
                            std::condition_variable& cv,
                            std::chrono::milliseconds timeout) noexcept
     {
-        const bool in_time = cv.wait_for(lock, timeout, [&waiter] { return waiter.Reached(); });
+        // wait_until on a saturated deadline, not wait_for: libstdc++'s
+        // wait_for adds the timeout to now() unsaturated, so a caller's
+        // milliseconds::max() wrapped into the past (issue #572).
+        const bool in_time =
+            cv.wait_until(lock,
+                          common::DeadlineAfter<std::chrono::steady_clock>(timeout),
+                          [&waiter] { return waiter.Reached(); });
         return Outcome{.status = waiter.StatusOf(in_time), .in_time = in_time};
     }
 

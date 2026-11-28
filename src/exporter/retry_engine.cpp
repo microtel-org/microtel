@@ -6,6 +6,7 @@
 #include "microtel/error.hpp"
 #include "microtel/provider.hpp"
 
+#include "common/deadline.hpp"
 #include "exporter/retry_policy.hpp"
 
 #include <chrono>
@@ -75,7 +76,8 @@ std::optional<internal::WireResult> RetryEngine::RunRetryLoop(
     const internal::WireResult& first_attempt, const RetryAttempt& retry)
 {
     const std::uint32_t max_attempts = (m_policy.max_attempts > 0U) ? m_policy.max_attempts : 1U;
-    const auto budget_deadline = ClockNow() + m_policy.retry_budget;
+    // Saturated, so a budget of milliseconds::max() means none (issue #572).
+    const auto budget_deadline = common::DeadlineAfter(ClockNow(), m_policy.retry_budget);
 
     // The fan-out already made attempt 0. Every retry, the first included,
     // backs off on the result before it (issue #311): the fan-out's
@@ -107,7 +109,8 @@ bool RetryEngine::BackOffBeforeRetry(const internal::WireResult& last,
     // Look-ahead, per `docs/sequences/retry-after-failure.md` §4: exit when
     // the *upcoming* sleep would reach or pass the budget, not once the
     // budget is already spent (issue #195). `backoff` is never negative.
-    if (ClockNow() + backoff >= budget_deadline)
+    // Saturated too: a peer's Retry-After can be too long to add to "now".
+    if (common::DeadlineAfter(ClockNow(), backoff) >= budget_deadline)
     {
         return false;
     }
@@ -120,7 +123,11 @@ bool RetryEngine::SleepUnlessAborted(std::chrono::milliseconds backoff)
     // can end it: an uninterruptible sleep held `Shutdown`'s join, and the
     // destructor's, for the rest of the backoff schedule (issue #310).
     std::unique_lock lock{m_mu};
-    return !m_cv.wait_for(lock, backoff, [this] { return m_aborted; });
+    // wait_until on a saturated deadline: libstdc++'s wait_for adds the
+    // backoff to now() unsaturated (issue #572).
+    return !m_cv.wait_until(lock,
+                            common::DeadlineAfter<std::chrono::steady_clock>(backoff),
+                            [this] { return m_aborted; });
 }
 
 void RetryEngine::RecordOutcome(const internal::WireResult& result,
