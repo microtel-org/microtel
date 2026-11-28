@@ -118,15 +118,33 @@ bool AttributeSet::MatchesSpan(AttributeSpan attrs) const
     {
         return false;
     }
-    // attrs is unordered; match each owned pair against the borrowed span.
-    return std::ranges::all_of(m_pairs,
-                               [attrs](const KeyValue& mine)
+    // Look each borrowed pair up in the sorted owned pairs. With distinct keys
+    // in attrs (the precondition), n distinct keys all found among n owned
+    // pairs means the owned keys are distinct too, so the sets are equal. The
+    // other direction, looking owned pairs up in attrs, would let an owned
+    // duplicate key match a span that lacks one of its keys.
+    return std::ranges::all_of(attrs,
+                               [this](const KeyValue& theirs)
                                {
-                                   const auto found = std::ranges::find_if(
-                                       attrs,
-                                       [&mine](const KeyValue& kv) { return kv.key == mine.key; });
-                                   return found != attrs.end() && found->value == mine.value;
+                                   const auto found = std::ranges::lower_bound(
+                                       m_pairs, theirs.key, {}, &KeyValue::key);
+                                   return found != m_pairs.end() && found->key == theirs.key &&
+                                          found->value == theirs.value;
                                });
+}
+
+bool AttributeSet::HasDistinctKeys(AttributeSpan attrs)
+{
+    // Quadratic, but over a measurement's few attributes and without
+    // allocating, which a sort of a copy would.
+    for (auto it = attrs.begin(); it != attrs.end(); ++it)
+    {
+        if (std::ranges::find(attrs.begin(), it, it->key, &KeyValue::key) != it)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 const AttributeSet& OverflowAttributeSet()

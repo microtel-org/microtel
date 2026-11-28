@@ -27,9 +27,8 @@ namespace microtel::sdk
 ///
 /// v1.2 scope note: temporality is cumulative (retain on collect); delta/reset,
 /// cardinality limits, and value validation land in their own increments.
-/// Lookup currently materialises an `AttributeSet` per `Add`; the no-allocation
-/// heterogeneous probe (via `AttributeSet::HashOf`/`MatchesSpan`) is a
-/// benchmark-driven follow-up.
+/// An `Add` on an existing series allocates nothing: `SeriesTable` finds it by
+/// a heterogeneous probe (`AttributeProbe`).
 ///
 /// @threadsafety Thread-safe — `Add` and `Collect` may be called concurrently.
 template <typename T>
