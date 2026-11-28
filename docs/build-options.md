@@ -34,7 +34,7 @@ Declared in the top-level `CMakeLists.txt`; experimental in v1.2.
 | Option | Default | Effect |
 |---|---|---|
 | `MICROTEL_BUILD_LEAF` | `OFF` | Builds the C11 leaf library, exported as `microtel::leaf` ([`leaf/`](../leaf/README.md)). It also builds on its own with `cmake -S leaf`, below. |
-| `MICROTEL_LEAF_ENCODER` | `nanopb` | Leaf encoder backend: `nanopb` (microcontrollers, no heap) or `upb` (Linux-class boards). Same bytes either way. |
+| `MICROTEL_LEAF_ENCODER` | `nanopb` | Leaf encoder backend: `nanopb` (microcontrollers, no heap), `upb` (Linux-class boards) or `wire` (microcontrollers: writes protobuf itself, no encoder runtime, no heap; [ICP 0051](icps/0051-leaf-wire-encoder-backend.md)). Same bytes from all three. Phase 2.8 makes `wire` the default and retires `nanopb`. |
 | `MICROTEL_WITH_CONCENTRATOR` | `OFF` | Compiles the concentrator's leaf receiver. When `OFF`, `Provider::GetLeafReceiver()` returns a receiver that answers `Disabled`, and a configuration that enables it fails `Build()` ([configuration.md](configuration.md) §3.14). Off by default because it parses untrusted bytes and links upb's decoder. |
 
 ## Packaging
@@ -71,7 +71,7 @@ build.
 |---|---|---|---|
 | `MICROTEL_LEAF_ENCODER` | [`leaf/CMakeLists.txt`](../leaf/CMakeLists.txt) | `nanopb` | The same backend choice as above, for a standalone leaf build. In-tree, the top-level definition wins. |
 | `MICROTEL_WARNINGS_AS_ERRORS` | `cmake/MicrotelWarnings.cmake` | `ON` | As above, for the standalone leaf and the leaf target runner. |
-| `MICROTEL_LEAF_TARGET_BOARD` | [`tests/leaf/target/CMakeLists.txt`](../tests/leaf/target/CMakeLists.txt) | `hosted` | Where the leaf test runner runs: `hosted`, `microbit` (Cortex-M0) or `mps2-an386` (Cortex-M4). The runner builds both encoder backends and forces `MICROTEL_LEAF_ENCODER=upb` internally. |
+| `MICROTEL_LEAF_TARGET_BOARD` | [`tests/leaf/target/CMakeLists.txt`](../tests/leaf/target/CMakeLists.txt) | `hosted` | Where the leaf test runner runs: `hosted`, `microbit` (Cortex-M0) or `mps2-an386` (Cortex-M4). The runner builds every encoder backend and forces `MICROTEL_LEAF_ENCODER=upb` internally. |
 | `MICROTEL_LEAF_TARGET_GTEST` | `tests/leaf/target/CMakeLists.txt` | `OFF` | Also builds the gtest leaf suite (hosted boards only). |
 | `MICROTEL_LEAF_CPU` | [`cmake/toolchains/arm-none-eabi.cmake`](../cmake/toolchains/arm-none-eabi.cmake) | `cortex-m0plus` | The Cortex-M core passed as `-mcpu`; any value the compiler accepts. |
 

@@ -273,12 +273,13 @@ symbols_of() {
 #     (§1.9). Only defined symbols count: its undefined references are to libc
 #     and to the renamed upb archives, which the passes above already cover.
 #
-#   - a nanopb leaf needs no heap: when libmicrotel_leaf.a is built with the
-#     nanopb backend (it defines microtel_leaf_internal_encode_nanopb), neither
-#     it nor the nanopb archives may reference an allocator. This is the
-#     mechanical form of §7.6's "the nanopb leaf needs no heap". A upb leaf
-#     does reference malloc: upb falls back to the heap when no scratch
-#     buffer is configured (§2.2).
+#   - a nanopb or wire leaf needs no heap: when libmicrotel_leaf.a is built
+#     with the nanopb backend (it defines microtel_leaf_internal_encode_nanopb)
+#     or the wire backend (microtel_leaf_internal_encode_wire, ICP 0051
+#     Decision 3), neither it nor the nanopb archives may reference an
+#     allocator. This is the mechanical form of §7.6's "the nanopb leaf needs
+#     no heap". A upb leaf does reference malloc: upb falls back to the heap
+#     when no scratch buffer is configured (§2.2).
 #
 # The generated upb archive keeps its unprefixed `opentelemetry_*` names, as
 # CLAUDE.md rule 13 allows, so the prefix check applies to the leaf's own
@@ -287,7 +288,7 @@ LEAF_ARCHIVE_NAME='libmicrotel_leaf.a'
 LEAF_C_ARCHIVES_PATTERN='/libmicrotel_(leaf|upb_runtime|upb_gen|utf8_range|nanopb|nanopb_gen)\.a$'
 CXX_RUNTIME_PATTERN='^(_Z|__cxa_|__gxx_personality)'
 LEAF_PREFIX_PATTERN='^microtel_leaf_'
-NANOPB_LEAF_MARKER='microtel_leaf_internal_encode_nanopb'
+NO_HEAP_LEAF_MARKER='^microtel_leaf_internal_encode_(nanopb|wire)$'
 NANOPB_LEAF_CLOSURE_PATTERN='/libmicrotel_(leaf|nanopb|nanopb_gen)\.a$'
 HEAP_PATTERN='^(malloc|calloc|realloc|free|aligned_alloc|posix_memalign)$'
 
@@ -359,15 +360,15 @@ for artifact in "${ARTIFACTS[@]}"; do
 done
 
 leaf_present=0
-nanopb_leaf=0
+heap_free_leaf=0
 for artifact in "${ARTIFACTS[@]}"; do
     if [[ $INSTRUMENTED -eq 1 ]]; then
         break
     fi
     if [[ "$(basename "$artifact")" == "$LEAF_ARCHIVE_NAME" ]]; then
         leaf_present=1
-        if symbols_of "$artifact" -A -g --defined-only | grep -qx "$NANOPB_LEAF_MARKER"; then
-            nanopb_leaf=1
+        if symbols_of "$artifact" -A -g --defined-only | grep -qE "$NO_HEAP_LEAF_MARKER"; then
+            heap_free_leaf=1
         fi
     fi
 done
@@ -377,10 +378,10 @@ if [[ $leaf_present -eq 1 ]]; then
         if [[ ! "$artifact" =~ $LEAF_C_ARCHIVES_PATTERN ]]; then
             continue
         fi
-        if [[ $nanopb_leaf -eq 1 && "$artifact" =~ $NANOPB_LEAF_CLOSURE_PATTERN ]]; then
+        if [[ $heap_free_leaf -eq 1 && "$artifact" =~ $NANOPB_LEAF_CLOSURE_PATTERN ]]; then
             hits=$(symbols_of "$artifact" -A -u | grep -E "$HEAP_PATTERN" | sort -u || true)
             if [[ -n "$hits" ]]; then
-                echo "symbol-scan: heap allocator referenced by nanopb leaf archive $artifact" >&2
+                echo "symbol-scan: heap allocator referenced by heap-free leaf archive $artifact" >&2
                 echo "$hits" | sed 's/^/    /' >&2
                 leaf_violations=$((leaf_violations + 1))
             fi
@@ -475,6 +476,6 @@ fi
 if [[ $leaf_present -eq 1 ]]; then
     echo "symbol-scan: clean — leaf closure has no C++ runtime; leaf globals are prefixed"
 fi
-if [[ $nanopb_leaf -eq 1 ]]; then
-    echo "symbol-scan: clean — the nanopb leaf references no heap allocator"
+if [[ $heap_free_leaf -eq 1 ]]; then
+    echo "symbol-scan: clean — the nanopb or wire leaf references no heap allocator"
 fi

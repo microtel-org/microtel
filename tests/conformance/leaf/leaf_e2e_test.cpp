@@ -7,10 +7,11 @@
 // transport → LeafReceiver::Ingest in a concentrator Provider → a real
 // OpenTelemetry Collector, over OTLP/HTTP and OTLP/gRPC.
 //
-// One source, two binaries: conformance_leaf_nanopb_test and
-// conformance_leaf_upb_test link the two encoder backends
-// (tests/conformance/leaf/CMakeLists.txt). Each runs every test over both
-// protocols, so the four runs of §7.5 are {nanopb, upb} x {HTTP, gRPC}.
+// One source, three binaries: conformance_leaf_nanopb_test,
+// conformance_leaf_upb_test and conformance_leaf_wire_test link the three
+// encoder backends (tests/conformance/leaf/CMakeLists.txt). Each runs every
+// test over both protocols, so the runs of §7.5 are {nanopb, upb, wire} x
+// {HTTP, gRPC}.
 //
 // Only public headers: microtel/leaf.h on the leaf side, the C++ API on the
 // concentrator side. The assertions read the collector's output file.
@@ -79,8 +80,10 @@ constexpr const char* kSkipReason =
 // after SetUp's skip, so each body checks that SetUp got as far as a receiver.
 constexpr const char* kNoConcentrator = "SetUp did not build a concentrator";
 
-#ifdef MICROTEL_LEAF_E2E_BACKEND_UPB
+#if defined(MICROTEL_LEAF_E2E_BACKEND_UPB)
 constexpr std::string_view kBackend = "upb";
+#elif defined(MICROTEL_LEAF_E2E_BACKEND_WIRE)
+constexpr std::string_view kBackend = "wire";
 #else
 constexpr std::string_view kBackend = "nanopb";
 #endif
@@ -688,8 +691,8 @@ TEST_P(LeafE2e, ManyLeavesShareOneRequest)
         frames.push_back(Encode(leaf, marker + ".leaf-" + std::to_string(i), kEncodeAt));
     }
 
-    // The backend under test is the one linked: nanopb streams the payload in
-    // pieces, upb hands it over in one write (leaf.h, encode_to).
+    // The backend under test is the one linked: nanopb and wire stream the
+    // payload in pieces, upb hands it over in one write (leaf.h, encode_to).
     if (kBackend == "upb")
     {
         EXPECT_EQ(frames.front().write_calls, 1U);

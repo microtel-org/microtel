@@ -18,7 +18,9 @@ function-pointer call reachable from the leaf and what it can reach:
     which is how the nesting Request > ResourceSpans > ScopeSpans > Span >
     Event > KeyValue > AnyValue bounds nanopb's recursion;
   - upb's allocator calls reach the backend's refusing allocator or upb's
-    global (malloc) one.
+    global (malloc) one;
+  - the wire backend makes no indirect call but the write sink's, and does not
+    recurse: its call graph is a DAG.
 
 Recursion is allowed only where RECURSION declares it, up to the message
 nesting it follows. An indirect call the table does not resolve, or a cycle it
@@ -27,7 +29,7 @@ does not declare, fails the run, so the figure cannot silently leave a path out.
 libc (memcpy, memset, ...) has no .ci file and counts as 0 bytes; the functions
 are listed under the table.
 
-Usage: leaf-stack.py <build-dir> <upb|nanopb> [label]
+Usage: leaf-stack.py <build-dir> <upb|nanopb|wire> [label]
 """
 
 import os
@@ -77,6 +79,7 @@ INDIRECT = {
     "next_id_word": USER,  # config.random_bytes
     "sink_write": USER,  # the encode_to write callback (nanopb)
     "microtel_leaf_internal_encode_upb": USER,  # the encode_to write callback (upb)
+    "wire_put": USER,  # the encode_to write callback (wire)
     # nanopb
     "microtel_pb_write": ("buf_write", "sink_write"),  # the output stream
     "encode_field": ("microtel_pb_default_field_callback",),  # descriptor callback
@@ -99,11 +102,13 @@ INDIRECT = {
 # message and once more for a static (non-callback) submessage inside it
 # (ResourceSpans > Resource, ScopeSpans > InstrumentationScope, Span > Status,
 # KeyValue > AnyValue); pb_check_proto3_default_value descends into such a
-# submessage the same way.
+# submessage the same way. The wire backend declares nothing: any cycle there
+# fails the run.
 NANOPB_CONTEXTS = ("root", "encode_resource_spans", "encode_scope_spans", "encode_spans",
                    "encode_events", "encode_attrs")
 RECURSION = {
     "upb": {"encode_message": {"root": MESSAGE_DEPTH}},
+    "wire": {},
     "nanopb": {
         "microtel_pb_encode": {
             "root": 1,

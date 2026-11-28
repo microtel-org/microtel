@@ -3,10 +3,11 @@
  */
 
 /*
- * Test-only: `microtel_leaf_dual` is the leaf core linked with both encoder
- * backends (docs/leaf-concentrator-design.md §2.1, §7.2). Every encode goes to
- * the backend selected here, so one process can build the same spans twice and
- * compare the upb and nanopb bytes. No shipped build contains this.
+ * Test-only: `microtel_leaf_dual` is the leaf core linked with every encoder
+ * backend (docs/leaf-concentrator-design.md §2.1, §7.2). Every encode goes to
+ * the backend selected here, so one process can build the same spans once per
+ * backend and compare the upb, nanopb and wire bytes. No shipped build
+ * contains this.
  */
 
 #ifndef MICROTEL_LEAF_DUAL_H
@@ -21,7 +22,8 @@ extern "C"
 typedef enum microtel_leaf_dual_backend
 {
     MICROTEL_LEAF_DUAL_UPB = 0,
-    MICROTEL_LEAF_DUAL_NANOPB = 1
+    MICROTEL_LEAF_DUAL_NANOPB = 1,
+    MICROTEL_LEAF_DUAL_WIRE = 2
 } microtel_leaf_dual_backend;
 
 /** @brief Selects the backend for every following encode. Not thread-safe. */

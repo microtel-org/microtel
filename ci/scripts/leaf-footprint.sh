@@ -9,9 +9,10 @@
 # stack of every public entry point (ci/scripts/leaf-stack.py, from the call
 # graph GCC writes with -fcallgraph-info=su) to stdout and, in CI, to the job
 # summary, then runs symbol-scan over the installed archives with the target's
-# nm: no C++ runtime, every global prefixed, and for nanopb no heap allocator.
+# nm: no C++ runtime, every global prefixed, and for nanopb and wire no heap
+# allocator.
 #
-# Usage:  ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb] [work-dir]
+# Usage:  ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb|wire] [work-dir]
 #
 #   cortex-m0plus, cortex-m4   arm-none-eabi-gcc with newlib-nano (apt
 #                              gcc-arm-none-eabi libnewlib-arm-none-eabi);
@@ -19,20 +20,21 @@
 #   aarch64                    aarch64-linux-gnu-gcc (apt gcc-aarch64-linux-gnu);
 #                              upb by default
 #
-# Either backend builds for every target, so the two can be compared on the
-# same one (issue #351). The upb probe gets a caller-owned encode scratch.
+# Every backend builds for every target, so they can be compared on the same
+# one (issue #351). The upb probe gets a caller-owned encode scratch.
 #
-# The flash figures are targets in v1.2, not gates (< 15 KB nanopb, < 30 KB
-# upb; v2.1 makes the nanopb one a gate): the script prints OVER or UNDER and
-# fails only if the build, the link, the stack analysis or the closure scan
-# fails.
+# The flash figures are targets, not gates (< 15 KB nanopb, < 30 KB upb,
+# < 7,500 bytes wire per ICP 0051 Decision 3; v2.1 makes the nanopb one a
+# gate): the script prints OVER or UNDER and fails only if the build, the link,
+# the stack analysis or the closure scan fails.
 set -euo pipefail
 
-TARGET="${1:?usage: leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb] [work-dir]}"
+TARGET="${1:?usage: leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [nanopb|upb|wire] [work-dir]}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 readonly NANOPB_TARGET_BYTES=$((15 * 1024))
 readonly UPB_TARGET_BYTES=$((30 * 1024))
+readonly WIRE_TARGET_BYTES=7500
 
 case "$TARGET" in
     cortex-m0plus | cortex-m4)
@@ -68,6 +70,11 @@ case "$ENCODER" in
         ARCH_FLAGS+=(-DPROBE_WITH_SCRATCH)
         LIBS=(-lmicrotel_leaf -lmicrotel_upb_gen -lmicrotel_upb_runtime -lmicrotel_utf8_range)
         TARGET_BYTES=$UPB_TARGET_BYTES
+        ;;
+    wire)
+        # Writes protobuf itself: the leaf archive is the whole closure.
+        LIBS=(-lmicrotel_leaf)
+        TARGET_BYTES=$WIRE_TARGET_BYTES
         ;;
     *)
         echo "leaf-footprint: unknown backend '$ENCODER'" >&2

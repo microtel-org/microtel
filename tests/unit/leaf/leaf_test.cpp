@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Leaf C API unit tests (docs/leaf-concentrator-design.md §7.1), run against
-// the backend the binary is linked with: this source builds both
-// microtel_leaf_upb_test and microtel_leaf_nanopb_test, which see
-// MICROTEL_LEAF_TEST_BACKEND_UPB or MICROTEL_LEAF_TEST_BACKEND_NANOPB. Every
-// payload is decoded with upb and checked field by field.
+// the backend the binary is linked with: this source builds
+// microtel_leaf_upb_test, microtel_leaf_nanopb_test and microtel_leaf_wire_test,
+// which see MICROTEL_LEAF_TEST_BACKEND_UPB, _NANOPB or _WIRE. Every payload is
+// decoded with upb and checked field by field.
 
 #include "microtel/leaf.h"
 
@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1779,6 +1780,178 @@ TEST_F(LeafTest, Counters_ResetOnlyAfterASuccessfulEncode)
     EXPECT_FALSE(p2.ResourceAttr("microtel.leaf.dropped_items").has_value());
 }
 
+// ---------------------------------------------------------------------------
+// Wire-level edge cases (§2.2 rules 2 and 4), byte for byte on every backend
+// ---------------------------------------------------------------------------
+
+bool Contains(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>& needle)
+{
+    return std::search(bytes.begin(), bytes.end(), needle.begin(), needle.end()) != bytes.end();
+}
+
+constexpr unsigned kVarintShift = 7;
+constexpr std::uint8_t kVarintMore = 0x80;
+constexpr std::uint8_t kVarintLow = 0x7F;
+
+// Reads the varint at `pos` and moves `pos` past it.
+std::size_t ReadVarint(const std::vector<std::uint8_t>& bytes, std::size_t& pos)
+{
+    std::size_t v = 0;
+    unsigned shift = 0;
+    std::uint8_t b = kVarintMore;
+    while ((b & kVarintMore) != 0U)
+    {
+        b = bytes.at(pos++);
+        v |= static_cast<std::size_t>(b & kVarintLow) << shift;
+        shift += kVarintShift;
+    }
+    return v;
+}
+
+// An int64 is not zigzagged: a negative value is a ten-byte varint.
+TEST_F(LeafTest, Wire_NegativeInt64_IsATenByteVarint)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t s = Start("neg");
+    const microtel_leaf_kv_t kvs[] = {IntKv("m", -1), IntKv("n", INT64_MIN)};
+    for (const auto& kv : kvs)
+    {
+        ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &kv), MICROTEL_LEAF_OK);
+    }
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    const auto bytes = EncodeBytes();
+    // Span.attributes { key "m" value { int_value: -1 } }
+    EXPECT_TRUE(Contains(bytes,
+                         {0x4A,
+                          0x10,
+                          0x0A,
+                          0x01,
+                          'm',
+                          0x12,
+                          0x0B,
+                          0x18,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0xFF,
+                          0x01}));
+    // ... and int_value: INT64_MIN
+    EXPECT_TRUE(Contains(bytes,
+                         {0x4A,
+                          0x10,
+                          0x0A,
+                          0x01,
+                          'n',
+                          0x12,
+                          0x0B,
+                          0x18,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x80,
+                          0x01}));
+    const auto p = lt::DecodeOrFail(bytes.data(), bytes.size());
+    ASSERT_EQ(p.spans.size(), 1U);
+    ASSERT_EQ(p.spans[0].attrs.size(), 2U);
+    EXPECT_EQ(p.spans[0].attrs[0].i, -1);
+    EXPECT_EQ(p.spans[0].attrs[1].i, INT64_MIN);
+}
+
+// The AnyValue member is a oneof: written even when it is the default.
+TEST_F(LeafTest, Wire_ZeroAndEmptyValues_AreStillWritten)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t s = Start("zero");
+    const microtel_leaf_kv_t kvs[] = {
+        StrKv("s", ""), BoolKv("b", 0), IntKv("i", 0), DoubleKv("d", 0.0), DoubleKv("z", -0.0)};
+    for (const auto& kv : kvs)
+    {
+        ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &kv), MICROTEL_LEAF_OK);
+    }
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    const auto bytes = EncodeBytes();
+    EXPECT_TRUE(Contains(bytes, {0x4A, 0x07, 0x0A, 0x01, 's', 0x12, 0x02, 0x0A, 0x00}));
+    EXPECT_TRUE(Contains(bytes, {0x4A, 0x07, 0x0A, 0x01, 'b', 0x12, 0x02, 0x10, 0x00}));
+    EXPECT_TRUE(Contains(bytes, {0x4A, 0x07, 0x0A, 0x01, 'i', 0x12, 0x02, 0x18, 0x00}));
+    EXPECT_TRUE(Contains(bytes,
+                         {0x4A,
+                          0x0E,
+                          0x0A,
+                          0x01,
+                          'd',
+                          0x12,
+                          0x09,
+                          0x21,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00}));
+    // -0.0 keeps its sign bit.
+    EXPECT_TRUE(Contains(bytes,
+                         {0x4A,
+                          0x0E,
+                          0x0A,
+                          0x01,
+                          'z',
+                          0x12,
+                          0x09,
+                          0x21,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x00,
+                          0x80}));
+}
+
+// An InstrumentationScope with neither name nor version is still present, as
+// an empty message, and a span with no status has no Status field at all.
+TEST_F(LeafTest, Wire_EmptyScope_IsStillEmitted_AndStatusOmitted)
+{
+    m_config.scope_name = nullptr;
+    m_config.scope_name_len = 0;
+    m_config.scope_version = nullptr;
+    m_config.scope_version_len = 0;
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t s = Start("plain");
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    const auto bytes = EncodeBytes();
+    const auto p = lt::DecodeOrFail(bytes.data(), bytes.size());
+    EXPECT_TRUE(p.has_scope);
+    EXPECT_TRUE(p.scope_name.empty());
+    EXPECT_TRUE(p.scope_version.empty());
+    ASSERT_EQ(p.spans.size(), 1U);
+    EXPECT_FALSE(p.spans[0].has_status);
+    // Walk Request > ResourceSpans, past the Resource, into ScopeSpans: its
+    // first field is the empty scope (0A 00), then the span (12).
+    std::size_t pos = 0;
+    ASSERT_EQ(bytes.at(pos++), 0x0AU);  // Request.resource_spans
+    (void)ReadVarint(bytes, pos);
+    ASSERT_EQ(bytes.at(pos++), 0x0AU);  // ResourceSpans.resource
+    pos += ReadVarint(bytes, pos);
+    ASSERT_EQ(bytes.at(pos++), 0x12U);  // ResourceSpans.scope_spans
+    (void)ReadVarint(bytes, pos);
+    EXPECT_EQ(bytes.at(pos), 0x0AU);
+    EXPECT_EQ(bytes.at(pos + 1U), 0x00U);
+    EXPECT_EQ(bytes.at(pos + 2U), 0x12U);
+}
+
 #if defined(MICROTEL_LEAF_TEST_BACKEND_UPB)
 
 // ---------------------------------------------------------------------------
@@ -2044,5 +2217,173 @@ TEST_F(LeafNanopbTest, Encode_BufferOneShort_ReportsExactSize)
 }
 
 #endif  // MICROTEL_LEAF_TEST_BACKEND_NANOPB
+
+#if defined(MICROTEL_LEAF_TEST_BACKEND_WIRE)
+
+// ---------------------------------------------------------------------------
+// wire backend: sizes before it writes, streams field by field, ignores
+// scratch (ICP 0051)
+// ---------------------------------------------------------------------------
+
+class LeafWireTest : public LeafTest
+{
+protected:
+    // A span with an attribute and an event.
+    void SpanWithEvent()
+    {
+        const microtel_leaf_span_t s = Start("span");
+        const auto kv = StrKv("key", "value");
+        ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &kv), MICROTEL_LEAF_OK);
+        ASSERT_EQ(microtel_leaf_span_add_event(&m_leaf, s, "ev", 2, &kv, 1), MICROTEL_LEAF_OK);
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    }
+
+    // Two spans with an attribute and an event, and one with a status.
+    void BuildBatch()
+    {
+        SpanWithEvent();
+        SpanWithEvent();
+        const microtel_leaf_span_t s = Start("status");
+        ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, s, MICROTEL_LEAF_STATUS_ERROR, "bad", 3),
+                  MICROTEL_LEAF_OK);
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    }
+
+    std::size_t Needed()
+    {
+        std::size_t needed = 0;
+        EXPECT_EQ(microtel_leaf_encode(&m_leaf, nullptr, 0, &needed),
+                  MICROTEL_LEAF_ERR_BUFFER_SMALL);
+        return needed;
+    }
+};
+
+bool Untouched(const std::vector<std::uint8_t>& out)
+{
+    return std::all_of(out.begin(), out.end(), [](std::uint8_t b) { return b == kCanary; });
+}
+
+// Out of room at the exact size less one, at size 0 with and without a
+// buffer, and at every size between: the exact size is reported, not one byte
+// of the buffer is written (ICP 0051 Decision 4) and the spans stay. The exact
+// size then encodes.
+TEST_F(LeafWireTest, Encode_ShortBuffer_ReportsExactSizeAndWritesNothing)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    BuildBatch();
+    const std::size_t needed = Needed();
+    ASSERT_GT(needed, 1U);
+    std::vector<std::uint8_t> out(needed + 1U, kCanary);
+    std::size_t written = 0;
+    EXPECT_EQ(microtel_leaf_encode(&m_leaf, out.data(), needed - 1U, &written),
+              MICROTEL_LEAF_ERR_BUFFER_SMALL);
+    EXPECT_EQ(written, needed);
+    EXPECT_TRUE(Untouched(out));
+    written = 0;
+    EXPECT_EQ(microtel_leaf_encode(&m_leaf, nullptr, 0, &written), MICROTEL_LEAF_ERR_BUFFER_SMALL);
+    EXPECT_EQ(written, needed);
+    for (std::size_t cap = 0; cap < needed; ++cap)
+    {
+        written = 0;
+        EXPECT_EQ(microtel_leaf_encode(&m_leaf, out.data(), cap, &written),
+                  MICROTEL_LEAF_ERR_BUFFER_SMALL)
+            << "cap " << cap;
+        EXPECT_EQ(written, needed) << "cap " << cap;
+    }
+    EXPECT_TRUE(Untouched(out));
+    ASSERT_EQ(microtel_leaf_encode(&m_leaf, out.data(), needed, &written), MICROTEL_LEAF_OK);
+    EXPECT_EQ(written, needed);
+    EXPECT_EQ(out.back(), kCanary);
+    const auto p = lt::DecodeOrFail(out.data(), written);
+    EXPECT_EQ(p.spans.size(), 3U);
+}
+
+// The sink sees the payload a field at a time, and the pieces add up to what
+// the buffer encode produces.
+TEST_F(LeafWireTest, EncodeTo_StreamsInPieces)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    BuildBatch();
+    const std::size_t needed = Needed();
+    Collector c;
+    std::size_t written = 0;
+    ASSERT_EQ(microtel_leaf_encode_to(&m_leaf, &CollectWrite, &c, &written), MICROTEL_LEAF_OK);
+    EXPECT_GT(c.calls, 1);
+    EXPECT_EQ(written, needed);
+    EXPECT_EQ(c.bytes.size(), written);
+    const auto p = lt::DecodeOrFail(c.bytes.data(), c.bytes.size());
+    EXPECT_EQ(p.spans.size(), 3U);
+}
+
+struct WireFailAt
+{
+    int fail_at = 0;
+    int calls = 0;
+};
+
+int WireFailAtWrite(void* ctx, const std::uint8_t* /*bytes*/, std::size_t /*len*/)
+{
+    auto* f = static_cast<WireFailAt*>(ctx);
+    return f->calls++ == f->fail_at ? -1 : 0;
+}
+
+// A sink that refuses its first, a middle, its last or any other write
+// aborts the encode there: no further write, ERR_ENCODE, nothing reported
+// written and nothing consumed.
+TEST_F(LeafWireTest, EncodeTo_FailingAtFirstMiddleOrLastWrite_ConsumesNothing)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    BuildBatch();
+    const std::size_t needed = Needed();
+    // Count the writes of a full encode, which consumes the batch; rebuild it.
+    WireFailAt count;
+    count.fail_at = -1;
+    std::size_t written = 0;
+    ASSERT_EQ(microtel_leaf_encode_to(&m_leaf, &WireFailAtWrite, &count, &written),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(written, needed);
+    const int total = count.calls;
+    ASSERT_GT(total, 2);
+    microtel_leaf_free(&m_leaf);
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    BuildBatch();
+
+    const auto fail_at = [&](int i)
+    {
+        WireFailAt f;
+        f.fail_at = i;
+        written = 1;
+        EXPECT_EQ(microtel_leaf_encode_to(&m_leaf, &WireFailAtWrite, &f, &written),
+                  MICROTEL_LEAF_ERR_ENCODE)
+            << "failing write " << i;
+        EXPECT_EQ(f.calls, i + 1) << "failing write " << i;
+        EXPECT_EQ(written, 0U) << "failing write " << i;
+    };
+    fail_at(0);
+    fail_at(total / 2);
+    fail_at(total - 1);
+    for (int i = 0; i < total; ++i)
+    {
+        fail_at(i);
+    }
+    const auto p = EncodeAndDecode();
+    EXPECT_EQ(p.spans.size(), 3U);
+}
+
+// scratch is a upb option; the wire backend needs no arena.
+TEST_F(LeafWireTest, Scratch_IsIgnored)
+{
+    constexpr std::size_t kTiny = 8;
+    std::array<std::uint8_t, kTiny> scratch{};
+    m_config.scratch = scratch.data();
+    m_config.scratch_size = scratch.size();
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    BuildBatch();
+    const auto p = EncodeAndDecode();
+    EXPECT_EQ(p.spans.size(), 3U);
+    EXPECT_EQ(scratch, (std::array<std::uint8_t, kTiny>{}));
+}
+
+#endif  // MICROTEL_LEAF_TEST_BACKEND_WIRE
 
 }  // namespace

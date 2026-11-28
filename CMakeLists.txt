@@ -356,22 +356,22 @@ add_subdirectory(gen)
 # never a dependency of microtel::microtel (ICP 0031 Decision 3).
 option(MICROTEL_BUILD_LEAF "Build the microtel leaf C library (experimental)" OFF)
 set(MICROTEL_LEAF_ENCODER "nanopb" CACHE STRING
-    "Encoder backend of the leaf: upb or nanopb")
-set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS upb nanopb)
-if(NOT MICROTEL_LEAF_ENCODER MATCHES "^(upb|nanopb)$")
+    "Encoder backend of the leaf: nanopb, upb or wire")
+set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS nanopb upb wire)
+if(NOT MICROTEL_LEAF_ENCODER MATCHES "^(upb|nanopb|wire)$")
     message(FATAL_ERROR
-        "MICROTEL_LEAF_ENCODER must be upb or nanopb, not '${MICROTEL_LEAF_ENCODER}'")
+        "MICROTEL_LEAF_ENCODER must be nanopb, upb or wire, not '${MICROTEL_LEAF_ENCODER}'")
 endif()
 
 # Declared here, ahead of the blocks that use it further down, because the
-# leaf builds test-only libraries of both backends when either is ON.
+# leaf builds test-only libraries of every backend when either is ON.
 option(MICROTEL_BUILD_TESTS "Build the test tree" ${MICROTEL_IS_TOP_LEVEL})
 # MICROTEL_BUILD_FUZZ is declared with the sanitizer options above.
 
 # nanopb is linked only into a nanopb leaf (ICP 0031 Decision 4). It is also
-# built for a upb leaf when tests or fuzz harnesses are on, because every leaf
-# test runs against both backends (docs/leaf-concentrator-design.md §7.1,
-# §7.2); those test-only archives are never installed.
+# built for a upb or wire leaf when tests or fuzz harnesses are on, because
+# every leaf test runs against every backend (docs/leaf-concentrator-design.md
+# §7.1, §7.2); those test-only archives are never installed.
 # CMake targets: microtel_nanopb (runtime, encoder only), microtel_nanopb_gen.
 if(MICROTEL_BUILD_LEAF AND (MICROTEL_LEAF_ENCODER STREQUAL "nanopb"
                             OR MICROTEL_BUILD_TESTS OR MICROTEL_BUILD_FUZZ))
@@ -470,7 +470,7 @@ set(MICROTEL_EXPORTED_TARGETS
     microtel_utf8_range)
 
 # A nanopb leaf carries its nanopb archives in the export set, as a upb leaf
-# relies on the upb archives already listed above.
+# relies on the upb archives already listed above; a wire leaf needs neither.
 if(TARGET microtel_leaf)
     list(APPEND MICROTEL_EXPORTED_TARGETS microtel_leaf)
     if(MICROTEL_LEAF_ENCODER STREQUAL "nanopb")

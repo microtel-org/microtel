@@ -10,7 +10,7 @@
 #       -DMICROTEL_LEAF_TARGET_BOARD=<hosted|microbit|mps2-an386> \
 #       [-DMICROTEL_LEAF_TARGET_GTEST=ON]
 #
-# It builds the leaf with both backends (the test-only archives of
+# It builds the leaf with every backend (the test-only archives of
 # leaf/CMakeLists.txt) and, for each backend the board has room for, the C
 # runner leaf_target_<backend> with stack measurement on. On a hosted board
 # (a Linux process: aarch64 under qemu-aarch64, i686) MICROTEL_LEAF_TARGET_GTEST
@@ -43,9 +43,9 @@ endif()
 
 enable_testing()
 
-# The vendored encoders and the leaf with both backends, as the main build
+# The vendored encoders and the leaf with every backend, as the main build
 # makes them when its tests are on: microtel_leaf (upb) and the test-only
-# microtel_leaf_nanopb and microtel_leaf_dual.
+# microtel_leaf_nanopb, microtel_leaf_wire and microtel_leaf_dual.
 set(MICROTEL_UPB_RENAME_HEADER ${MICROTEL_REPO}/third_party/upb/microtel_upb_rename.h)
 set(MICROTEL_BUILD_TESTS ON)
 set(MICROTEL_LEAF_ENCODER "upb" CACHE STRING "" FORCE)
@@ -59,13 +59,16 @@ add_subdirectory(${MICROTEL_REPO}/leaf leaf)
 include(${CMAKE_CURRENT_SOURCE_DIR}/leaf_target.cmake)
 
 if(MICROTEL_LEAF_TARGET_BOARD STREQUAL "microbit")
-    # 16 KiB of RAM: the nanopb runner only, with the vectors' record buffer
-    # cut from 16 KiB to 4 KiB (the largest vector needs a little over 3), so
-    # the stack has room for the deepest encode (microbit.ld).
-    microtel_leaf_target_runner(leaf_target_nanopb
-        BACKEND nanopb LIB microtel_leaf_nanopb PLATFORM cortex-m MEASURE_STACK
-        LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
-        DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
+    # 16 KiB of RAM: the nanopb and wire runners, which need no heap, with the
+    # vectors' record buffer cut from 16 KiB to 4 KiB (the largest vector needs
+    # a little over 3), so the stack has room for the deepest encode
+    # (microbit.ld).
+    foreach(backend nanopb wire)
+        microtel_leaf_target_runner(leaf_target_${backend}
+            BACKEND ${backend} LIB microtel_leaf_${backend} PLATFORM cortex-m MEASURE_STACK
+            LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
+            DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
+    endforeach()
     # The control: an unaligned load that must fault, so the runner's buffers
     # at odd offsets are known to run on a core that would catch a bad access.
     microtel_leaf_target_runner(leaf_target_alignment_control
@@ -73,7 +76,7 @@ if(MICROTEL_LEAF_TARGET_BOARD STREQUAL "microbit")
         LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
         DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096 LEAF_TARGET_EXPECT_ALIGNMENT_FAULT=1)
 elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "mps2-an386")
-    foreach(backend upb nanopb)
+    foreach(backend upb nanopb wire)
         set(lib microtel_leaf_${backend})
         if(backend STREQUAL "upb")
             set(lib microtel_leaf)
@@ -83,12 +86,15 @@ elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "mps2-an386")
             LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/mps2_an386.ld)
     endforeach()
 elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "hosted")
-    microtel_leaf_target_runner(leaf_target_upb
-        BACKEND upb LIB microtel_leaf PLATFORM hosted MEASURE_STACK)
-    microtel_leaf_target_runner(leaf_target_nanopb
-        BACKEND nanopb LIB microtel_leaf_nanopb PLATFORM hosted MEASURE_STACK)
-    add_test(NAME leaf_target_upb COMMAND leaf_target_upb)
-    add_test(NAME leaf_target_nanopb COMMAND leaf_target_nanopb)
+    foreach(backend upb nanopb wire)
+        set(lib microtel_leaf_${backend})
+        if(backend STREQUAL "upb")
+            set(lib microtel_leaf)
+        endif()
+        microtel_leaf_target_runner(leaf_target_${backend}
+            BACKEND ${backend} LIB ${lib} PLATFORM hosted MEASURE_STACK)
+        add_test(NAME leaf_target_${backend} COMMAND leaf_target_${backend})
+    endforeach()
 else()
     message(FATAL_ERROR "unknown MICROTEL_LEAF_TARGET_BOARD '${MICROTEL_LEAF_TARGET_BOARD}'")
 endif()

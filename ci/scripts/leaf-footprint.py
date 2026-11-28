@@ -10,7 +10,7 @@ sums them per leaf archive and per section kind, and prints a Markdown report
 with one clear line against the flash target.
 
 The targets are not gates in v1.2 (ICP 0031: < 15 KB nanopb, < 30 KB upb;
-v2.1 makes the nanopb one a gate), so the exit status is 0 whether the leaf
+ICP 0051: < 7,500 bytes wire; v2.1 makes the nanopb one a gate), so the exit status is 0 whether the leaf
 is over or under. It is 1 only when the map holds no leaf section at all,
 which means the probe was not linked against the leaf.
 
@@ -120,6 +120,8 @@ def report(sizes, label, target):
     flash = totals["text"] + totals["rodata"] + totals["data"]
     ram = totals["data"] + totals["bss"]
     verdict = "UNDER" if flash < target else "OVER"
+    # Whole kibibytes as KB (15 KB, 30 KB); anything else in bytes (7,500).
+    target_text = f"{target // 1024} KB" if target % 1024 == 0 else f"{target:,}-byte"
     text = "\n".join([
         f"### Leaf footprint: {label}",
         "",
@@ -132,7 +134,7 @@ def report(sizes, label, target):
         f"- Static RAM (`.data` + `.bss`): {ram:,} bytes",
         f"- Unwind tables (not counted; firmware drops them with "
         f"`-fno-asynchronous-unwind-tables`): {totals['unwind']:,} bytes",
-        f"- **{verdict} the {target / 1024:g} KB flash target** "
+        f"- **{verdict} the {target_text} flash target** "
         f"({flash:,} of {target:,} bytes). A target, not a gate, in v1.2.",
         "",
     ])

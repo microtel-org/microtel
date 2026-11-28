@@ -8,11 +8,11 @@
 #   cortex-m0plus  bare metal, built -mcpu=cortex-m0plus, run on QEMU's BBC
 #                  micro:bit model (-M microbit, a Cortex-M0: QEMU has no M0+,
 #                  and both are ARMv6-M, the same instruction set with no
-#                  unaligned access). The C runner, nanopb backend.
+#                  unaligned access). The C runner, nanopb and wire backends.
 #   cortex-m4      bare metal, run on QEMU's MPS2 AN386 (-M mps2-an386). The C
-#                  runner, nanopb and upb backends.
+#                  runner, nanopb, upb and wire backends.
 #   aarch64        Linux user mode under qemu-aarch64: the full gtest leaf suite
-#                  (both backends and the byte-identity test) and the C runner.
+#                  (every backend and the byte-identity test) and the C runner.
 #   i686           32-bit x86 Linux, run natively: the same as aarch64.
 #
 # The C runner (tests/leaf/target/leaf_target_test.c) checks the 13 golden
@@ -40,14 +40,14 @@ case "$TARGET" in
             -DMICROTEL_LEAF_CPU=cortex-m0plus -DMICROTEL_LEAF_TARGET_BOARD=microbit
             -DCMAKE_EXE_LINKER_FLAGS="--specs=nano.specs --specs=nosys.specs")
         MACHINE=microbit
-        RUNNERS=(leaf_target_nanopb)
+        RUNNERS=(leaf_target_nanopb leaf_target_wire)
         ;;
     cortex-m4)
         CONFIG=(-DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/cmake/toolchains/arm-none-eabi.cmake"
             -DMICROTEL_LEAF_CPU=cortex-m4 -DMICROTEL_LEAF_TARGET_BOARD=mps2-an386
             -DCMAKE_EXE_LINKER_FLAGS="--specs=nano.specs --specs=nosys.specs")
         MACHINE=mps2-an386
-        RUNNERS=(leaf_target_nanopb leaf_target_upb)
+        RUNNERS=(leaf_target_nanopb leaf_target_upb leaf_target_wire)
         ;;
     aarch64)
         CONFIG=(-DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/cmake/toolchains/aarch64-linux-gnu.cmake"
@@ -103,7 +103,7 @@ if [[ ${#RUNNERS[@]} -gt 0 ]]; then
     fi
 else
     ctest --test-dir "$BUILD_DIR" --output-on-failure
-    for runner in leaf_target_upb leaf_target_nanopb; do
+    for runner in leaf_target_upb leaf_target_nanopb leaf_target_wire; do
         # ctest already ran these; again here for their stack lines.
         if [[ "$TARGET" == aarch64 ]]; then
             qemu-aarch64 -L /usr/aarch64-linux-gnu "${BUILD_DIR}/${runner}" | tee -a "$LOG"

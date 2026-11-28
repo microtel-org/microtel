@@ -6,11 +6,11 @@
 # encoder backend; each binary runs every test over OTLP/HTTP and OTLP/gRPC.
 #
 # The configured backend (MICROTEL_LEAF_ENCODER) is linked through the shipped
-# `microtel_leaf`, the other through the test-only `microtel_leaf_<backend>`
+# `microtel_leaf`, the others through the test-only `microtel_leaf_<backend>`
 # that leaf/CMakeLists.txt builds when tests are on, as tests/unit/leaf/ does.
 # Public headers only: leaf.h and the C++ API.
 
-foreach(backend upb nanopb)
+foreach(backend upb nanopb wire)
     if(backend STREQUAL MICROTEL_LEAF_ENCODER)
         set(backend_lib microtel_leaf)
     else()

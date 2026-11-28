@@ -10,7 +10,7 @@
  * The core decides **what** is emitted: which spans, which fields are present,
  * attribute order and timestamp values. A backend decides only **how** the
  * bytes are produced, and owns no state between calls. Every presence decision
- * is therefore made once, here, which is what lets two backends produce the
+ * is therefore made once, here, which is what lets every backend produce the
  * same bytes (§2.3). A backend must follow these rules:
  *
  *  1. Fields in ascending field-number order.
@@ -138,9 +138,9 @@ int microtel_leaf_internal_next_event_attr(const microtel_leaf_internal_event* e
 /**
  * @brief The upb backend (backend_upb.c).
  *
- * Both backends share this signature so the core names its backend through one
- * macro, MICROTEL_LEAF_BACKEND_ENCODE, and a test-only build can link both. The
- * nanopb backend ignores `scratch`.
+ * Every backend shares this signature so the core names its backend through
+ * one macro, MICROTEL_LEAF_BACKEND_ENCODE, and a test-only build can link all
+ * of them. The nanopb and wire backends ignore `scratch`.
  *
  * @param written on MICROTEL_LEAF_OK the payload size; on
  *                MICROTEL_LEAF_ERR_BUFFER_SMALL the size needed
@@ -160,9 +160,20 @@ microtel_leaf_status_t microtel_leaf_internal_encode_nanopb(
     size_t* written);
 
 /**
+ * @brief The wire backend (backend_wire.c, ICP 0051); same contract, `scratch`
+ *        unused. On MICROTEL_LEAF_ERR_BUFFER_SMALL it has written nothing to
+ *        the buffer.
+ */
+microtel_leaf_status_t microtel_leaf_internal_encode_wire(const microtel_leaf_internal_batch* batch,
+                                                          const microtel_leaf_internal_sink* sink,
+                                                          void* scratch,
+                                                          size_t scratch_size,
+                                                          size_t* written);
+
+/**
  * @brief Test-only: forwards to the backend selected at run time
  *        (tests/leaf/dual/). Defined only in `microtel_leaf_dual`, which links
- *        both backends for the byte-identity comparison (§7.2); no shipped
+ *        every backend for the byte-identity comparison (§7.2); no shipped
  *        build contains it.
  */
 microtel_leaf_status_t microtel_leaf_internal_encode_dual(const microtel_leaf_internal_batch* batch,
