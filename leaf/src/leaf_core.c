@@ -240,6 +240,13 @@ static span_rec get_slot(const leaf_state* st, uint16_t slot)
     return rec;
 }
 
+/* A slot's state byte alone, for the loops that test nothing else: it spares
+ * them copying the whole record. */
+static uint8_t slot_state(const leaf_state* st, uint16_t slot)
+{
+    return st->buf[slot_off(slot) + offsetof(span_rec, state)];
+}
+
 static void put_slot(leaf_state* st, uint16_t slot, const span_rec* rec)
 {
     memcpy(st->buf + slot_off(slot), rec, sizeof(*rec));
@@ -518,12 +525,14 @@ static int chunk_live(const leaf_state* st, const chunk_hdr* hdr)
     {
         return 0;
     }
-    return get_slot(st, hdr->owner).state != SLOT_FREE;
+    return slot_state(st, hdr->owner) != SLOT_FREE;
 }
 
 /* Pass 1: forwarding offsets that pack live chunks against the Resource,
- * in their current order, and `below` links for the top-down move. Returns
- * the offset of the topmost chunk, or NONE32. */
+ * in their current order, and `below` links for the top-down move. The first
+ * walk marks each chunk live (fwd 0) or dead (NONE32) and totals the live
+ * bytes; the second gives each live chunk its place. Returns the offset of
+ * the topmost chunk, or NONE32. */
 static uint32_t compact_plan(leaf_state* st, uint32_t* new_low)
 {
     uint32_t live = 0;
@@ -532,8 +541,16 @@ static uint32_t compact_plan(leaf_state* st, uint32_t* new_low)
     uint32_t pos;
     while (off < st->persist_off)
     {
-        const chunk_hdr hdr = get_chunk(st, off);
-        live += chunk_live(st, &hdr) ? hdr.size : 0u;
+        chunk_hdr hdr = get_chunk(st, off);
+        hdr.below = below;
+        hdr.fwd = NONE32;
+        if (chunk_live(st, &hdr))
+        {
+            hdr.fwd = 0u;
+            live += hdr.size;
+        }
+        put_chunk(st, off, &hdr);
+        below = off;
         off += hdr.size;
     }
     *new_low = st->persist_off - live;
@@ -542,15 +559,12 @@ static uint32_t compact_plan(leaf_state* st, uint32_t* new_low)
     while (off < st->persist_off)
     {
         chunk_hdr hdr = get_chunk(st, off);
-        hdr.below = below;
-        hdr.fwd = NONE32;
-        if (chunk_live(st, &hdr))
+        if (hdr.fwd != NONE32)
         {
             hdr.fwd = pos;
             pos += hdr.size;
+            put_chunk(st, off, &hdr);
         }
-        put_chunk(st, off, &hdr);
-        below = off;
         off += hdr.size;
     }
     return below;
@@ -607,7 +621,15 @@ static void compact_move(leaf_state* st, uint32_t top)
 static void compact(leaf_state* st)
 {
     uint32_t new_low = st->persist_off;
-    const uint32_t top = compact_plan(st, &new_low);
+    uint32_t top;
+    if (st->slot_count == 0u)
+    {
+        /* No span holds a chunk, so every chunk is dead: the result of the
+         * three passes, without them. */
+        st->data_low = new_low;
+        return;
+    }
+    top = compact_plan(st, &new_low);
     compact_fix(st);
     compact_move(st, top);
     st->data_low = new_low;
@@ -647,6 +669,12 @@ static uint32_t alloc_chunk(leaf_state* st, uint16_t owner, uint8_t kind, uint64
     return st->data_low;
 }
 
+/* Sets chunk `off`'s next link, and nothing else of its header. */
+static void set_next(leaf_state* st, uint32_t off, uint32_t next)
+{
+    memcpy(st->buf + off + offsetof(chunk_hdr, next), &next, sizeof(next));
+}
+
 /* Appends chunk `off` to the end of `slot`'s list. */
 static void link_chunk(leaf_state* st, uint16_t slot, uint32_t off)
 {
@@ -657,9 +685,7 @@ static void link_chunk(leaf_state* st, uint16_t slot, uint32_t off)
     }
     else
     {
-        chunk_hdr tail = get_chunk(st, rec.tail);
-        tail.next = off;
-        put_chunk(st, rec.tail, &tail);
+        set_next(st, rec.tail, off);
     }
     rec.tail = off;
     put_slot(st, slot, &rec);
@@ -709,7 +735,7 @@ static int resolve(const leaf_state* st, microtel_leaf_span_t handle, uint16_t* 
 /* Resolves a handle to an open span, the only kind a mutation accepts. */
 static int resolve_open(const leaf_state* st, microtel_leaf_span_t handle, uint16_t* slot)
 {
-    return resolve(st, handle, slot) && get_slot(st, *slot).state == SLOT_OPEN;
+    return resolve(st, handle, slot) && slot_state(st, *slot) == SLOT_OPEN;
 }
 
 /* Whether chunk `off` is of `kind` and, when `key` is given, an attribute
@@ -754,18 +780,14 @@ static uint32_t find_chunk(const leaf_state* st,
 static void splice_chunk(leaf_state* st, uint16_t slot, uint32_t prev, uint32_t old, uint32_t repl)
 {
     span_rec rec = get_slot(st, slot);
-    chunk_hdr hdr = get_chunk(st, repl);
-    hdr.next = get_chunk(st, old).next;
-    put_chunk(st, repl, &hdr);
+    set_next(st, repl, get_chunk(st, old).next);
     if (prev == NONE32)
     {
         rec.head = repl;
     }
     else
     {
-        chunk_hdr p = get_chunk(st, prev);
-        p.next = repl;
-        put_chunk(st, prev, &p);
+        set_next(st, prev, repl);
     }
     if (rec.tail == old)
     {
@@ -786,9 +808,7 @@ static void unlink_chunk(leaf_state* st, uint16_t slot, uint32_t prev, uint32_t 
     }
     else
     {
-        chunk_hdr p = get_chunk(st, prev);
-        p.next = next;
-        put_chunk(st, prev, &p);
+        set_next(st, prev, next);
     }
     if (rec.tail == off)
     {
@@ -812,7 +832,7 @@ static uint16_t acquire_slot(leaf_state* st)
     span_rec rec;
     for (slot = 0; slot < st->slot_count; ++slot)
     {
-        if (get_slot(st, slot).state == SLOT_FREE)
+        if (slot_state(st, slot) == SLOT_FREE)
         {
             return slot;
         }
@@ -839,7 +859,7 @@ static uint16_t acquire_slot(leaf_state* st)
 /* Drops trailing free slots so the table gives their space back. */
 static void trim_slots(leaf_state* st)
 {
-    while (st->slot_count > 0u && get_slot(st, (uint16_t)(st->slot_count - 1u)).state == SLOT_FREE)
+    while (st->slot_count > 0u && slot_state(st, (uint16_t)(st->slot_count - 1u)) == SLOT_FREE)
     {
         --st->slot_count;
     }

@@ -1287,6 +1287,245 @@ TEST_F(LeafTest, SpanTableGrowth_CompactsDataFirst)
     EXPECT_EQ(started, 6);
 }
 
+// Starts named spans with an attribute overwritten by a longer value (so the
+// buffer also holds dead data) and ends them, until a start fails for space.
+// Returns how many started.
+std::size_t FillWithEndedSpans(microtel_leaf_t* leaf)
+{
+    constexpr std::size_t kMaxSpans = 1000;
+    const auto small = IntKv("k", 1);
+    const auto longer = StrKv("k", "a value too long to overwrite in place");
+    std::size_t started = 0;
+    while (started < kMaxSpans)
+    {
+        microtel_leaf_span_t s = 0;
+        if (microtel_leaf_span_start(
+                leaf, &s, "fill", 4, MICROTEL_LEAF_SPAN_KIND_INTERNAL, nullptr) != MICROTEL_LEAF_OK)
+        {
+            break;
+        }
+        ++started;
+        // Near the end of the buffer these may be refused; only the start counts.
+        (void)microtel_leaf_span_set_attribute(leaf, s, &small);
+        (void)microtel_leaf_span_set_attribute(leaf, s, &longer);
+        EXPECT_EQ(microtel_leaf_span_end(leaf, s), MICROTEL_LEAF_OK);
+    }
+    return started;
+}
+
+TEST_F(LeafTest, Encode_EveryRecordEnded_TheNextBatchGetsTheWholeBuffer)
+{
+    // When an encode releases every span, nothing is left to compact: the next
+    // batch must fit exactly as many spans as the first did.
+    constexpr std::size_t kSmall = 1024;
+    constexpr int kRounds = 3;
+    ASSERT_EQ(Init(kSmall), MICROTEL_LEAF_OK);
+    std::vector<std::size_t> per_round;
+    for (int round = 0; round < kRounds; ++round)
+    {
+        const std::size_t started = FillWithEndedSpans(&m_leaf);
+        per_round.push_back(started);
+        EXPECT_EQ(Counters().dropped_spans, 1U) << round;
+        const auto p = EncodeAndDecode();
+        ASSERT_EQ(p.spans.size(), started) << round;
+        for (const auto& span : p.spans)
+        {
+            EXPECT_EQ(span.name, "fill");
+        }
+    }
+    EXPECT_GT(per_round[0], 1U);
+    EXPECT_EQ(per_round[1], per_round[0]);
+    EXPECT_EQ(per_round[2], per_round[0]);
+
+    // An empty encode in between changes nothing either.
+    EXPECT_TRUE(EncodeAndDecode().spans.empty());
+    EXPECT_EQ(FillWithEndedSpans(&m_leaf), per_round[0]);
+}
+
+TEST_F(LeafTest, FreedSlots_AreReusedLowestIndexFirstWhateverTheEndOrder)
+{
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t a = Start("a");  // slot 0
+    const microtel_leaf_span_t b = Start("b");  // slot 1
+    const microtel_leaf_span_t c = Start("c");  // slot 2
+    const microtel_leaf_span_t d = Start("d");  // slot 3, stays open
+    ASSERT_EQ(d & 0xffffU, 3U);
+    for (const auto h : {c, a, b})
+    {
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, h), MICROTEL_LEAF_OK);
+    }
+    const auto first = EncodeAndDecode();
+    ASSERT_EQ(first.spans.size(), 3U);
+    EXPECT_EQ(first.spans[0].name, "c");
+    EXPECT_EQ(first.spans[1].name, "a");
+    EXPECT_EQ(first.spans[2].name, "b");
+
+    const microtel_leaf_span_t x = Start("x");
+    const microtel_leaf_span_t y = Start("y");
+    const microtel_leaf_span_t z = Start("z");
+    const microtel_leaf_span_t w = Start("w");
+    EXPECT_EQ(x & 0xffffU, 0U);
+    EXPECT_EQ(y & 0xffffU, 1U);
+    EXPECT_EQ(z & 0xffffU, 2U);
+    EXPECT_EQ(w & 0xffffU, 4U);  // the table grows only once the freed slots are used
+
+    for (const auto h : {w, d, y, x, z})
+    {
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, h), MICROTEL_LEAF_OK);
+    }
+    const auto second = EncodeAndDecode();
+    ASSERT_EQ(second.spans.size(), 5U);
+    const std::vector<std::string> expected = {"w", "d", "y", "x", "z"};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        EXPECT_EQ(second.spans[i].name, expected[i]) << i;
+    }
+
+    // Every slot is free again: the next span starts the table afresh.
+    EXPECT_EQ(Start("again") & 0xffffU, 0U);
+}
+
+TEST_F(LeafTest, FailedStartOnAFreedSlot_LeavesItForTheNextStart)
+{
+    constexpr std::size_t kSmall = 512;
+    ASSERT_EQ(Init(kSmall), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t a = Start("a");     // slot 0
+    const microtel_leaf_span_t open = Start("b");  // slot 1, stays open
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, a), MICROTEL_LEAF_OK);
+    ASSERT_EQ(EncodeAndDecode().spans.size(), 1U);
+
+    const std::string big(kSmall, 'x');
+    microtel_leaf_span_t refused = 0;
+    EXPECT_EQ(
+        microtel_leaf_span_start(
+            &m_leaf, &refused, big.data(), big.size(), MICROTEL_LEAF_SPAN_KIND_INTERNAL, nullptr),
+        MICROTEL_LEAF_ERR_NO_SPACE);
+    EXPECT_EQ(Counters().dropped_spans, 1U);
+
+    const microtel_leaf_span_t c = Start("c");
+    const microtel_leaf_span_t d = Start("d");
+    EXPECT_EQ(c & 0xffffU, 0U);
+    EXPECT_EQ(d & 0xffffU, 2U);
+    for (const auto h : {c, open, d})
+    {
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, h), MICROTEL_LEAF_OK);
+    }
+    const auto p = EncodeAndDecode();
+    ASSERT_EQ(p.spans.size(), 3U);
+    EXPECT_EQ(p.spans[0].name, "c");
+    EXPECT_EQ(p.spans[1].name, "b");
+    EXPECT_EQ(p.spans[2].name, "d");
+}
+
+TEST_F(LeafTest, FullBuffer_FreedSlotsBelowAnOpenSpanAreFilledBeforeTheTableGrows)
+{
+    constexpr std::size_t kSmall = 1024;
+    constexpr std::size_t kFreed = 3;
+    constexpr std::size_t kMaxSpans = 1000;
+    ASSERT_EQ(Init(kSmall), MICROTEL_LEAF_OK);
+    std::vector<microtel_leaf_span_t> freed;
+    freed.reserve(kFreed);
+    for (std::size_t i = 0; i < kFreed; ++i)
+    {
+        freed.push_back(Start("f"));
+    }
+    const microtel_leaf_span_t open = Start("open");  // slot kFreed
+    for (const auto h : freed)
+    {
+        ASSERT_EQ(microtel_leaf_span_end(&m_leaf, h), MICROTEL_LEAF_OK);
+    }
+    ASSERT_EQ(EncodeAndDecode().spans.size(), kFreed);
+
+    std::vector<std::uint32_t> slots;
+    microtel_leaf_status_t st = MICROTEL_LEAF_OK;
+    while (st == MICROTEL_LEAF_OK && slots.size() < kMaxSpans)
+    {
+        microtel_leaf_span_t s = 0;
+        st = microtel_leaf_span_start(
+            &m_leaf, &s, "n", 1, MICROTEL_LEAF_SPAN_KIND_INTERNAL, nullptr);
+        if (st == MICROTEL_LEAF_OK)
+        {
+            slots.push_back(s & 0xffffU);
+        }
+    }
+    EXPECT_EQ(st, MICROTEL_LEAF_ERR_NO_SPACE);
+    EXPECT_EQ(Counters().dropped_spans, 1U);
+    ASSERT_GT(slots.size(), kFreed);
+    for (std::size_t i = 0; i < slots.size(); ++i)
+    {
+        const std::size_t expected = i < kFreed ? i : i + 1;  // skips the open span's slot
+        EXPECT_EQ(slots[i], expected) << i;
+    }
+
+    // The open span kept its data through it all.
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, open), MICROTEL_LEAF_OK);
+    const auto p = EncodeAndDecode();
+    ASSERT_EQ(p.spans.size(), 1U);
+    EXPECT_EQ(p.spans[0].name, "open");
+}
+
+TEST_F(LeafTest, Status_SetReplacedAndClearedAmongAttributesAndEvents)
+{
+    // The status message and name are found wherever they sit among a span's
+    // attributes and events, and moving them never reorders the attributes.
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    const microtel_leaf_span_t s = Start("named");
+    const auto a = IntKv("a", 1);
+    const auto b = IntKv("b", 2);
+    const auto c = IntKv("c", 3);
+    ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &a), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, s, MICROTEL_LEAF_STATUS_ERROR, "s1", 2),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &b), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_add_event(&m_leaf, s, "e", 1, nullptr, 0), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(
+                  &m_leaf, s, MICROTEL_LEAF_STATUS_ERROR, "s2, too long for the first one", 30),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, s, &c), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, s, MICROTEL_LEAF_STATUS_ERROR, "s3", 2),
+              MICROTEL_LEAF_OK);
+
+    microtel_leaf_span_t u = 0;
+    ASSERT_EQ(microtel_leaf_span_start(
+                  &m_leaf, &u, nullptr, 0, MICROTEL_LEAF_SPAN_KIND_INTERNAL, nullptr),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, u, &a), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, u, MICROTEL_LEAF_STATUS_ERROR, "x", 1),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, u, MICROTEL_LEAF_STATUS_OK, nullptr, 0),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_add_event(&m_leaf, u, "e", 1, nullptr, 0), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_status(&m_leaf, u, MICROTEL_LEAF_STATUS_ERROR, "yy", 2),
+              MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_set_attribute(&m_leaf, u, &b), MICROTEL_LEAF_OK);
+
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, s), MICROTEL_LEAF_OK);
+    ASSERT_EQ(microtel_leaf_span_end(&m_leaf, u), MICROTEL_LEAF_OK);
+    const std::size_t bound = microtel_leaf_encoded_size(&m_leaf);
+    const auto bytes = EncodeBytes();
+    EXPECT_LE(bytes.size(), bound);
+    const auto p = lt::DecodeOrFail(bytes.data(), bytes.size());
+    ASSERT_EQ(p.spans.size(), 2U);
+
+    const auto& named = p.spans[0];
+    EXPECT_EQ(named.name, "named");
+    EXPECT_EQ(named.status_message, "s3");
+    ASSERT_EQ(named.attrs.size(), 3U);
+    EXPECT_EQ(named.attrs[0].key, "a");
+    EXPECT_EQ(named.attrs[1].key, "b");
+    EXPECT_EQ(named.attrs[2].key, "c");
+    ASSERT_EQ(named.events.size(), 1U);
+
+    const auto& unnamed = p.spans[1];
+    EXPECT_TRUE(unnamed.name.empty());
+    EXPECT_EQ(unnamed.status_code, MICROTEL_LEAF_STATUS_ERROR);
+    EXPECT_EQ(unnamed.status_message, "yy");
+    ASSERT_EQ(unnamed.attrs.size(), 2U);
+    EXPECT_EQ(unnamed.attrs[0].key, "a");
+    EXPECT_EQ(unnamed.attrs[1].key, "b");
+    ASSERT_EQ(unnamed.events.size(), 1U);
+}
+
 // ---------------------------------------------------------------------------
 // Encoding
 // ---------------------------------------------------------------------------
