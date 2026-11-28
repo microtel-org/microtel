@@ -188,8 +188,14 @@ in [`src/api/README.md`](../api/README.md); `SdkTracer`, `SdkSpan` and the
 no-op span here are what have to honour it.
 
 - **Worker thread is owned here** (`BatchSpanProcessor` per
-  `docs/threading-model.md` §2.2). `Shutdown` joins it, and the destructor
-  calls `Shutdown` with a small finite timeout if that has not happened yet.
+  `docs/threading-model.md` §2.2). Both batch processors share its lifecycle
+  through the CRTP base in
+  [`batch_processor_base.hpp`](batch_processor_base.hpp): the queue, the
+  drain trigger, `ForceFlush`, `SetOptions` and `Shutdown`. `Shutdown` waits
+  for the worker up to its timeout and returns `TimedOut` if it is still
+  inside the exporter; `JoinWorker` or the destructor joins it after that,
+  never a detach. The destructor calls `Shutdown` with a small finite timeout
+  if that has not happened yet, then joins.
 - **`OnEnd` is `noexcept`**. It drops the record on a full queue and never
   throws.
 - **Sampler hot path must not allocate** in the default case (LOCKED —
