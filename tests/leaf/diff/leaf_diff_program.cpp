@@ -59,6 +59,13 @@ constexpr unsigned kSplitMixShift1 = 30;
 constexpr unsigned kSplitMixShift2 = 27;
 constexpr unsigned kSplitMixShift3 = 31;
 
+// One leaf per backend, in this order; the first is the reference the others
+// are compared with.
+constexpr std::size_t kSides = 3;
+constexpr std::array<microtel_leaf_dual_backend, kSides> kBackends = {
+    MICROTEL_LEAF_DUAL_UPB, MICROTEL_LEAF_DUAL_NANOPB, MICROTEL_LEAF_DUAL_WIRE};
+constexpr std::array<const char*, kSides> kBackendNames = {"upb", "nanopb", "wire"};
+
 constexpr std::array<const char*, 6> kKeys = {
     "k", "http.method", "temp.c", "flag", "count", "unicode.ké"};
 
@@ -267,30 +274,49 @@ EncodeResult EncodeStream(microtel_leaf_t* leaf, bool fail)
     return r;
 }
 
-std::string Compare(const EncodeResult& upb, const EncodeResult& nanopb)
+using EncodeResults = std::array<EncodeResult, kSides>;
+
+// Backend `i` against the reference, backend 0.
+std::string CompareOne(const EncodeResult& ref, const EncodeResult& other, std::size_t i)
 {
-    if (upb.status != nanopb.status)
+    const std::string ref_name = kBackendNames.at(0);
+    const std::string name = kBackendNames.at(i);
+    if (ref.status != other.status)
     {
-        return "status upb=" + std::to_string(upb.status) +
-               " nanopb=" + std::to_string(nanopb.status);
+        return "status " + ref_name + "=" + std::to_string(ref.status) + " " + name + "=" +
+               std::to_string(other.status);
     }
-    if (upb.written != nanopb.written)
+    if (ref.written != other.written)
     {
-        return "written upb=" + std::to_string(upb.written) +
-               " nanopb=" + std::to_string(nanopb.written);
+        return "written " + ref_name + "=" + std::to_string(ref.written) + " " + name + "=" +
+               std::to_string(other.written);
     }
-    if (upb.status == MICROTEL_LEAF_OK && upb.bytes != nanopb.bytes)
+    if (ref.status == MICROTEL_LEAF_OK && ref.bytes != other.bytes)
     {
-        return "bytes differ (" + std::to_string(upb.bytes.size()) + " bytes)";
+        return ref_name + " and " + name + " bytes differ (" + std::to_string(ref.bytes.size()) +
+               " bytes)";
     }
-    if (upb.status == MICROTEL_LEAF_OK && !Decodes(upb.bytes))
+    return {};
+}
+
+std::string Compare(const EncodeResults& results)
+{
+    for (std::size_t i = 1; i < kSides; ++i)
+    {
+        std::string diff = CompareOne(results.at(0), results.at(i), i);
+        if (!diff.empty())
+        {
+            return diff;
+        }
+    }
+    if (results.at(0).status == MICROTEL_LEAF_OK && !Decodes(results.at(0).bytes))
     {
         return "payload does not decode";
     }
     return {};
 }
 
-// The two leaves and the handles the program has seen.
+// One leaf per backend and the handles the program has seen.
 class Program
 {
 public:
@@ -310,23 +336,38 @@ public:
     }
 
 private:
-    microtel_leaf_t* Upb()
+    using Statuses = std::array<microtel_leaf_status_t, kSides>;
+    using Handles = std::array<microtel_leaf_span_t, kSides>;
+
+    microtel_leaf_t* Leaf(std::size_t i)
     {
-        return &m_sides.at(0).leaf;
-    }
-    microtel_leaf_t* Nanopb()
-    {
-        return &m_sides.at(1).leaf;
+        return &m_sides.at(i).leaf;
     }
 
-    // Both leaves must answer every call alike.
-    void Same(const char* call, microtel_leaf_status_t a, microtel_leaf_status_t b)
+    // Every leaf must answer every call alike.
+    void Same(const char* call, const Statuses& st)
     {
-        if (a != b && m_out.mismatch.empty())
+        for (std::size_t i = 1; i < kSides && m_out.mismatch.empty(); ++i)
         {
-            m_out.mismatch = std::string(call) + ": status upb-leaf=" + std::to_string(a) +
-                             " nanopb-leaf=" + std::to_string(b);
+            if (st.at(i) != st.at(0))
+            {
+                m_out.mismatch = std::string(call) + ": status " + kBackendNames.at(0) +
+                                 "-leaf=" + std::to_string(st.at(0)) + " " + kBackendNames.at(i) +
+                                 "-leaf=" + std::to_string(st.at(i));
+            }
         }
+    }
+
+    // Runs `call` on every leaf and checks that they agree.
+    template <typename Call>
+    void OnEach(const char* name, const Call& call)
+    {
+        Statuses st{};
+        for (std::size_t i = 0; i < kSides; ++i)
+        {
+            st.at(i) = call(Leaf(i));
+        }
+        Same(name, st);
     }
 
     // The Resource: up to three attributes, read from the program.
@@ -375,7 +416,7 @@ private:
         const std::array<std::uint8_t, 4> c = {m_r.Byte(), m_r.Byte(), m_r.Byte(), m_r.Byte()};
         const std::vector<microtel_leaf_kv_t> resource = ReadResource((c.at(3) >> 2U) % 4U);
         microtel_leaf_config_t cfg = Config(c, resource);
-        std::array<microtel_leaf_status_t, 2> st{};
+        Statuses st{};
         for (std::size_t i = 0; i < m_sides.size(); ++i)
         {
             Side& s = m_sides.at(i);
@@ -386,7 +427,7 @@ private:
             st.at(i) =
                 microtel_leaf_init(&s.leaf, sizeof(s.leaf), &cfg, s.record.data(), s.record.size());
         }
-        Same("init", st.at(0), st.at(1));
+        Same("init", st);
         return st.at(0) == MICROTEL_LEAF_OK && m_out.mismatch.empty();
     }
 
@@ -397,19 +438,19 @@ private:
         return m_handles.empty() ? 0U : m_handles.at(b % m_handles.size());
     }
 
-    void Started(microtel_leaf_status_t a,
-                 microtel_leaf_status_t b,
-                 microtel_leaf_span_t ha,
-                 microtel_leaf_span_t hb)
+    void Started(const Statuses& st, const Handles& handles)
     {
-        Same("span_start", a, b);
-        if (ha != hb && m_out.mismatch.empty())
+        Same("span_start", st);
+        for (std::size_t i = 1; i < kSides; ++i)
         {
-            m_out.mismatch = "span_start: handles differ";
+            if (handles.at(i) != handles.at(0) && m_out.mismatch.empty())
+            {
+                m_out.mismatch = "span_start: handles differ";
+            }
         }
-        if (a == MICROTEL_LEAF_OK)
+        if (st.at(0) == MICROTEL_LEAF_OK)
         {
-            m_handles.push_back(ha);
+            m_handles.push_back(handles.at(0));
         }
     }
 
@@ -420,11 +461,14 @@ private:
         const std::uint8_t p = m_r.Byte();
         const microtel_leaf_span_t parent = Handle();
         const microtel_leaf_span_t* pp = p % 3U == 0 ? nullptr : &parent;
-        microtel_leaf_span_t ha = 0;
-        microtel_leaf_span_t hb = 0;
-        const auto a = microtel_leaf_span_start(Upb(), &ha, name.data(), name.size(), kind, pp);
-        const auto b = microtel_leaf_span_start(Nanopb(), &hb, name.data(), name.size(), kind, pp);
-        Started(a, b, ha, hb);
+        Handles handles{};
+        Statuses st{};
+        for (std::size_t i = 0; i < kSides; ++i)
+        {
+            st.at(i) = microtel_leaf_span_start(
+                Leaf(i), &handles.at(i), name.data(), name.size(), kind, pp);
+        }
+        Started(st, handles);
     }
 
     void StartRemote()
@@ -441,13 +485,19 @@ private:
         {
             v = m_r.Byte();
         }
-        microtel_leaf_span_t ha = 0;
-        microtel_leaf_span_t hb = 0;
-        const auto a = microtel_leaf_span_start_remote(
-            Upb(), &ha, name.data(), name.size(), kind, trace.data(), parent.data());
-        const auto b = microtel_leaf_span_start_remote(
-            Nanopb(), &hb, name.data(), name.size(), kind, trace.data(), parent.data());
-        Started(a, b, ha, hb);
+        Handles handles{};
+        Statuses st{};
+        for (std::size_t i = 0; i < kSides; ++i)
+        {
+            st.at(i) = microtel_leaf_span_start_remote(Leaf(i),
+                                                       &handles.at(i),
+                                                       name.data(),
+                                                       name.size(),
+                                                       kind,
+                                                       trace.data(),
+                                                       parent.data());
+        }
+        Started(st, handles);
     }
 
     void SetAttribute()
@@ -455,9 +505,9 @@ private:
         const microtel_leaf_span_t h = Handle();
         const OwnedKv owned = ReadKv(m_r);
         const microtel_leaf_kv_t kv = owned.View();
-        Same("set_attribute",
-             microtel_leaf_span_set_attribute(Upb(), h, &kv),
-             microtel_leaf_span_set_attribute(Nanopb(), h, &kv));
+        OnEach("set_attribute",
+               [&](microtel_leaf_t* leaf)
+               { return microtel_leaf_span_set_attribute(leaf, h, &kv); });
     }
 
     void AddEvent()
@@ -477,9 +527,11 @@ private:
         {
             kvs.push_back(o.View());
         }
-        Same("add_event",
-             microtel_leaf_span_add_event(Upb(), h, name.data(), name.size(), kvs.data(), n),
-             microtel_leaf_span_add_event(Nanopb(), h, name.data(), name.size(), kvs.data(), n));
+        OnEach("add_event",
+               [&](microtel_leaf_t* leaf) {
+                   return microtel_leaf_span_add_event(
+                       leaf, h, name.data(), name.size(), kvs.data(), n);
+               });
     }
 
     void SetStatus()
@@ -487,25 +539,37 @@ private:
         const microtel_leaf_span_t h = Handle();
         const auto code = static_cast<microtel_leaf_status_code_t>(m_r.Byte() % kStatusCodes);
         const std::string msg = m_r.Str();
-        Same("set_status",
-             microtel_leaf_span_set_status(Upb(), h, code, msg.data(), msg.size()),
-             microtel_leaf_span_set_status(Nanopb(), h, code, msg.data(), msg.size()));
+        OnEach("set_status",
+               [&](microtel_leaf_t* leaf)
+               { return microtel_leaf_span_set_status(leaf, h, code, msg.data(), msg.size()); });
     }
 
     void End()
     {
         const microtel_leaf_span_t h = Handle();
-        Same("span_end", microtel_leaf_span_end(Upb(), h), microtel_leaf_span_end(Nanopb(), h));
+        OnEach("span_end", [&](microtel_leaf_t* leaf) { return microtel_leaf_span_end(leaf, h); });
     }
 
-    void Record(const EncodeResult& a, const EncodeResult& b)
+    void Record(const EncodeResults& results)
     {
         ++m_out.encodes;
-        const std::string diff = Compare(a, b);
+        const std::string diff = Compare(results);
         if (!diff.empty() && m_out.mismatch.empty())
         {
             m_out.mismatch = "encode #" + std::to_string(m_out.encodes) + ": " + diff;
         }
+    }
+
+    // Each leaf into a buffer of `cap` bytes, with its own backend.
+    EncodeResults EncodeBuffers(std::size_t cap)
+    {
+        EncodeResults results;
+        for (std::size_t i = 0; i < kSides; ++i)
+        {
+            microtel_leaf_dual_select(kBackends.at(i));
+            results.at(i) = EncodeBuffer(Leaf(i), cap);
+        }
+        return results;
     }
 
     // Asks for the size, then (usually) encodes into a buffer of exactly that
@@ -513,40 +577,36 @@ private:
     void Encode()
     {
         const std::uint8_t how = m_r.Byte();
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
-        const EncodeResult qa = EncodeBuffer(Upb(), 0);
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_NANOPB);
-        const EncodeResult qb = EncodeBuffer(Nanopb(), 0);
-        Record(qa, qb);
-        if (qa.status != MICROTEL_LEAF_ERR_BUFFER_SMALL || how % 4U == 0)
+        const EncodeResults query = EncodeBuffers(0);
+        Record(query);
+        const EncodeResult& q = query.at(0);
+        if (q.status != MICROTEL_LEAF_ERR_BUFFER_SMALL || how % 4U == 0)
         {
             return;
         }
         std::size_t cap = kOutSize;
         if (how % 4U == 1)
         {
-            cap = qa.written;
+            cap = q.written;
         }
         else if (how % 4U == 2)
         {
-            cap = qa.written - 1U;
+            cap = q.written - 1U;
         }
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
-        const EncodeResult a = EncodeBuffer(Upb(), cap);
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_NANOPB);
-        const EncodeResult b = EncodeBuffer(Nanopb(), cap);
-        Record(a, b);
+        Record(EncodeBuffers(cap));
     }
 
     // Streaming; a failing sink refuses its first write.
     void EncodeTo()
     {
         const bool fail = m_r.Byte() % 4U == 0;
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
-        const EncodeResult a = EncodeStream(Upb(), fail);
-        microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_NANOPB);
-        const EncodeResult b = EncodeStream(Nanopb(), fail);
-        Record(a, b);
+        EncodeResults results;
+        for (std::size_t i = 0; i < kSides; ++i)
+        {
+            microtel_leaf_dual_select(kBackends.at(i));
+            results.at(i) = EncodeStream(Leaf(i), fail);
+        }
+        Record(results);
     }
 
     void ClockSync()
@@ -555,9 +615,9 @@ private:
         const std::uint64_t unix_ns = kSyncUnix + (m_r.U64() % kSyncUnix);
         const std::uint64_t now = m_sides.at(0).clock.now;
         const std::uint64_t leaf_now = back < now ? now - back : 0U;
-        Same("clock_sync",
-             microtel_leaf_clock_sync(Upb(), unix_ns, leaf_now),
-             microtel_leaf_clock_sync(Nanopb(), unix_ns, leaf_now));
+        OnEach("clock_sync",
+               [&](microtel_leaf_t* leaf)
+               { return microtel_leaf_clock_sync(leaf, unix_ns, leaf_now); });
     }
 
     void AdvanceClock()
@@ -607,7 +667,7 @@ private:
     }
 
     Reader m_r;
-    std::array<Side, 2> m_sides;
+    std::array<Side, kSides> m_sides;
     std::vector<OwnedKv> m_resource;
     std::vector<microtel_leaf_span_t> m_handles;
     Outcome m_out;
@@ -624,19 +684,19 @@ Outcome RunProgram(const std::uint8_t* data, std::size_t size)
 
 Outcome CompareVector(std::size_t index)
 {
-    EncodeResult a;
-    EncodeResult b;
-    a.bytes.assign(kOutSize, 0);
-    b.bytes.assign(kOutSize, 0);
-    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
-    a.status = microtel_leaf_test_vector_encode(index, a.bytes.data(), a.bytes.size(), &a.written);
-    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_NANOPB);
-    b.status = microtel_leaf_test_vector_encode(index, b.bytes.data(), b.bytes.size(), &b.written);
-    a.bytes.resize(a.status == MICROTEL_LEAF_OK ? a.written : 0U);
-    b.bytes.resize(b.status == MICROTEL_LEAF_OK ? b.written : 0U);
+    EncodeResults results;
+    for (std::size_t i = 0; i < kSides; ++i)
+    {
+        EncodeResult& r = results.at(i);
+        r.bytes.assign(kOutSize, 0);
+        microtel_leaf_dual_select(kBackends.at(i));
+        r.status =
+            microtel_leaf_test_vector_encode(index, r.bytes.data(), r.bytes.size(), &r.written);
+        r.bytes.resize(r.status == MICROTEL_LEAF_OK ? r.written : 0U);
+    }
     Outcome out;
     out.encodes = 1;
-    out.mismatch = Compare(a, b);
+    out.mismatch = Compare(results);
     return out;
 }
 

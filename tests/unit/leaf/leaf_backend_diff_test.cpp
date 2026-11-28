@@ -1,19 +1,24 @@
 // Copyright (c) 2026 The microtel Authors.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Byte identity between the upb and nanopb backends in one binary
+// Byte identity between the upb, nanopb and wire backends in one binary
 // (docs/leaf-concentrator-design.md §7.2), through microtel_leaf_dual. The
 // deterministic half of tests/fuzz/leaf_backend_diff_fuzz.cpp: every golden
 // vector, and a fixed set of pseudo-random builder programs, so the
 // differential check runs on every PR and not only in the periodic fuzz job.
 
+#include "microtel/leaf.h"
+
 #include "leaf/diff/leaf_diff_program.hpp"
 #include "leaf/vectors/leaf_vectors.h"
+#include "leaf_internal.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -59,6 +64,62 @@ TEST(LeafBackendDiffTest, RandomPrograms_AreByteIdentical)
     }
     // The programs must actually reach the encoder, or this proves nothing.
     EXPECT_GT(encodes, static_cast<std::size_t>(kPrograms));
+}
+
+// ---------------------------------------------------------------------------
+// The backends called directly, for what the public API cannot reach
+// ---------------------------------------------------------------------------
+
+using Backend = microtel_leaf_status_t (*)(const microtel_leaf_internal_batch*,
+                                           const microtel_leaf_internal_sink*,
+                                           void*,
+                                           std::size_t,
+                                           std::size_t*);
+
+constexpr std::array<Backend, 3> kBackends = {&microtel_leaf_internal_encode_upb,
+                                              &microtel_leaf_internal_encode_nanopb,
+                                              &microtel_leaf_internal_encode_wire};
+constexpr std::array<const char*, 3> kBackendNames = {"upb", "nanopb", "wire"};
+constexpr std::size_t kRecordBytes = 1024;
+constexpr std::size_t kOutBytes = 64;
+
+void FillZero(void* /*ctx*/, std::uint8_t* out, std::size_t len)
+{
+    std::memset(out, 0, len);
+}
+
+// Through the API the Resource always carries the reserved attributes (§3.8),
+// so an empty Resource is reachable only with a batch built by hand: no
+// configured or reserved attributes, no scope, no spans. Every backend still
+// writes ResourceSpans.resource and ScopeSpans.scope, as empty messages.
+TEST(LeafBackendDirectTest, EmptyResourceAndScope_AreStillEmitted)
+{
+    std::vector<std::uint8_t> record(kRecordBytes);
+    microtel_leaf_config_t cfg{};
+    cfg.struct_size = sizeof(cfg);
+    cfg.time_mode = MICROTEL_LEAF_TIME_CONCENTRATOR_STAMPED;
+    cfg.random_bytes = &FillZero;
+    microtel_leaf_t leaf{};
+    ASSERT_EQ(microtel_leaf_init(&leaf, sizeof(leaf), &cfg, record.data(), record.size()),
+              MICROTEL_LEAF_OK);
+    microtel_leaf_internal_batch batch{};
+    batch.core = leaf.microtel_private;  // where leaf_core.c keeps its state
+
+    // Request { resource_spans { resource {} scope_spans { scope {} } } }
+    const std::vector<std::uint8_t> expected = {0x0A, 0x06, 0x0A, 0x00, 0x12, 0x02, 0x0A, 0x00};
+    for (std::size_t i = 0; i < kBackends.size(); ++i)
+    {
+        std::vector<std::uint8_t> out(kOutBytes);
+        microtel_leaf_internal_sink sink{};
+        sink.buf = out.data();
+        sink.cap = out.size();
+        std::size_t written = 0;
+        ASSERT_EQ(kBackends.at(i)(&batch, &sink, nullptr, 0, &written), MICROTEL_LEAF_OK)
+            << kBackendNames.at(i);
+        out.resize(written);
+        EXPECT_EQ(out, expected) << kBackendNames.at(i);
+    }
+    microtel_leaf_free(&leaf);
 }
 
 }  // namespace

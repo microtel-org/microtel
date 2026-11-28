@@ -26,8 +26,8 @@
 #define PROBE_RECORD_BUFFER_BYTES 256u
 
 /* upb only (build with -DPROBE_WITH_SCRATCH): the encode arena for the same
- * payload, which needs a little over 1.25 KiB on a 64-bit target. nanopb
- * ignores `scratch` and allocates nothing, so its probe has none. */
+ * payload, which needs a little over 1.25 KiB on a 64-bit target. nanopb and
+ * wire ignore `scratch` and allocate nothing, so their probe has none. */
 #define PROBE_SCRATCH_BYTES 2048u
 
 /* A free-running tick counter's step, in nanoseconds. */

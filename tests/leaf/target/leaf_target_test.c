@@ -59,6 +59,7 @@ enum
 #define PAINT_WORD 0x5aa5c33cu
 #define NEGATIVE_VALUE (-12345)
 #define DOUBLE_VALUE 2.5
+#define CANARY 0xa5u
 
 static uint8_t g_out[OUT_BYTES];
 static uint64_t g_record_words[RECORD_WORDS];
@@ -338,6 +339,21 @@ static void test_unaligned_buffers(void)
     }
 }
 
+#ifdef LEAF_TARGET_BACKEND_WIRE
+static int untouched(const uint8_t* bytes, size_t len)
+{
+    size_t i;
+    for (i = 0; i < len; ++i)
+    {
+        if (bytes[i] != CANARY)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
 /* A short buffer reports the exact size and consumes nothing. */
 static void test_buffer_too_small(void)
 {
@@ -352,10 +368,17 @@ static void test_buffer_too_small(void)
     check(microtel_leaf_encode(&g_leaf, g_out, 0u, &needed) == MICROTEL_LEAF_ERR_BUFFER_SMALL,
           "short buffer: empty buffer is ERR_BUFFER_SMALL");
     check(needed > 0u && needed <= HALF_OUT_BYTES, "short buffer: reports a size");
+#ifdef LEAF_TARGET_BACKEND_WIRE
+    memset(g_out, CANARY, needed);
+#endif
     check(microtel_leaf_encode(&g_leaf, g_out, needed - 1u, &written) ==
                   MICROTEL_LEAF_ERR_BUFFER_SMALL &&
               written == needed,
           "short buffer: one byte short reports the exact size");
+#ifdef LEAF_TARGET_BACKEND_WIRE
+    /* The wire backend sizes before it writes (ICP 0051 Decision 4). */
+    check(untouched(g_out, needed), "short buffer: wire writes nothing to the buffer");
+#endif
     check(microtel_leaf_encode(&g_leaf, g_out, needed, &written) == MICROTEL_LEAF_OK &&
               written == needed,
           "short buffer: nothing was consumed");
