@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -143,6 +144,82 @@ TEST(RingQueueTest, FrontIsMovableOutOfBeforeThePop)
     queue.PopFront();
     EXPECT_EQ(taken, std::string(64, 'x'));
     EXPECT_TRUE(queue.Empty());
+}
+
+/// Counts the moves made from it, into a counter the test owns.
+struct MoveCounted
+{
+    int value = 0;
+    int* moves = nullptr;
+
+    MoveCounted() noexcept = default;
+    MoveCounted(int v, int* counter) noexcept : value(v), moves(counter) {}
+    ~MoveCounted() = default;
+    MoveCounted(const MoveCounted&) = delete;
+    MoveCounted& operator=(const MoveCounted&) = delete;
+    MoveCounted(MoveCounted&& other) noexcept : value(other.value), moves(other.moves)
+    {
+        Count();
+    }
+    MoveCounted& operator=(MoveCounted&& other) noexcept
+    {
+        value = other.value;
+        moves = other.moves;
+        Count();
+        return *this;
+    }
+
+private:
+    void Count() const noexcept
+    {
+        if (moves != nullptr)
+        {
+            ++*moves;
+        }
+    }
+};
+
+// The worker drains a batch through PopFrontInto under the processor's lock,
+// so each record must be moved once, straight into the batch. Moving it out
+// a second time, to destroy a husk, cost the span worker about a fifth of its
+// time per span (phase 2.3 follow-up).
+TEST(RingQueueTest, PopFrontInto_MovesEachItemOnceInOrder)
+{
+    int moves = 0;
+    RingQueue<MoveCounted> queue;
+    for (int i = 0; i < 5; ++i)
+    {
+        queue.PushBack(MoveCounted{i, &moves});
+    }
+    std::vector<MoveCounted> out;
+    out.reserve(5);
+
+    moves = 0;
+    while (!queue.Empty())
+    {
+        queue.PopFrontInto(out);
+    }
+
+    EXPECT_EQ(moves, 5) << "PopFrontInto moved an item more than once";
+    ASSERT_EQ(out.size(), std::size_t{5});
+    for (int i = 0; i < 5; ++i)
+    {
+        EXPECT_EQ(out[static_cast<std::size_t>(i)].value, i);
+    }
+}
+
+TEST(RingQueueTest, PopFrontInto_LeavesTheSlotForTheNextPush)
+{
+    RingQueue<std::shared_ptr<int>> queue;
+    queue.PushBack(std::make_shared<int>(1));
+    std::vector<std::shared_ptr<int>> out;
+    queue.PopFrontInto(out);
+    ASSERT_EQ(out.size(), std::size_t{1});
+    EXPECT_EQ(out.front().use_count(), 1) << "the slot still shares the item it gave away";
+
+    queue.PushBack(std::make_shared<int>(2));
+    EXPECT_EQ(*queue.Front(), 2);
+    EXPECT_EQ(queue.Size(), std::size_t{1});
 }
 
 }  // namespace

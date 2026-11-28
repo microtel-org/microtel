@@ -277,8 +277,7 @@ private:
         for (std::size_t i = 0; i < count; ++i)
         {
             m_queue_bytes -= Derived::BytesOf(m_queue.Front());
-            batch.push_back(std::move(m_queue.Front()));
-            m_queue.PopFront();
+            m_queue.PopFrontInto(batch);
         }
 
         std::size_t pending_flush_seq = 0;

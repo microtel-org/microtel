@@ -86,20 +86,41 @@ public:
     /// @brief Discard the oldest item, releasing what it owns. @pre `!Empty()`.
     ///
     /// The item is moved out and destroyed here, so the slot keeps only a
-    /// moved-from husk until a push reuses it. A caller that has already
-    /// moved `Front()` away pays one more, empty, move.
+    /// moved-from husk until a push reuses it. To take the item rather than
+    /// discard it, use `PopFrontInto`, which moves it once.
     void PopFront() noexcept
     {
         {
             [[maybe_unused]] const T discarded(std::move(m_slots[m_head]));
         }
-        m_head = Index(1);
-        --m_size;
+        Advance();
+    }
+
+    /// @brief Move the oldest item onto the end of @p out and drop it from the
+    ///        queue. @pre `!Empty()`.
+    ///
+    /// The item is moved exactly once. Its slot keeps the moved-from husk
+    /// until a push overwrites it, so a `T` whose moved-from state still owns
+    /// something holds it until then; the processors' items own only
+    /// `std::string`, `std::vector` and `std::shared_ptr` members, which a
+    /// move leaves empty.
+    /// @throws what `out.push_back` throws; the queue is then unchanged.
+    void PopFrontInto(std::vector<T>& out)
+    {
+        out.push_back(std::move(m_slots[m_head]));
+        Advance();
     }
 
 private:
     /// @brief The first capacity the ring grows to.
     static constexpr std::size_t kInitialCapacity = 16;
+
+    /// @brief Drop the front slot from the queue.
+    void Advance() noexcept
+    {
+        m_head = Index(1);
+        --m_size;
+    }
 
     /// @brief The slot @p offset places after the front.
     [[nodiscard]] std::size_t Index(std::size_t offset) const noexcept
