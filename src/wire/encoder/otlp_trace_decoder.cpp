@@ -124,6 +124,8 @@ constexpr std::size_t InitialBlockFor(std::size_t cap) noexcept
 class CountingArena
 {
 public:
+    // m_block is left uninitialised on purpose; see its declaration.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     explicit CountingArena(std::size_t cap) noexcept
         : m_alloc{.base = {.func = &CountingAllocFunc}, .used = InitialBlockFor(cap), .cap = cap},
           m_arena(upb_Arena_Init(m_block.data(), m_alloc.used, &m_alloc.base))
@@ -159,7 +161,6 @@ public:
 private:
     // Left uninitialised: upb writes every byte it hands out before reading
     // it, and zeroing the block on every call would cost what it saves.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     alignas(
         std::max_align_t) std::array<std::byte, OtlpTraceDecoder::kInitialArenaBlockBytes> m_block;
     CountingAlloc m_alloc;

@@ -120,6 +120,8 @@ void* RecordingAllocFunc(upb_alloc* alloc, void* ptr, std::size_t oldsize, std::
 class EncodeArena
 {
 public:
+    // m_block is left uninitialised on purpose; see its declaration.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     EncodeArena() noexcept : m_arena(std::span{m_block}, &m_alloc.base) {}
 
     ~EncodeArena() noexcept = default;
@@ -144,7 +146,6 @@ public:
 private:
     // Left uninitialised: upb writes every byte it hands out before reading
     // it, and zeroing 16 KiB on every call would cost what the block saves.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     alignas(std::max_align_t) std::array<std::byte, kInitialBlockBytes> m_block;
     FailureRecordingAlloc m_alloc{.base = {.func = &RecordingAllocFunc}, .failed = false};
     // Declared last, so destroyed first: freeing the arena needs the

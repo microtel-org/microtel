@@ -119,7 +119,7 @@ TEST(UpbArenaTest, DestructorRunsWhenScopeExitsViaException)
 // what it grew when the arena dies.
 struct CountingAlloc
 {
-    upb_alloc base;
+    upb_alloc base{};
     int allocations = 0;
     int frees = 0;
 };

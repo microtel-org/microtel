@@ -429,6 +429,7 @@ TEST(OtlpTraceDecoderTest, ADecodeFitsExactlyWhenTheCapCoversItsArena)
     constexpr int kSpans = 60;
     constexpr std::size_t kCapStep = 128;
     std::vector<mti::SpanRecord> spans;
+    spans.reserve(kSpans);
     for (int i = 0; i < kSpans; ++i)
     {
         auto s = Span(1, static_cast<std::uint8_t>(i + 1));
@@ -478,6 +479,7 @@ TEST(OtlpTraceDecoderTest, TheArenasFirstBlockCountsAgainstTheCap)
 
     constexpr int kSpans = 60;
     std::vector<mti::SpanRecord> spans;
+    spans.reserve(kSpans);
     for (int i = 0; i < kSpans; ++i)
     {
         spans.push_back(Span(1, static_cast<std::uint8_t>(i + 1)));
