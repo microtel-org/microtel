@@ -14,6 +14,7 @@
 #include "microtel/sdk_builder.hpp"
 #include "microtel/status.hpp"
 
+#include "fakes/fake_blocking_exporter.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_exporter.hpp"
 
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -104,6 +106,35 @@ TEST(BatchLogRecordProcessorTest, ShutdownTwiceReturnsAlreadyShutDown)
     auto blp = MakeBlp(exp);
     (void)blp->Shutdown(kShort);
     EXPECT_EQ(blp->Shutdown(kShort), mt::Status::AlreadyShutDown);
+}
+
+// The Shutdown timeout a stalled worker must not overrun, and how long the
+// test waits for Shutdown to return before calling it blocked.
+constexpr auto kStallTimeout = std::chrono::milliseconds(50);
+constexpr auto kReturnBound = std::chrono::seconds(5);
+
+// The log-side twin of BatchSpanProcessorTest's stalled-worker test: a worker
+// stuck in Export must not make Shutdown wait past its timeout, nor report
+// Completed. Shutdown runs on another thread so a regression fails, not hangs.
+TEST(BatchLogRecordProcessorTest, ShutdownWithWorkerStalledInExportReturnsTimedOutWithinTimeout)
+{
+    mtfk::FakeBlockingLogExporter exp;
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_export_batch_size = 1;  // one record drains at once
+    auto blp = std::make_unique<mts::BatchLogRecordProcessor>(
+        &exp, std::make_shared<const mt::Resource>(), opts);
+    Emit(*blp);
+    ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
+
+    auto shutdown =
+        std::async(std::launch::async, [&blp] { return blp->Shutdown(kStallTimeout); });
+    const bool returned = shutdown.wait_for(kReturnBound) == std::future_status::ready;
+    exp.gate.Release();
+
+    EXPECT_TRUE(returned) << "Shutdown(50ms) was still blocked after 5s";
+    EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+    // The worker is released and exits; the join Shutdown skipped happens here.
+    blp->JoinWorker();
 }
 
 TEST(BatchLogRecordProcessorTest, ForceFlushEmptyReturnsCompleted)

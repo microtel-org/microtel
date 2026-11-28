@@ -17,6 +17,7 @@
 #include "microtel/status.hpp"
 #include "microtel/trace.hpp"
 
+#include "fakes/fake_blocking_exporter.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_exporter.hpp"
 
@@ -25,6 +26,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -128,6 +130,37 @@ TEST(BatchSpanProcessorTest, Shutdown_Twice_ReturnsAlreadyShutDown)
     (void)bsp->Shutdown(std::chrono::milliseconds(500));
     const mt::Status s = bsp->Shutdown(std::chrono::milliseconds(500));
     EXPECT_EQ(s, mt::Status::AlreadyShutDown);
+}
+
+// The Shutdown timeout a stalled worker must not overrun, and how long the
+// test waits for Shutdown to return before calling it blocked.
+constexpr auto kStallTimeout = std::chrono::milliseconds(50);
+constexpr auto kReturnBound = std::chrono::seconds(5);
+
+// A worker stalled inside the exporter must not make Shutdown wait past its
+// timeout, nor report Completed: the timeout bounds how long the caller waits,
+// and the status tells it the worker did not finish. Shutdown runs on another
+// thread so that, if it does block, the test fails instead of hanging.
+TEST(BatchSpanProcessorTest, Shutdown_WorkerStalledInExport_ReturnsTimedOutWithinTimeout)
+{
+    mtfk::FakeBlockingExporter exp;
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_export_batch_size = 1;  // one span drains at once
+    auto bsp = std::make_unique<mt::sdk::BatchSpanProcessor>(
+        &exp, std::make_shared<const mt::Resource>(), opts);
+    EndSpan(*bsp, "stalled");
+    ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
+
+    auto shutdown =
+        std::async(std::launch::async, [&bsp] { return bsp->Shutdown(kStallTimeout); });
+    const bool returned = shutdown.wait_for(kReturnBound) == std::future_status::ready;
+    exp.gate.Release();
+
+    EXPECT_TRUE(returned) << "Shutdown(50ms) was still blocked after 5s";
+    EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+    // The worker is released and exits; the join Shutdown skipped happens here.
+    bsp->JoinWorker();
 }
 
 TEST(BatchSpanProcessorTest, OnStart_IsNoOp)
