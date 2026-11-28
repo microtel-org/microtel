@@ -18,6 +18,7 @@ Test doubles that carry logic, for the cases where a mock isn't enough.
 | `fake_exporter.hpp`               | `internal::IExporter`           | Records batches in memory and exposes them. |
 | `fake_log_record_processor.hpp`   | `internal::ILogRecordProcessor` | Records every emitted `LogRecord` with its scope, for `SdkLogger` tests. |
 | `fake_log_exporter.hpp`           | `internal::ILogExporter`        | Captures every exported batch for assertions on record counts, scope grouping and `Resource`. |
+| `fake_blocking_exporter.hpp`      | `internal::IExporter`, `internal::ILogExporter` | Each `Export` parks on an `ExportGate` until the test releases it: the stalled exporter a batch processor's `Shutdown` timeout exists for. |
 | `fake_logger.hpp`                 | `microtel::Logger`              | Captures every emitted `LogRecord` for inspection. |
 | `fake_span.hpp`                   | `microtel::Span`                | Records every mutation (attributes, events, links, statuses, ends) for the otelcpp shim tests. |
 | `fake_tracer.hpp`                 | `microtel::Tracer`              | Records every `StartSpan` (name and options) and hands out a fresh recording `FakeSpan` per call. |

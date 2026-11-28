@@ -39,7 +39,7 @@ v1 has **four thread roles** — producer, processor worker, exporter worker, I/
 
 This section said "exactly three thread roles" until ICP 0021 checked it. Both halves were wrong: the count, and the taxonomy behind it — §2.2 described one "exporter worker" that drained the span queue *and* encoded *and* sent. Those are two threads, one per side of a hand-off.
 
-**Thread inventory** (LOCKED — cites `src/sdk/batch_span_processor.hpp:m_worker`, `src/sdk/batch_log_record_processor.hpp:m_worker`, `src/sdk/periodic_exporting_metric_reader.hpp:m_thread`, `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/transport/http2_transport.hpp:m_io_thread`).
+**Thread inventory** (LOCKED — cites `src/sdk/batch_processor_base.hpp:m_worker`, `src/sdk/periodic_exporting_metric_reader.hpp:m_thread`, `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/transport/http2_transport.hpp:m_io_thread`).
 
 | Role | Thread | Loop | Signal |
 |---|---|---|---|
@@ -72,13 +72,13 @@ The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger`
 
 ### 2.2 Pipeline worker threads — processor workers and exporter workers
 
-**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_span_processor.cpp:WorkerLoop`, `src/sdk/batch_log_record_processor.cpp:WorkerLoop`, `src/exporter/otlp_exporter_base.hpp:WorkerLoop`), of which a fully-configured `Provider` has **five**: a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
+**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_processor_base.hpp:WorkerLoop`, `src/exporter/otlp_exporter_base.hpp:WorkerLoop`), of which a fully-configured `Provider` has **five**: a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
 
 This section said "v1 always has exactly one worker per process", justified by multi-profile being a v1.1 feature. The justification was a non-sequitur even when it was written: the multiplicity comes from **three signals inside one `Provider`**, not from multiple `Provider` instances. One `Provider` was v1.0's supported configuration; from v1.1 a process may run several named ones ([ICP 0027](icps/0027-multi-profile-threading.md), shipped — `SdkBuilder::WithProfileName`, `microtel::GetProvider`). Neither fact touches the per-pipeline rule, which was always a statement about one `Provider`'s internals.
 
 The two roles are separated by a queue, and conflating them is what the old text did:
 
-**Processor worker.** Owned by a `BatchSpanProcessor` / `BatchLogRecordProcessor`. Created at processor construction; joined at `Shutdown` or destruction.
+**Processor worker.** Owned by a `BatchSpanProcessor` / `BatchLogRecordProcessor`. Created at processor construction. `Shutdown(timeout)` waits for it up to the timeout and joins it if it exited, returning `TimedOut` if it did not; a worker still inside the exporter is joined later, by `JoinWorker` or the destructor, never detached.
 
 - **Owns:** batch construction state — the record queue and its batching deadline.
 - **Drains:** the record queue (consumer side; multiple producers).
@@ -235,6 +235,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_mu` | `EpollReactor` | `m_callbacks` register / unregister / dispatch lookup |
 | `m_pending_mu`, `m_cancel_mu` | `Http2Transport` | request-queue push / drain; cancel-queue push / drain |
 | `m_io_done_mu` | `IoThreadRunner` (in `Http2Transport` and `Http1Transport`) | the I/O-loop-exited flag `Close` waits on |
+| `m_done_mu` | `BatchSpanProcessor`, `BatchLogRecordProcessor` | the worker-exited flag `Shutdown` waits on; a leaf, never held with `m_mu` |
 | `m_mu` | `LeafTable` (the leaf receiver's, v1.2 concentrator builds only) | one leaf lookup, insert (with its idle and LRU evictions) or boot-anchor update; a leaf lock, never held across a call out — the leaf's settings (including the user's resolver) and its Resource are resolved before it is taken and the processor is called after it is released ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.5) |
 
 There is **no completion lock and no shutdown lock**: request completion is a `std::promise` / `std::future` pair (§3.3), and shutdown is a set of atomic flags (§5.3).
