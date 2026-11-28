@@ -29,7 +29,8 @@ internal::EncodedPayload ConcatenateTraceRequests(std::span<internal::EncodedPay
     {
         return {};
     }
-    auto bytes = std::make_unique<std::byte[]>(total);
+    // Every byte is overwritten by the copies below, so skip zeroing it first.
+    auto bytes = std::make_unique_for_overwrite<std::byte[]>(total);
     std::size_t offset = 0;
     for (const auto& part : parts)
     {

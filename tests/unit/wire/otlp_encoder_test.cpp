@@ -196,11 +196,17 @@ TEST_F(OtlpEncoderTest, EmptySpanList_ProducesEmptyPayload)
     EXPECT_EQ(payload.Size(), 0U);
 }
 
-// Encode makes its arena first. If upb cannot allocate one, Encode drops the
-// batch and returns an empty payload rather than handing upb a null arena.
+// Encode's arena starts in a block on the stack and takes more from upb's
+// allocator once that is full. If the allocator cannot supply it, Encode drops
+// the batch and returns an empty payload rather than a partial or corrupt one.
+// The batch is large enough to outgrow the initial block.
 TEST_F(OtlpEncoderTest, ArenaAllocationFailure_ProducesEmptyPayload)
 {
-    const mti::BatchHandle batch = MinimalBatch(MakeCtx(0xAA, 0xBB));
+    constexpr std::size_t kSpans = 1000;
+    const mti::BatchHandle one = MinimalBatch(MakeCtx(0xAA, 0xBB));
+    const mti::BatchHandle batch{std::vector<mti::SpanRecord>(kSpans, one.Spans().front()),
+                                 std::make_shared<const mt::Resource>(),
+                                 one.Scope()};
 
     mti::EncodedPayload payload;
     {
@@ -209,6 +215,24 @@ TEST_F(OtlpEncoderTest, ArenaAllocationFailure_ProducesEmptyPayload)
     }
 
     EXPECT_EQ(payload.Size(), 0U);
+}
+
+// A batch that fits the arena's initial block never reaches upb's allocator,
+// so a failing allocator costs it nothing: the payload is complete.
+TEST_F(OtlpEncoderTest, BatchWithinTheInitialBlock_EncodesWithoutTheAllocator)
+{
+    const mti::BatchHandle batch = MinimalBatch(MakeCtx(0xAA, 0xBB));
+    const auto expected = m_encoder.Encode(batch);
+
+    mti::EncodedPayload payload;
+    {
+        const microtel::testing::ScopedFailingUpbAlloc fail_upb;
+        payload = m_encoder.Encode(batch);
+    }
+
+    ASSERT_GT(expected.Size(), 0U);
+    EXPECT_EQ(payload.Size(), expected.Size());
+    EXPECT_EQ(std::memcmp(payload.Bytes().data(), expected.Bytes().data(), expected.Size()), 0);
 }
 
 // --- Span identity fields ---

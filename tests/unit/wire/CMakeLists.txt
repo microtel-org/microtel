@@ -91,6 +91,22 @@ target_compile_options(otlp_log_encoder_test PRIVATE
     -include ${MICROTEL_UPB_RENAME_HEADER}
     -Wno-missing-field-initializers)
 
+# Every signal's encode, failed at each of its upb allocations in turn
+# (docs/error-model.md §7.3).
+microtel_add_test(
+    NAME    otlp_encoder_alloc_failure_test
+    SOURCES otlp_encoder_alloc_failure_test.cpp
+    LIBS    microtel_encoder)
+
+target_include_directories(otlp_encoder_alloc_failure_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/third_party/upb)
+
+target_compile_options(otlp_encoder_alloc_failure_test PRIVATE
+    -include ${MICROTEL_UPB_RENAME_HEADER}
+    -Wno-missing-field-initializers)
+
 # v1.2 — ConcatenateTraceRequests (docs/leaf-concentrator-design.md §3.6.1),
 # checked by decoding its output with upb.
 microtel_add_test(

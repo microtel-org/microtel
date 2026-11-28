@@ -122,9 +122,13 @@ TEST(OtlpLogEncoderTest, EmptyBatch_ReturnsEmptyPayload)
 
 // ── Arena allocation failure → empty payload ─────────────────────────────────
 
+// The batch outgrows the arena's initial block, so the encode needs upb's
+// allocator.
 TEST(OtlpLogEncoderTest, ArenaAllocationFailure_ReturnsEmptyPayload)
 {
-    const mti::LogBatchHandle batch = MakeBatch({mt::LogRecord{.severity_text = "WARN"}});
+    constexpr std::size_t kRecords = 1000;
+    const mti::LogBatchHandle batch =
+        MakeBatch(std::vector<mt::LogRecord>(kRecords, mt::LogRecord{.severity_text = "WARN"}));
     mtw::OtlpEncoder enc;
 
     mti::EncodedPayload payload;

@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
 
+#include <cstddef>
+#include <span>
 #include <utility>
 
 /// @file
@@ -37,6 +40,19 @@ class UpbArena
 public:
     /// @brief Allocate a new arena. Holds `nullptr` if upb could not.
     UpbArena() noexcept : m_arena(upb_Arena_New()) {}
+
+    /// @brief An arena that starts in @p initial_block and takes every further
+    ///        block from @p block_alloc (`upb_Arena_Init`).
+    ///
+    /// Both are borrowed, and must outlive the arena: upb keeps its own state
+    /// inside @p initial_block and frees its other blocks through
+    /// @p block_alloc. Moving the wrapper moves only the handle. A block
+    /// smaller than upb's arena header is not used, and the arena's first
+    /// block comes from @p block_alloc; holds `nullptr` if that fails.
+    UpbArena(std::span<std::byte> initial_block, upb_alloc* block_alloc) noexcept
+        : m_arena(upb_Arena_Init(initial_block.data(), initial_block.size(), block_alloc))
+    {
+    }
 
     ~UpbArena() noexcept
     {

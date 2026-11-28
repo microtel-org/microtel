@@ -27,6 +27,7 @@
 #include "opentelemetry/proto/metrics/v1/metrics.upb.h"
 #include "opentelemetry/proto/resource/v1/resource.upb.h"
 #include "opentelemetry/proto/trace/v1/trace.upb.h"
+#include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
 #pragma GCC diagnostic pop
 
@@ -41,10 +42,12 @@
 #include "microtel/trace.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -72,6 +75,82 @@ using UpbEvent = opentelemetry_proto_trace_v1_Span_Event;
 using UpbLink = opentelemetry_proto_trace_v1_Span_Link;
 using UpbStatus = opentelemetry_proto_trace_v1_Status;
 using UpbRequest = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest;
+
+// ---------------------------------------------------------------------------
+// The per-call arena
+// ---------------------------------------------------------------------------
+
+/// The arena's first block, on the encoding thread's stack. A typical batch
+/// encodes without asking the heap for anything else.
+constexpr std::size_t kInitialBlockBytes = std::size_t{16} * 1024U;
+
+/// A `upb_alloc` that forwards to upb's global allocator and remembers whether
+/// any allocation failed. The `upb_alloc` must be the first member: upb hands
+/// the function back a pointer to it, and the function reaches the flag
+/// through that pointer.
+struct FailureRecordingAlloc
+{
+    upb_alloc base;
+    bool failed = false;
+};
+
+void* RecordingAllocFunc(upb_alloc* alloc, void* ptr, std::size_t oldsize, std::size_t size)
+{
+    void* const result = upb_alloc_global.func(&upb_alloc_global, ptr, oldsize, size);
+    if (size != 0 && result == nullptr)
+    {
+        // Pointer-interconvertible: `base` is the first member of a
+        // standard-layout struct.
+        reinterpret_cast<FailureRecordingAlloc*>(alloc)->failed = true;
+    }
+    return result;
+}
+
+/// One `Encode` call's arena: a stack initial block, then heap blocks through
+/// an allocator that records failure.
+///
+/// The record is what makes a failed allocation safe. upb's generated
+/// `*_add_<submessage>` grows its array before it allocates the submessage,
+/// so when that allocation fails the array keeps an uninitialised slot and
+/// serializing the request would follow it. A failure anywhere means `Encode`
+/// returns an empty payload without serializing (`docs/error-model.md` §7.3).
+///
+/// Neither movable nor copyable: upb keeps its state inside the block and
+/// holds the allocator's address for the arena's life.
+class EncodeArena
+{
+public:
+    EncodeArena() noexcept : m_arena(std::span{m_block}, &m_alloc.base) {}
+
+    ~EncodeArena() noexcept = default;
+
+    EncodeArena(const EncodeArena&) = delete;
+    EncodeArena& operator=(const EncodeArena&) = delete;
+    EncodeArena(EncodeArena&&) = delete;
+    EncodeArena& operator=(EncodeArena&&) = delete;
+
+    /// Borrowed; null only if upb could not start the arena.
+    [[nodiscard]] upb_Arena* Get() const noexcept
+    {
+        return m_arena.Get();
+    }
+
+    /// True once any allocation for this arena has failed.
+    [[nodiscard]] bool AllocationFailed() const noexcept
+    {
+        return m_alloc.failed;
+    }
+
+private:
+    // Left uninitialised: upb writes every byte it hands out before reading
+    // it, and zeroing 16 KiB on every call would cost what the block saves.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
+    alignas(std::max_align_t) std::array<std::byte, kInitialBlockBytes> m_block;
+    FailureRecordingAlloc m_alloc{.base = {.func = &RecordingAllocFunc}, .failed = false};
+    // Declared last, so destroyed first: freeing the arena needs the
+    // allocator and the block.
+    UpbArena m_arena;
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -172,6 +251,10 @@ template <typename T>
 void EncodeArray(UpbAnyValue* av, const std::vector<T>& vec, upb_Arena* arena)
 {
     UpbArrayVal* arr = opentelemetry_proto_common_v1_AnyValue_mutable_array_value(av, arena);
+    if (arr == nullptr)
+    {
+        return;
+    }
     for (const auto& elem : vec)
     {
         UpbAnyValue* item = opentelemetry_proto_common_v1_ArrayValue_add_values(arr, arena);
@@ -377,9 +460,45 @@ internal::EncodedPayload CopyToPayload(const char* buf, std::size_t len)
     {
         return {};
     }
-    auto bytes = std::make_unique<std::byte[]>(len);
+    // Every byte is overwritten by the copy below, so skip zeroing it first.
+    auto bytes = std::make_unique_for_overwrite<std::byte[]>(len);
     std::memcpy(bytes.get(), buf, len);
     return internal::EncodedPayload{std::move(bytes), len};
+}
+
+// The request's bytes, or empty if @p req is null or any allocation in
+// @p arena failed: then the message may hold an uninitialised array slot,
+// which @p serialize must never walk.
+template <typename Request, typename SerializeFn>
+internal::EncodedPayload Serialize(const EncodeArena& arena,
+                                   const Request* req,
+                                   SerializeFn serialize)
+{
+    if (req == nullptr || arena.AllocationFailed())
+    {
+        return {};
+    }
+    std::size_t len = 0;
+    const char* const buf = serialize(req, arena.Get(), &len);
+    return CopyToPayload(buf, len);
+}
+
+// Set a packed repeated scalar field to @p values with one resize and one
+// copy; `*_resize_<field>` leaves the new elements uninitialised. Empty
+// values leave the field unset, as appending one at a time did. A failed
+// resize leaves it unset too, and the arena records the failure.
+template <typename T, typename ResizeFn>
+void SetPacked(const std::vector<T>& values, ResizeFn resize)
+{
+    if (values.empty())
+    {
+        return;
+    }
+    T* const out = resize(values.size());
+    if (out != nullptr)
+    {
+        std::memcpy(out, values.data(), values.size() * sizeof(T));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -499,14 +618,16 @@ void EncodeHistogramPoint(const internal::HistogramPoint& pt, UpbHDP* dp, upb_Ar
     {
         opentelemetry_proto_metrics_v1_HistogramDataPoint_set_max(dp, *pt.max);
     }
-    for (const auto bc : pt.bucket_counts)
-    {
-        (void)opentelemetry_proto_metrics_v1_HistogramDataPoint_add_bucket_counts(dp, bc, arena);
-    }
-    for (const auto eb : pt.explicit_bounds)
-    {
-        (void)opentelemetry_proto_metrics_v1_HistogramDataPoint_add_explicit_bounds(dp, eb, arena);
-    }
+    SetPacked(pt.bucket_counts,
+              [dp, arena](std::size_t n) {
+                  return opentelemetry_proto_metrics_v1_HistogramDataPoint_resize_bucket_counts(
+                      dp, n, arena);
+              });
+    SetPacked(pt.explicit_bounds,
+              [dp, arena](std::size_t n) {
+                  return opentelemetry_proto_metrics_v1_HistogramDataPoint_resize_explicit_bounds(
+                      dp, n, arena);
+              });
     EncodeAttributes(
         pt.attributes,
         arena,
@@ -547,12 +668,13 @@ void EncodeExpHistogramBuckets(const internal::ExponentialHistogramBuckets& buck
 {
     opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_Buckets_set_offset(out,
                                                                                     buckets.offset);
-    for (const auto bc : buckets.bucket_counts)
-    {
-        (void)
-            opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_Buckets_add_bucket_counts(
-                out, bc, arena);
-    }
+    SetPacked(
+        buckets.bucket_counts,
+        [out, arena](std::size_t n)
+        {
+            return opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_Buckets_resize_bucket_counts(
+                out, n, arena);
+        });
 }
 
 void EncodeExpHistogramPoint(const internal::ExponentialHistogramPoint& pt,
@@ -674,6 +796,35 @@ void EncodeMetricRecord(const internal::MetricRecord& rec, UpbScoMet* sm, upb_Ar
 // OtlpEncoder::Encode (traces)
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+// The request's one ResourceSpans and ScopeSpans, with the resource and scope
+// filled in. Null if @p req is null or the arena ran out.
+UpbScopeSp* AddScopeSpans(UpbRequest* req, const internal::BatchHandle& batch, upb_Arena* arena)
+{
+    UpbResSp* const rs =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_add_resource_spans(
+                  req, arena);
+    if (rs == nullptr)
+    {
+        return nullptr;
+    }
+    FillResource(batch.ResourceRef(),
+                 opentelemetry_proto_trace_v1_ResourceSpans_mutable_resource(rs, arena),
+                 arena);
+    UpbScopeSp* const ss = opentelemetry_proto_trace_v1_ResourceSpans_add_scope_spans(rs, arena);
+    if (ss != nullptr)
+    {
+        FillScope(batch.Scope(), opentelemetry_proto_trace_v1_ScopeSpans_mutable_scope(ss, arena));
+    }
+    return ss;
+}
+
+}  // namespace
+
 internal::EncodedPayload OtlpEncoder::Encode(const internal::BatchHandle& batch)
 {
     if (batch.Spans().empty())
@@ -681,39 +832,70 @@ internal::EncodedPayload OtlpEncoder::Encode(const internal::BatchHandle& batch)
         return {};
     }
 
-    const UpbArena arena_owner;
-    if (!arena_owner.IsValid())
+    const EncodeArena arena_owner;
+    upb_Arena* const arena = arena_owner.Get();
+    UpbRequest* const req =
+        arena == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_new(arena);
+    UpbScopeSp* const ss = AddScopeSpans(req, batch, arena);
+    if (ss == nullptr)
     {
         return {};
     }
-    upb_Arena* const arena = arena_owner.Get();
-
-    UpbRequest* req = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_new(arena);
-    UpbResSp* rs =
-        opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_add_resource_spans(req,
-                                                                                            arena);
-
-    FillResource(batch.ResourceRef(),
-                 opentelemetry_proto_trace_v1_ResourceSpans_mutable_resource(rs, arena),
-                 arena);
-
-    UpbScopeSp* ss = opentelemetry_proto_trace_v1_ResourceSpans_add_scope_spans(rs, arena);
-    FillScope(batch.Scope(), opentelemetry_proto_trace_v1_ScopeSpans_mutable_scope(ss, arena));
 
     for (const auto& rec : batch.Spans())
     {
         EncodeSpan(rec, ss, arena);
     }
 
-    std::size_t len = 0;
-    const char* buf = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_serialize(
-        req, arena, &len);
-    return CopyToPayload(buf, len);
+    return Serialize(arena_owner,
+                     req,
+                     &opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_serialize);
 }
 
 // ---------------------------------------------------------------------------
 // OtlpEncoder::Encode (metrics)
 // ---------------------------------------------------------------------------
+
+namespace
+{
+
+// The request's one ResourceMetrics and ScopeMetrics, with the resource and
+// scope filled in. Null if @p req is null or the arena ran out.
+UpbScoMet* AddScopeMetrics(UpbMetReq* req,
+                           const internal::MetricBatchHandle& batch,
+                           upb_Arena* arena)
+{
+    UpbResMet* const rm =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_add_resource_metrics(
+                  req, arena);
+    if (rm == nullptr)
+    {
+        return nullptr;
+    }
+    FillResource(batch.ResourceRef(),
+                 opentelemetry_proto_metrics_v1_ResourceMetrics_mutable_resource(rm, arena),
+                 arena);
+    UpbScoMet* const sm =
+        opentelemetry_proto_metrics_v1_ResourceMetrics_add_scope_metrics(rm, arena);
+    if (sm == nullptr)
+    {
+        return nullptr;
+    }
+    UpbScope* const usc = opentelemetry_proto_metrics_v1_ScopeMetrics_mutable_scope(sm, arena);
+    FillScope(batch.Scope(), usc);
+    if (usc != nullptr)
+    {
+        opentelemetry_proto_metrics_v1_ScopeMetrics_set_schema_url(sm,
+                                                                   Sv(batch.Scope().schema_url));
+    }
+    return sm;
+}
+
+}  // namespace
 
 internal::EncodedPayload OtlpEncoder::Encode(const internal::MetricBatchHandle& batch)
 {
@@ -722,30 +904,16 @@ internal::EncodedPayload OtlpEncoder::Encode(const internal::MetricBatchHandle& 
         return {};
     }
 
-    const UpbArena arena_owner;
-    if (!arena_owner.IsValid())
+    const EncodeArena arena_owner;
+    upb_Arena* const arena = arena_owner.Get();
+    UpbMetReq* const req =
+        arena == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_new(arena);
+    UpbScoMet* const sm = AddScopeMetrics(req, batch, arena);
+    if (sm == nullptr)
     {
         return {};
-    }
-    upb_Arena* const arena = arena_owner.Get();
-
-    UpbMetReq* req =
-        opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_new(arena);
-    UpbResMet* rm =
-        opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_add_resource_metrics(
-            req, arena);
-
-    FillResource(batch.ResourceRef(),
-                 opentelemetry_proto_metrics_v1_ResourceMetrics_mutable_resource(rm, arena),
-                 arena);
-
-    UpbScoMet* sm = opentelemetry_proto_metrics_v1_ResourceMetrics_add_scope_metrics(rm, arena);
-    UpbScope* const usc = opentelemetry_proto_metrics_v1_ScopeMetrics_mutable_scope(sm, arena);
-    FillScope(batch.Scope(), usc);
-    if (usc != nullptr)
-    {
-        opentelemetry_proto_metrics_v1_ScopeMetrics_set_schema_url(sm,
-                                                                   Sv(batch.Scope().schema_url));
     }
 
     for (const auto& rec : batch.Metrics())
@@ -753,11 +921,10 @@ internal::EncodedPayload OtlpEncoder::Encode(const internal::MetricBatchHandle& 
         EncodeMetricRecord(rec, sm, arena);
     }
 
-    std::size_t len = 0;
-    const char* buf =
-        opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_serialize(
-            req, arena, &len);
-    return CopyToPayload(buf, len);
+    return Serialize(
+        arena_owner,
+        req,
+        &opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_serialize);
 }
 
 // ---------------------------------------------------------------------------
@@ -837,6 +1004,30 @@ void EncodeLogRecord(const microtel::LogRecord& rec, UpbScoLog* sl, upb_Arena* a
     }
 }
 
+// The request's one ResourceLogs and ScopeLogs, with the resource and scope
+// filled in. Null if @p req is null or the arena ran out.
+UpbScoLog* AddScopeLogs(UpbLogReq* req, const internal::LogBatchHandle& batch, upb_Arena* arena)
+{
+    UpbResLog* const rl =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_add_resource_logs(
+                  req, arena);
+    if (rl == nullptr)
+    {
+        return nullptr;
+    }
+    FillResource(batch.ResourceRef(),
+                 opentelemetry_proto_logs_v1_ResourceLogs_mutable_resource(rl, arena),
+                 arena);
+    UpbScoLog* const sl = opentelemetry_proto_logs_v1_ResourceLogs_add_scope_logs(rl, arena);
+    if (sl != nullptr)
+    {
+        FillScope(batch.Scope(), opentelemetry_proto_logs_v1_ScopeLogs_mutable_scope(sl, arena));
+    }
+    return sl;
+}
+
 }  // namespace
 
 internal::EncodedPayload OtlpEncoder::Encode(const internal::LogBatchHandle& batch)
@@ -846,34 +1037,26 @@ internal::EncodedPayload OtlpEncoder::Encode(const internal::LogBatchHandle& bat
         return {};
     }
 
-    const UpbArena arena_owner;
-    if (!arena_owner.IsValid())
+    const EncodeArena arena_owner;
+    upb_Arena* const arena = arena_owner.Get();
+    UpbLogReq* const req =
+        arena == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_new(arena);
+    UpbScoLog* const sl = AddScopeLogs(req, batch, arena);
+    if (sl == nullptr)
     {
         return {};
     }
-    upb_Arena* const arena = arena_owner.Get();
-
-    UpbLogReq* req = opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_new(arena);
-    UpbResLog* rl =
-        opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_add_resource_logs(req,
-                                                                                         arena);
-
-    FillResource(batch.ResourceRef(),
-                 opentelemetry_proto_logs_v1_ResourceLogs_mutable_resource(rl, arena),
-                 arena);
-
-    UpbScoLog* sl = opentelemetry_proto_logs_v1_ResourceLogs_add_scope_logs(rl, arena);
-    FillScope(batch.Scope(), opentelemetry_proto_logs_v1_ScopeLogs_mutable_scope(sl, arena));
 
     for (const auto& rec : batch.Records())
     {
         EncodeLogRecord(rec, sl, arena);
     }
 
-    std::size_t len = 0;
-    const char* buf =
-        opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_serialize(req, arena, &len);
-    return CopyToPayload(buf, len);
+    return Serialize(arena_owner,
+                     req,
+                     &opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_serialize);
 }
 
 }  // namespace microtel::wire
