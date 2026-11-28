@@ -346,7 +346,7 @@ public:
 };
 ```
 
-**`SendAll`** ([ICP 0007](icps/0007-wire-codec-send-all.md)) submits N payloads and waits for all of them. Results come back in the order of `payloads`, one per payload, each classified as `Send` would classify it. The default implementation loops over `Send`, which is correct for any codec. `HttpWireCodec` overrides it to submit every payload as a concurrent HTTP/2 stream before waiting, so N round trips collapse into one. The same caller and threading rules as `Send` apply.
+**`SendAll`** ([ICP 0007](icps/0007-wire-codec-send-all.md)) submits N payloads and waits for all of them. Results come back in the order of `payloads`, one per payload, each classified as `Send` would classify it. The default implementation loops over `Send`, which is correct for any codec. `HttpWireCodec` and `GrpcWireCodec` override it to submit every payload as a concurrent HTTP/2 stream before waiting, so N round trips collapse into one. The same caller and threading rules as `Send` apply.
 
 **Preconditions.** None. If the underlying `ITransport` is not connected,
 `Send` connects it first (ICP 0017). A failed connect attempt is reported as

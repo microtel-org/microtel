@@ -101,6 +101,13 @@ enum class ServerScript : std::uint8_t
     /// most of it unsent (issue #508). Answers 200 if the body completes;
     /// ends the session if the client resets the stream instead.
     StallRequestBody,
+    /// Open every flow-control window as wide as HTTP/2 allows, shrink the
+    /// socket's receive buffer, then read nothing for a while after the
+    /// SETTINGS exchange. A large request body then fills the socket and the
+    /// client's write would block, and the windows are wide enough that this
+    /// peer never sends a WINDOW_UPDATE while it drains the body. The client
+    /// has nothing to read until the 200, so only write interest resumes it.
+    SlowReaderWideWindow,
 };
 
 struct RequestServerCtx
@@ -139,6 +146,9 @@ struct RequestServerCtx
     /// Counts request HEADERS frames begun, so a test can prove a request
     /// never reached the peer. Borrowed like `data_frames`.
     std::atomic<int>* requests_begun = nullptr;
+    /// Counts request header fields received, pseudo-headers included.
+    /// Borrowed like `data_frames`.
+    std::atomic<std::size_t>* request_headers = nullptr;
 
     // --- stalled-request-body state ----------------------------------------
     /// Request DATA bytes received, across all streams. Borrowed.
@@ -221,6 +231,25 @@ int SrvOnBeginHeadersCb(nghttp2_session* /*s*/, const nghttp2_frame* frame, void
     {
         ctx->request_stream_id = frame->hd.stream_id;
         ctx->requests_begun->fetch_add(1, std::memory_order_relaxed);
+    }
+    return 0;
+}
+
+// Count each header field of a request HEADERS frame.
+// NOLINTNEXTLINE(readability-function-size) — 8-param signature imposed by nghttp2 C API
+int SrvOnHeaderCb(nghttp2_session* /*s*/,
+                  const nghttp2_frame* frame,
+                  const uint8_t* /*name*/,
+                  size_t /*namelen*/,
+                  const uint8_t* /*value*/,
+                  size_t /*valuelen*/,
+                  uint8_t /*flags*/,
+                  void* ud) noexcept
+{
+    if (frame->hd.type == NGHTTP2_HEADERS && frame->headers.cat == NGHTTP2_HCAT_REQUEST)
+    {
+        static_cast<RequestServerCtx*>(ud)->request_headers->fetch_add(1,
+                                                                       std::memory_order_relaxed);
     }
     return 0;
 }
@@ -490,6 +519,7 @@ void SrvHandleCompletedRequest(nghttp2_session* s, RequestServerCtx& ctx, int32_
             break;
         case ServerScript::RespondToRequest:
         case ServerScript::StallRequestBody:
+        case ServerScript::SlowReaderWideWindow:
             SrvSubmit200(s, ctx, stream_id);
             break;
         case ServerScript::ResetOnFirstRequest:
@@ -552,6 +582,12 @@ public:
 
         const int opt = 1;
         ::setsockopt(m_listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        if (script == ServerScript::SlowReaderWideWindow)
+        {
+            // Set before listen() so the accepted socket inherits it, and
+            // with it a receive window the client's body overflows at once.
+            ::setsockopt(m_listen_fd, SOL_SOCKET, SO_RCVBUF, &kSmallRcvBuf, sizeof(kSmallRcvBuf));
+        }
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -604,6 +640,12 @@ public:
     [[nodiscard]] int RequestsBegun() const noexcept
     {
         return m_requests_begun.load(std::memory_order_relaxed);
+    }
+
+    /// Request header fields the server has received, pseudo-headers included.
+    [[nodiscard]] std::size_t RequestHeaderCount() const noexcept
+    {
+        return m_request_headers.load(std::memory_order_relaxed);
     }
 
     bool WaitForResponse(std::chrono::milliseconds timeout) const
@@ -674,6 +716,7 @@ private:
         ctx.hold_open = HoldOpenFor(m_script);
         ctx.data_frames = &m_data_frames;
         ctx.requests_begun = &m_requests_begun;
+        ctx.request_headers = &m_request_headers;
         ctx.body_bytes = &m_body_bytes;
         ctx.open_window = &m_open_window;
 
@@ -683,6 +726,7 @@ private:
         ::nghttp2_session_callbacks_set_recv_callback(cbs, SrvRecvCb);
         ::nghttp2_session_callbacks_set_on_frame_recv_callback(cbs, SrvOnFrameRecvCb);
         ::nghttp2_session_callbacks_set_on_begin_headers_callback(cbs, SrvOnBeginHeadersCb);
+        ::nghttp2_session_callbacks_set_on_header_callback(cbs, SrvOnHeaderCb);
         ::nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cbs, SrvOnDataChunkRecvCb);
         ::nghttp2_session_callbacks_set_on_stream_close_callback(cbs, SrvOnStreamCloseCb);
 
@@ -697,11 +741,20 @@ private:
         ::nghttp2_option_del(option);
         ::nghttp2_session_callbacks_del(cbs);
 
+        const bool wide = m_script == ServerScript::SlowReaderWideWindow;
+        const std::uint32_t window = wide ? kMaxWindowBytes : kStallWindowBytes;
         const std::array<nghttp2_settings_entry, 2> iv{{
             {.settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, .value = 100U},
-            {.settings_id = NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE, .value = kStallWindowBytes},
+            {.settings_id = NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE, .value = window},
         }};
-        ::nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, iv.data(), stall ? 2 : 1);
+        ::nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, iv.data(), (stall || wide) ? 2 : 1);
+        if (wide)
+        {
+            ::nghttp2_session_set_local_window_size(
+                session, NGHTTP2_FLAG_NONE, 0, static_cast<std::int32_t>(kMaxWindowBytes));
+            PumpUntilSettingsAcked(session, ctx, fd);
+            std::this_thread::sleep_for(std::chrono::milliseconds(kSlowReaderPauseMs));
+        }
 
         const bool reset = (m_script == ServerScript::ResetOnFirstRequest)
                                ? RunUntilFirstRequestByte(session, ctx, fd)
@@ -737,9 +790,24 @@ private:
             case ServerScript::ResetOnFirstRequest:
             case ServerScript::RstStreamOnFirstRequest:
             case ServerScript::StallRequestBody:
+            case ServerScript::SlowReaderWideWindow:
                 break;
         }
         return std::chrono::milliseconds(0);
+    }
+
+    /// Pump until the client has acknowledged this peer's SETTINGS — the point
+    /// at which the client's `Connect` can return.
+    static void PumpUntilSettingsAcked(nghttp2_session* session, RequestServerCtx& ctx, int fd)
+    {
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(kTimeoutMs);
+        while (!ctx.settings_ack_received.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline)
+        {
+            Pump(session, ctx, fd);
+        }
+        ::nghttp2_session_send(session);
     }
 
     /// Open the stalled request body's windows, once, when the test asks.
@@ -852,6 +920,12 @@ private:
     /// The stall script's stream window: a request body stops after this.
     static constexpr std::uint32_t kStallWindowBytes = 64;
     static constexpr std::int32_t kOpenWindowBytes = 1024 * 1024;
+    /// HTTP/2's largest window (RFC 9113 §6.9.1).
+    static constexpr std::uint32_t kMaxWindowBytes = (1U << 31U) - 1U;
+    /// The slow reader's receive buffer; the kernel doubles it.
+    static constexpr int kSmallRcvBuf = 4096;
+    /// How long the slow reader leaves the client's body unread.
+    static constexpr int kSlowReaderPauseMs = 300;
 
     ServerScript m_script = ServerScript::RespondToRequest;
     int m_listen_fd = -1;
@@ -860,6 +934,7 @@ private:
     std::atomic<bool> m_response_done{false};
     std::atomic<int> m_data_frames{0};
     std::atomic<int> m_requests_begun{0};
+    std::atomic<std::size_t> m_request_headers{0};
     std::atomic<std::size_t> m_body_bytes{0};
     std::atomic<bool> m_open_window{false};
 };
@@ -1922,6 +1997,82 @@ TEST(Http2TransportSendIntegrationTest, Cancel_StreamStalledOnFlowControl_NeverR
     std::this_thread::sleep_for(kSettleTime);
     EXPECT_EQ(server.RequestBodyBytes(), stalled_at)
         << "no byte of a cancelled request's body may be sent after Cancel returns";
+
+    EXPECT_EQ(t->Close(std::chrono::milliseconds(2000)), microtel::Status::Completed);
+    server.Stop();
+}
+
+// ---------------------------------------------------------------------------
+// Write interest after a blocked send
+//
+// The I/O thread submits queued requests between reactor turns. When the
+// nghttp2_session_send that follows leaves bytes unsent because the socket is
+// full, write interest has to be armed there: the peer may have nothing to
+// say until it has the whole body, so no read event comes to resume the send.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+/// Larger than any loopback socket's send and receive buffers combined, so
+/// the first send of it blocks.
+constexpr std::size_t kSocketFillingPayloadBytes = std::size_t{16} * 1024 * 1024;
+
+}  // namespace
+
+TEST(Http2TransportSendIntegrationTest, Send_BodyBlocksOnFullSocket_ResumesWhenWritable)
+{
+    MinimalHttp2RequestServer server;
+    const int port = server.Start(ServerScript::SlowReaderWideWindow);
+    ASSERT_GT(port, 0);
+    auto t = ConnectedTransport(port);
+    ASSERT_NE(t, nullptr);
+    const std::string authority = "127.0.0.1:" + std::to_string(port);
+
+    const std::vector<std::byte> payload(kSocketFillingPayloadBytes, std::byte{0x5A});
+    auto handle = t->Send(MakeRequestSpec(authority, payload));
+    const bool completed =
+        handle.Future().wait_for(std::chrono::seconds(6)) == std::future_status::ready;
+    EXPECT_TRUE(completed) << "the body stalled after the socket filled: "
+                           << server.RequestBodyBytes() << " of " << kSocketFillingPayloadBytes
+                           << " bytes reached the peer";
+    if (completed)
+    {
+        const auto result = handle.Future().get();
+        EXPECT_TRUE(result.success) << ErrorMessage(result);
+    }
+    EXPECT_EQ(server.RequestBodyBytes(), kSocketFillingPayloadBytes);
+
+    // Close resolves the request if it is still stuck, before `payload` dies.
+    EXPECT_EQ(t->Close(std::chrono::milliseconds(2000)), microtel::Status::Completed);
+    server.Stop();
+}
+
+// The transport builds its nghttp2 header list on the stack up to a fixed
+// count. A request with more headers than that goes through the heap path.
+TEST(Http2TransportSendIntegrationTest, Send_ManyHeaders_AllReachThePeer)
+{
+    constexpr int kExtraHeaders = 24;
+    MinimalHttp2RequestServer server;
+    const int port = server.Start(ServerScript::RespondToRequest);
+    ASSERT_GT(port, 0);
+    auto t = ConnectedTransport(port);
+    ASSERT_NE(t, nullptr);
+    const std::string authority = "127.0.0.1:" + std::to_string(port);
+
+    const std::array<std::byte, 4> payload{};
+    auto spec = MakeRequestSpec(authority, payload);
+    for (int i = 0; i < kExtraHeaders; ++i)
+    {
+        spec.headers.push_back(
+            {.name = "x-extra-" + std::to_string(i), .value = std::to_string(i)});
+    }
+    const std::size_t sent_headers = spec.headers.size();
+    auto handle = t->Send(std::move(spec));
+    ASSERT_EQ(handle.Future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    const auto result = handle.Future().get();
+    EXPECT_TRUE(result.success) << ErrorMessage(result);
+    EXPECT_EQ(server.RequestHeaderCount(), sent_headers);
 
     EXPECT_EQ(t->Close(std::chrono::milliseconds(2000)), microtel::Status::Completed);
     server.Stop();

@@ -189,9 +189,25 @@ private:
     /// @brief One pass of the I/O loop; `m_io_thread` calls it until `Close`.
     void IoThreadTurn() noexcept;
     void OnIoEvent(int fd, internal::EventMask events) noexcept;
-    void DrainPendingRequests() noexcept;
-    void DrainCancelQueue() noexcept;
+    /// @brief Submit every queued request to nghttp2. Sends nothing: the
+    ///        caller flushes once for the whole drain (`FlushSession`).
+    /// @return true if any request was taken from the queue.
+    [[nodiscard]] bool DrainPendingRequests() noexcept;
+    /// @brief Submit `RST_STREAM(CANCEL)` for every cancelled stream. Sends
+    ///        nothing, like `DrainPendingRequests`.
+    /// @return true if any cancellation was taken from the queue.
+    [[nodiscard]] bool DrainCancelQueue() noexcept;
     void SubmitStream(PendingRequest req) noexcept;
+    /// @brief `nghttp2_session_send`, then match the socket's write interest
+    ///        to whether nghttp2 still has bytes to write.
+    ///
+    /// The one place the I/O thread flushes the session between reactor
+    /// turns and at the end of an I/O event. A send the socket cut short
+    /// (`WOULDBLOCK`) leaves `nghttp2_session_want_write` set; arming write
+    /// interest then is what resumes it, since the peer may send nothing until
+    /// it has the whole request. The reactor is told only when the interest
+    /// changes. I/O-thread-only.
+    void FlushSession() noexcept;
     void FulfillStream(std::int32_t stream_id, std::uint32_t nghttp2_error_code) noexcept;
 
     [[nodiscard]] microtel::Expected<std::pair<common::raii::SslCtx, common::raii::SslSession>,
@@ -335,6 +351,11 @@ private:
     /// fixed buffer because the formatting happens inside a `noexcept`
     /// nghttp2 callback.
     std::array<char, kGoawayDetailMax> m_goaway_detail{};
+    /// Whether the socket is registered for write interest. I/O-thread-only
+    /// once connected. `Http2Handshake` clears it, because `Connect` then
+    /// registers the new socket for read interest only; both happen before
+    /// the release-store of `Connected` that the I/O thread acquires.
+    bool m_write_armed = false;
 
     // Send queues — caller-thread writes, I/O thread drains.
     std::mutex m_pending_mu;

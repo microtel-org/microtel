@@ -24,9 +24,14 @@ Track C — OTLP/gRPC wire codec.
 
 - The gRPC implementation of `internal::IWireCodec` (declared in
   [`include/microtel/internal/wire_codec.hpp`](../../../include/microtel/internal/wire_codec.hpp)).
-  It does not override `SendAll`
-  ([ICP 0007](../../../docs/icps/0007-wire-codec-send-all.md)), so batches go
-  through the interface's default loop over `Send`.
+  It overrides `SendAll`
+  ([ICP 0007](../../../docs/icps/0007-wire-codec-send-all.md)) as
+  `HttpWireCodec` does: every batch of a fan-out is its own HTTP/2 stream, all
+  submitted before the codec waits for any, so a flush of N batches costs one
+  round trip rather than N. Each request keeps its own framing, compression,
+  headers, deadline and status classification, exactly as `Send` gives it.
+  Every request is built before the first is submitted, so nothing that can
+  throw runs while a stream is reading a request's bytes.
 - The codec state machine from `docs/grpc-wire-protocol.md` §3.
 - Decoding of `grpc-status-details-bin`: base64, then a hand-written walk of
   `google.rpc.Status.details[]` and its `google.protobuf.Any` entries to find

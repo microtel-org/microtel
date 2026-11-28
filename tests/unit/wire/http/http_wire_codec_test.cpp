@@ -18,6 +18,7 @@
 #include "fakes/fake_steady_clock.hpp"
 #include "fakes/fake_transport.hpp"
 #include "helpers/gunzip.hpp"
+#include "helpers/in_flight_counter.hpp"
 #include "wire/gzip.hpp"
 
 #include <gtest/gtest.h>
@@ -1409,4 +1410,52 @@ TEST(HttpWireCodecTest, SendAll_UnboundedDeadline_WaitsForTheResponse)
     ASSERT_EQ(results.size(), 1U);
     EXPECT_TRUE(results[0].success);
     EXPECT_EQ(transport.cancel_call_count, 0);
+}
+
+// ICP 0007: every request is its own stream, all submitted before the codec
+// waits for any. GrpcWireCodecTest has the same test for the gRPC override.
+TEST(HttpWireCodecTest, SendAll_PutsEveryRequestInFlightBeforeAnyCompletes)
+{
+    constexpr std::size_t kFanOut = 4;
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    // Reserved, so answering a request never races `Send` growing the vector.
+    transport.abandoned.reserve(kFanOut);
+    mtfk::InFlightCounter in_flight;
+    transport.on_abandon = [&in_flight] { in_flight.Increment(); };
+    mtw::HttpWireCodec codec{&transport, MakeConfig()};
+
+    auto fan_out =
+        std::async(std::launch::async,
+                   [&codec]
+                   {
+                       std::vector<mti::EncodedPayload> payloads;
+                       payloads.reserve(kFanOut);
+                       for (std::size_t i = 0; i < kFanOut; ++i)
+                       {
+                           payloads.push_back(MakePayload(i + 1));
+                       }
+                       return codec.SendAll(std::move(payloads), std::chrono::seconds(10));
+                   });
+
+    const std::size_t before_any_answer = in_flight.WaitFor(kFanOut, kBound);
+    for (std::size_t i = 0; i < kFanOut; ++i)
+    {
+        if (in_flight.WaitFor(i + 1, kBound) <= i)
+        {
+            break;  // never sent: the fan-out returns at its deadline
+        }
+        transport.abandoned[i].set_value(OkResponse(i == 1 ? "503" : "200"));
+    }
+    const auto results = fan_out.get();
+
+    EXPECT_EQ(before_any_answer, kFanOut)
+        << "requests in flight before the first answer: " << before_any_answer;
+    ASSERT_EQ(results.size(), kFanOut);
+    ASSERT_EQ(transport.sent_payloads.size(), kFanOut);
+    for (std::size_t i = 0; i < kFanOut; ++i)
+    {
+        EXPECT_EQ(transport.sent_payloads[i].size(), i + 1U) << "payload " << i;
+        EXPECT_EQ(results[i].success, i != 1) << "result " << i << " is its own payload's";
+    }
 }

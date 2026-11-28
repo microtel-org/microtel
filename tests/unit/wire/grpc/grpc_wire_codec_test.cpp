@@ -20,6 +20,7 @@
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_transport.hpp"
 #include "helpers/gunzip.hpp"
+#include "helpers/in_flight_counter.hpp"
 #include "wire/gzip.hpp"
 
 #include <gtest/gtest.h>
@@ -1112,6 +1113,194 @@ TEST(GrpcWireCodecTest, Send_UnboundedDeadline_WaitsForTheResponse)
 }
 
 // ---------------------------------------------------------------------------
+// SendAll fan-out (ICP 0007)
+//
+// The interface's default SendAll loops over Send, one round trip after
+// another, which made a gRPC flush of N batches N times slower than the HTTP
+// one. The codec overrides it as HttpWireCodec does: every request is its own
+// stream, and all are submitted before the codec waits for any.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+constexpr std::size_t kFanOut = 4;
+constexpr auto kInFlightBound = std::chrono::milliseconds(2000);
+
+/// Payload i is i + 1 bytes long, so the sent frames show their order.
+std::vector<mti::EncodedPayload> FanOutPayloads(std::size_t n)
+{
+    std::vector<mti::EncodedPayload> payloads;
+    payloads.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        payloads.push_back(MakePayload(i + 1));
+    }
+    return payloads;
+}
+
+}  // namespace
+
+TEST(GrpcWireCodecTest, SendAll_PutsEveryRequestInFlightBeforeAnyCompletes)
+{
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    // Reserved, so answering a request never races `Send` growing the vector.
+    transport.abandoned.reserve(kFanOut);
+    mtfk::InFlightCounter in_flight;
+    transport.on_abandon = [&in_flight] { in_flight.Increment(); };
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    auto fan_out = std::async(
+        std::launch::async,
+        [&codec] { return codec.SendAll(FanOutPayloads(kFanOut), std::chrono::seconds(10)); });
+
+    const std::size_t before_any_answer = in_flight.WaitFor(kFanOut, kInFlightBound);
+    // Answer in order, each once it is in flight: a codec that sends one
+    // request at a time sends the next only after the last is answered.
+    for (std::size_t i = 0; i < kFanOut; ++i)
+    {
+        if (in_flight.WaitFor(i + 1, kInFlightBound) <= i)
+        {
+            break;  // never sent: the fan-out returns at its deadline
+        }
+        transport.abandoned[i].set_value(i == 1 ? GrpcStatusResponse("14") : GrpcSuccessResponse());
+    }
+    const auto results = fan_out.get();
+
+    EXPECT_EQ(before_any_answer, kFanOut)
+        << "requests in flight before the first answer: " << before_any_answer;
+    ASSERT_EQ(results.size(), kFanOut);
+    ASSERT_EQ(transport.sent_payloads.size(), kFanOut);
+    for (std::size_t i = 0; i < kFanOut; ++i)
+    {
+        EXPECT_EQ(transport.sent_payloads[i].size(), 5U + i + 1U) << "frame " << i;
+        EXPECT_EQ(results[i].success, i != 1) << "result " << i << " is its own payload's";
+    }
+    EXPECT_TRUE(results[1].retryable) << "UNAVAILABLE stays retryable inside a fan-out";
+    EXPECT_EQ(transport.cancel_call_count, 0);
+}
+
+TEST(GrpcWireCodecTest, SendAll_NoPayloads_DoesNotConnect)
+{
+    mtfk::FakeTransport transport;
+    transport.state = mt::ConnectionState::Disconnected;
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    const auto results = codec.SendAll({}, std::chrono::milliseconds(500));
+
+    EXPECT_TRUE(results.empty());
+    EXPECT_TRUE(transport.connect_calls.empty());
+}
+
+TEST(GrpcWireCodecTest, SendAll_ConnectFails_ConnectsOnceAndFailsEveryPayload)
+{
+    mtfk::FakeTransport transport;
+    mtfk::FakeDiagnosticsSink sink;
+    transport.state = mt::ConnectionState::Disconnected;
+    transport.connect_result =
+        mt::make_unexpected(mt::Error{.kind = mt::Error::Kind::Network, .message = "refused"});
+    mtw::GrpcWireCodec codec{&transport, MakeConfig(), nullptr, &sink};
+
+    const auto results = codec.SendAll(FanOutPayloads(3), std::chrono::milliseconds(500));
+
+    // results[i] lines up with payloads[i]: the exporter indexes both by i.
+    ASSERT_EQ(results.size(), 3U);
+    for (const auto& result : results)
+    {
+        EXPECT_FALSE(result.success);
+        EXPECT_TRUE(result.retryable);
+    }
+    EXPECT_EQ(transport.connect_calls.size(), 1U) << "one prologue connect for the fan-out";
+    EXPECT_EQ(DropCount(sink, mt::DropReason::ConnectFailure), 1U);
+    EXPECT_TRUE(transport.sent_specs.empty());
+}
+
+TEST(GrpcWireCodecTest, SendAll_WhenDisconnected_ConnectsOnceThenSendsAll)
+{
+    mtfk::FakeTransport transport;
+    transport.state = mt::ConnectionState::Disconnected;
+    transport.default_response = GrpcSuccessResponse();
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    const auto results = codec.SendAll(FanOutPayloads(2), std::chrono::milliseconds(500));
+
+    ASSERT_EQ(results.size(), 2U);
+    EXPECT_TRUE(results[0].success);
+    EXPECT_TRUE(results[1].success);
+    EXPECT_EQ(transport.connect_calls.size(), 1U);
+    EXPECT_EQ(transport.sent_specs.size(), 2U);
+}
+
+TEST(GrpcWireCodecTest, SendAll_AuthProviderError_DropsOnlyTheAffectedBatch)
+{
+    mtfk::FakeTransport transport;
+    transport.default_response = GrpcSuccessResponse();
+    mtfk::FakeAuthProvider auth;
+    auth.scripted_responses.emplace_back(std::optional<std::string>{"Bearer tok"});
+    auth.scripted_responses.emplace_back(mt::make_unexpected(
+        mt::Error{.kind = mt::Error::Kind::InternalFailure, .message = "callback threw"}));
+    auth.scripted_responses.emplace_back(std::optional<std::string>{"Bearer tok"});
+    mtw::GrpcWireCodec codec{&transport, MakeConfig(), &auth};
+
+    const auto results = codec.SendAll(FanOutPayloads(3), std::chrono::milliseconds(500));
+
+    ASSERT_EQ(results.size(), 3U);
+    EXPECT_TRUE(results[0].success);
+    EXPECT_FALSE(results[1].success);
+    EXPECT_FALSE(results[1].retryable);
+    EXPECT_TRUE(results[2].success) << "the fan-out continues past the failed batch";
+    ASSERT_EQ(transport.sent_specs.size(), 2U);
+    EXPECT_EQ(FindHeader(transport.sent_specs[1].headers, "authorization"), "Bearer tok");
+    EXPECT_EQ(transport.sent_payloads[1].size(), 5U + 3U) << "the third payload, not the second";
+}
+
+TEST(GrpcWireCodecTest, SendAll_DeadlinePasses_CancelsEveryUnansweredRequest)
+{
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto results = codec.SendAll(FanOutPayloads(3), std::chrono::milliseconds(50));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    ASSERT_EQ(results.size(), 3U);
+    for (const auto& result : results)
+    {
+        EXPECT_FALSE(result.success);
+        EXPECT_TRUE(result.retryable) << "a timed-out request is retried, not dropped";
+        EXPECT_EQ(result.error ? result.error->message : std::string{},
+                  "request deadline exceeded");
+    }
+    EXPECT_EQ(transport.cancel_call_count, 3) << "every unanswered request is cancelled";
+    EXPECT_LT(elapsed, std::chrono::seconds(5)) << "one deadline for the fan-out, not one each";
+}
+
+TEST(GrpcWireCodecTest, SendAll_UnboundedDeadline_WaitsForTheResponse)
+{
+    constexpr auto kHold = std::chrono::milliseconds(50);
+    mtfk::FakeTransport transport;
+    transport.abandon_promises = true;
+    mtfk::InFlightCounter in_flight;
+    transport.on_abandon = [&in_flight] { in_flight.Increment(); };
+    mtw::GrpcWireCodec codec{&transport, MakeConfig()};
+
+    auto send = std::async(
+        std::launch::async,
+        [&codec] { return codec.SendAll(FanOutPayloads(1), std::chrono::milliseconds::max()); });
+    ASSERT_EQ(in_flight.WaitFor(1, kInFlightBound), 1U);
+    const bool waited = send.wait_for(kHold) == std::future_status::timeout;
+    transport.abandoned.front().set_value(GrpcSuccessResponse());
+    const auto results = send.get();
+
+    EXPECT_TRUE(waited) << "SendAll(milliseconds::max()) gave up before the response";
+    ASSERT_EQ(results.size(), 1U);
+    EXPECT_TRUE(results[0].success);
+    EXPECT_EQ(transport.cancel_call_count, 0);
+}
+
+// ---------------------------------------------------------------------------
 // Request compression (grpc-wire-protocol.md §2.2 and §5.1)
 // ---------------------------------------------------------------------------
 
@@ -1188,6 +1377,35 @@ TEST(GrpcWireCodecTest, Send_CompressionOn_SetsCompressedFlagAndCompressedLength
     const auto restored = mtfk::GunzipToString(message);
     ASSERT_TRUE(restored.has_value());
     EXPECT_EQ(restored.value_or(""), body);
+}
+
+TEST(GrpcWireCodecTest, SendAll_CompressionOn_FramesEveryPayloadInOrder)
+{
+    mtfk::FakeTransport transport;
+    transport.default_response = GrpcSuccessResponse();
+    mtw::GrpcWireCodecConfig cfg = MakeConfig();
+    cfg.compression_gzip = true;
+    mtw::GrpcWireCodec codec{&transport, cfg};
+
+    std::vector<mti::EncodedPayload> payloads;
+    payloads.push_back(MakeGrpcPayloadFrom("first"));
+    payloads.push_back(MakeGrpcPayloadFrom("second"));
+    const auto results = codec.SendAll(std::move(payloads), std::chrono::milliseconds(500));
+
+    ASSERT_EQ(results.size(), 2U);
+    ASSERT_EQ(transport.sent_payloads.size(), 2U);
+    const std::array<std::string, 2> expected{"first", "second"};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        const auto& framed = transport.sent_payloads[i];
+        ASSERT_GT(framed.size(), 5U);
+        EXPECT_EQ(framed[0], std::byte{0x01}) << "frame " << i;
+        EXPECT_EQ(FrameLength(framed), framed.size() - 5U) << "frame " << i;
+        const std::span<const std::byte> message{framed.data() + 5, framed.size() - 5};
+        EXPECT_EQ(mtfk::GunzipToString(message).value_or(""), expected.at(i));
+        EXPECT_EQ(FindHeader(transport.sent_specs[i].headers, "grpc-encoding"), "gzip");
+        EXPECT_TRUE(results[i].success);
+    }
 }
 
 // ---------------------------------------------------------------------------
