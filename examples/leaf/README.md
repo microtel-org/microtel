@@ -228,7 +228,7 @@ sendto(fd, datagram, written, 0, ...);
 `microtel_leaf_encode` writes one `ExportTraceServiceRequest` and releases the
 spans it encoded. When the buffer is too small it consumes nothing and
 reports the size it needs. A device that can't hold the whole payload uses
-`microtel_leaf_encode_to` instead: with the default nanopb encoder it hands
+`microtel_leaf_encode_to` instead: with the default wire encoder it hands
 the bytes to a callback piece by piece.
 
 Every call returns a status. A full record buffer or a per-span limit drops
@@ -292,10 +292,10 @@ cmake --build build-m4
 cmake --install build-m4 --prefix leaf-m4
 ```
 
-That installs `leaf.h` and three archives: `libmicrotel_leaf.a` and the
-vendored, renamed nanopb (`libmicrotel_nanopb.a`, `libmicrotel_nanopb_gen.a`).
-Link all three into the firmware. The nanopb build never allocates, and a CI
-check fails if it ever references `malloc` or `free`.
+That installs `leaf.h` and one archive, `libmicrotel_leaf.a`: the default wire
+encoder writes protobuf itself, so there is nothing else to link. The wire
+build never allocates, and a CI check fails if it ever references `malloc` or
+`free`.
 
 [`size_probe.c`](size_probe.c) is the smallest useful firmware: one span, one
 attribute, one streaming encode. The `leaf-footprint` CI job links it with

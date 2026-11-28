@@ -27,8 +27,8 @@
  *
  * The views returned here point into the record buffer and are valid until the
  * core's next mutating call. A backend may call the cursor functions as many
- * times as it likes (nanopb runs callbacks twice); they are pure functions of
- * the batch.
+ * times as it likes (the wire backend walks the batch once to size it and
+ * again to write it); they are pure functions of the batch.
  */
 
 #ifndef MICROTEL_LEAF_INTERNAL_H
@@ -140,7 +140,7 @@ int microtel_leaf_internal_next_event_attr(const microtel_leaf_internal_event* e
  *
  * Every backend shares this signature so the core names its backend through
  * one macro, MICROTEL_LEAF_BACKEND_ENCODE, and a test-only build can link all
- * of them. The nanopb and wire backends ignore `scratch`.
+ * of them. The wire backend ignores `scratch`.
  *
  * @param written on MICROTEL_LEAF_OK the payload size; on
  *                MICROTEL_LEAF_ERR_BUFFER_SMALL the size needed
@@ -150,14 +150,6 @@ microtel_leaf_status_t microtel_leaf_internal_encode_upb(const microtel_leaf_int
                                                          void* scratch,
                                                          size_t scratch_size,
                                                          size_t* written);
-
-/** @brief The nanopb backend (backend_nanopb.c); same contract, `scratch` unused. */
-microtel_leaf_status_t microtel_leaf_internal_encode_nanopb(
-    const microtel_leaf_internal_batch* batch,
-    const microtel_leaf_internal_sink* sink,
-    void* scratch,
-    size_t scratch_size,
-    size_t* written);
 
 /**
  * @brief The wire backend (backend_wire.c, ICP 0051); same contract, `scratch`

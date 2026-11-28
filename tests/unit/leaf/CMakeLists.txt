@@ -5,13 +5,12 @@
 # §7.2). One binary per backend, from the same sources:
 #
 #   microtel_leaf_upb_test      against the upb backend
-#   microtel_leaf_nanopb_test   against the nanopb backend
 #   microtel_leaf_wire_test     against the wire backend
 #
 # The configured backend (MICROTEL_LEAF_ENCODER) is tested through the shipped
 # `microtel_leaf` archive; the others through the test-only
 # `microtel_leaf_<backend>` that leaf/CMakeLists.txt builds beside it. The
-# sources see MICROTEL_LEAF_TEST_BACKEND_UPB, _NANOPB or _WIRE for the few
+# sources see MICROTEL_LEAF_TEST_BACKEND_UPB or _WIRE for the few
 # tests that belong to one backend.
 #
 # microtel_leaf_backend_diff_test links `microtel_leaf_dual` (every backend in
@@ -61,7 +60,7 @@ function(microtel_leaf_test name)
         ${LT_DEFINES})
 endfunction()
 
-foreach(backend upb nanopb wire)
+foreach(backend upb wire)
     if(backend STREQUAL MICROTEL_LEAF_ENCODER)
         set(backend_lib microtel_leaf)
     else()
@@ -79,12 +78,12 @@ microtel_leaf_test(microtel_leaf_backend_diff_test
             ${MICROTEL_LEAF_TEST_REPO}/tests/leaf/diff/leaf_diff_program.cpp
             ${MICROTEL_LEAF_VECTORS_SOURCE}
     LIBS    microtel_leaf_dual)
-# It also calls the three backends directly, through the internal contract.
+# It also calls both backends directly, through the internal contract.
 target_include_directories(microtel_leaf_backend_diff_test PRIVATE
     ${MICROTEL_LEAF_TEST_REPO}/leaf/src)
 
 include(${MICROTEL_LEAF_TEST_REPO}/tests/leaf/target/leaf_target.cmake)
-foreach(backend upb nanopb wire)
+foreach(backend upb wire)
     if(backend STREQUAL MICROTEL_LEAF_ENCODER)
         set(backend_lib microtel_leaf)
     else()

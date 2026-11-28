@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The microtel Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# microtel_leaf_target_runner(<name> BACKEND <upb|nanopb|wire> LIB <leaf target>
+# microtel_leaf_target_runner(<name> BACKEND <upb|wire> LIB <leaf target>
 #                             PLATFORM <hosted|cortex-m> [LINKER_SCRIPT <file>]
 #                             [MEASURE_STACK] [DEFINES <...>])
 #

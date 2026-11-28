@@ -45,38 +45,33 @@ enable_testing()
 
 # The vendored encoders and the leaf with every backend, as the main build
 # makes them when its tests are on: microtel_leaf (upb) and the test-only
-# microtel_leaf_nanopb, microtel_leaf_wire and microtel_leaf_dual.
+# microtel_leaf_wire and microtel_leaf_dual.
 set(MICROTEL_UPB_RENAME_HEADER ${MICROTEL_REPO}/third_party/upb/microtel_upb_rename.h)
 set(MICROTEL_BUILD_TESTS ON)
 set(MICROTEL_LEAF_ENCODER "upb" CACHE STRING "" FORCE)
 add_subdirectory(${MICROTEL_REPO}/third_party/utf8_range utf8_range)
 add_subdirectory(${MICROTEL_REPO}/third_party/upb upb)
 add_subdirectory(${MICROTEL_REPO}/gen gen)
-add_subdirectory(${MICROTEL_REPO}/third_party/nanopb nanopb)
-add_subdirectory(${MICROTEL_REPO}/gen/nanopb gen_nanopb)
 add_subdirectory(${MICROTEL_REPO}/leaf leaf)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/leaf_target.cmake)
 
 if(MICROTEL_LEAF_TARGET_BOARD STREQUAL "microbit")
-    # 16 KiB of RAM: the nanopb and wire runners, which need no heap, with the
-    # vectors' record buffer cut from 16 KiB to 4 KiB (the largest vector needs
-    # a little over 3), so the stack has room for the deepest encode
-    # (microbit.ld).
-    foreach(backend nanopb wire)
-        microtel_leaf_target_runner(leaf_target_${backend}
-            BACKEND ${backend} LIB microtel_leaf_${backend} PLATFORM cortex-m MEASURE_STACK
-            LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
-            DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
-    endforeach()
+    # 16 KiB of RAM: the wire runner, which needs no heap, with the vectors'
+    # record buffer cut from 16 KiB to 4 KiB (the largest vector needs a little
+    # over 3), so the stack has room for the deepest encode (microbit.ld).
+    microtel_leaf_target_runner(leaf_target_wire
+        BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m MEASURE_STACK
+        LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
+        DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
     # The control: an unaligned load that must fault, so the runner's buffers
     # at odd offsets are known to run on a core that would catch a bad access.
     microtel_leaf_target_runner(leaf_target_alignment_control
-        BACKEND nanopb LIB microtel_leaf_nanopb PLATFORM cortex-m
+        BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m
         LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
         DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096 LEAF_TARGET_EXPECT_ALIGNMENT_FAULT=1)
 elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "mps2-an386")
-    foreach(backend upb nanopb wire)
+    foreach(backend upb wire)
         set(lib microtel_leaf_${backend})
         if(backend STREQUAL "upb")
             set(lib microtel_leaf)
@@ -86,7 +81,7 @@ elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "mps2-an386")
             LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/mps2_an386.ld)
     endforeach()
 elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "hosted")
-    foreach(backend upb nanopb wire)
+    foreach(backend upb wire)
         set(lib microtel_leaf_${backend})
         if(backend STREQUAL "upb")
             set(lib microtel_leaf)

@@ -1,6 +1,7 @@
 # ICP 0051: A third leaf encoder backend that writes protobuf directly
 
 **Status:** Accepted — 2026-11-28. Phase 2.7 of the 2026-11 refactor and performance round; the retirement of nanopb (Decision 7) is phase 2.8, and both land before #565.
+**Amended 2026-11-28 (phase 2.8):** measured on Cortex-M0+, `wire` is 6,629 bytes of flash and has an 808-byte worst-case static stack through `microtel_leaf_encode_to` (816 under QEMU), against nanopb's 3,552. That misses the 512-byte stack target of Decision 3 but is 2,744 bytes below nanopb, so it meets that decision's fallback, and on that basis phase 2.8 ran: `wire` is the default and nanopb is removed. Under Decision 7, the Doxygen comment on `microtel_leaf_encode_to` in `leaf.h` was edited to name wire and upb instead of upb and nanopb; it is a comment-only change, and the declaration is unchanged.
 **Affected interfaces / docs:**
 - `leaf/CMakeLists.txt`: `MICROTEL_LEAF_ENCODER` accepts `nanopb | upb | wire` (**build interface**; the default stays `nanopb`)
 - `leaf/src/leaf_internal.h`: declares `microtel_leaf_internal_encode_wire` with the existing backend signature (§2.2 contract unchanged)

@@ -1,7 +1,7 @@
 # leaf-fanin — concentrator throughput (docs/leaf-concentrator-design.md §7.9)
 #
 # The emit-app plays a concentrator: at start-up it encodes one payload per
-# simulated leaf with the real C leaf library (nanopb), then each iteration
+# simulated leaf with the real C leaf library (wire), then each iteration
 # ingests the next leaf's payload, round-robin, through
 # Provider::GetLeafReceiver()->Ingest. The spans leave through the normal
 # batch processor and exporter to the blackhole sink over OTLP/gRPC.

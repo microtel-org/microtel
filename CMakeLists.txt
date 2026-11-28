@@ -355,29 +355,27 @@ add_subdirectory(gen)
 # The leaf (docs/leaf-concentrator-design.md §2.1). Experimental in v1.2 and
 # never a dependency of microtel::microtel (ICP 0031 Decision 3).
 option(MICROTEL_BUILD_LEAF "Build the microtel leaf C library (experimental)" OFF)
-set(MICROTEL_LEAF_ENCODER "nanopb" CACHE STRING
-    "Encoder backend of the leaf: nanopb, upb or wire")
-set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS nanopb upb wire)
-if(NOT MICROTEL_LEAF_ENCODER MATCHES "^(upb|nanopb|wire)$")
+set(MICROTEL_LEAF_ENCODER "wire" CACHE STRING
+    "Encoder backend of the leaf: wire or upb")
+set_property(CACHE MICROTEL_LEAF_ENCODER PROPERTY STRINGS wire upb)
+# nanopb was retired in v1.4 (ICP 0051 Decision 7); wire writes the same bytes.
+# With the leaf off the option is unused, so a package recipe written for
+# v1.3, which pins nanopb whatever its leaf setting, still configures.
+if(MICROTEL_LEAF_ENCODER STREQUAL "nanopb")
+    if(MICROTEL_BUILD_LEAF)
+        message(FATAL_ERROR
+            "MICROTEL_LEAF_ENCODER=nanopb was removed (ICP 0051 Decision 7): "
+            "use MICROTEL_LEAF_ENCODER=wire, which encodes the same bytes")
+    endif()
+elseif(NOT MICROTEL_LEAF_ENCODER MATCHES "^(wire|upb)$")
     message(FATAL_ERROR
-        "MICROTEL_LEAF_ENCODER must be nanopb, upb or wire, not '${MICROTEL_LEAF_ENCODER}'")
+        "MICROTEL_LEAF_ENCODER must be wire or upb, not '${MICROTEL_LEAF_ENCODER}'")
 endif()
 
 # Declared here, ahead of the blocks that use it further down, because the
 # leaf builds test-only libraries of every backend when either is ON.
 option(MICROTEL_BUILD_TESTS "Build the test tree" ${MICROTEL_IS_TOP_LEVEL})
 # MICROTEL_BUILD_FUZZ is declared with the sanitizer options above.
-
-# nanopb is linked only into a nanopb leaf (ICP 0031 Decision 4). It is also
-# built for a upb or wire leaf when tests or fuzz harnesses are on, because
-# every leaf test runs against every backend (docs/leaf-concentrator-design.md
-# §7.1, §7.2); those test-only archives are never installed.
-# CMake targets: microtel_nanopb (runtime, encoder only), microtel_nanopb_gen.
-if(MICROTEL_BUILD_LEAF AND (MICROTEL_LEAF_ENCODER STREQUAL "nanopb"
-                            OR MICROTEL_BUILD_TESTS OR MICROTEL_BUILD_FUZZ))
-    add_subdirectory(third_party/nanopb)
-    add_subdirectory(gen/nanopb)
-endif()
 
 # The leaf library itself, `microtel_leaf`, exported as `microtel::leaf`.
 if(MICROTEL_BUILD_LEAF)
@@ -469,13 +467,10 @@ set(MICROTEL_EXPORTED_TARGETS
     microtel_upb_runtime
     microtel_utf8_range)
 
-# A nanopb leaf carries its nanopb archives in the export set, as a upb leaf
-# relies on the upb archives already listed above; a wire leaf needs neither.
+# A upb leaf relies on the upb archives already listed above; a wire leaf
+# needs none.
 if(TARGET microtel_leaf)
     list(APPEND MICROTEL_EXPORTED_TARGETS microtel_leaf)
-    if(MICROTEL_LEAF_ENCODER STREQUAL "nanopb")
-        list(APPEND MICROTEL_EXPORTED_TARGETS microtel_nanopb_gen microtel_nanopb)
-    endif()
 endif()
 
 # `microtel_sdk` exports as `microtel::sdk`, not `microtel::microtel_sdk`.

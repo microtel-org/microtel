@@ -498,15 +498,15 @@ the devices already speak and exports every device's spans to your collector.
 has the details.
 
 Footprint of a minimal trace-only leaf (one span, one attribute, streamed),
-from [docs/bench-results/leaf-footprint.md](docs/bench-results/leaf-footprint.md),
-which CI measures on every PR:
+as CI's `leaf-footprint` job measures it on every PR (release figures in
+[docs/bench-results/leaf-footprint.md](docs/bench-results/leaf-footprint.md)):
 
-| | nanopb backend (default) | upb backend |
+| | wire backend (default) | upb backend |
 |---|---|---|
-| Flash, Cortex-M4 / Cortex-M0+ | **9.3 KB / 9.5 KB** | 14.4 KB / 14.6 KB |
+| Flash, Cortex-M4 / Cortex-M0+ | **6.5 KB / 6.6 KB** | 14.3 KB / 14.6 KB |
 | Leaf static RAM on Cortex-M | **0 bytes** | 65 bytes |
 | Caller-owned RAM | **512 bytes** (256 state + 256 record buffer) | 2.5 KB (adds 2 KiB encode scratch) |
-| Worst-case stack, encode, Cortex-M4 | 3.4 KB | 2.9 KB |
+| Worst-case stack, encode, Cortex-M4 | **0.8 KB** | 2.9 KB |
 | Heap | never (CI rejects any `malloc` reference) | only without `config.scratch` |
 | Good fit for | microcontrollers | Linux-class boards |
 

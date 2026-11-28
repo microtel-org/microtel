@@ -121,7 +121,7 @@ a `timeUnixNano` and no start), per
 ICP 0031 gates 3 and 5 ([`leaf-concentrator-design.md`](../../docs/leaf-concentrator-design.md)
 §7.5): C leaves → an in-memory link → `LeafReceiver::Ingest` in a concentrator
 `Provider` → the collector. One source, `leaf_e2e_test.cpp`, builds
-`conformance_leaf_nanopb_test` and `conformance_leaf_upb_test`, one per leaf
+`conformance_leaf_upb_test` and `conformance_leaf_wire_test`, one per leaf
 encoder backend; each runs every test over OTLP/HTTP (TLS) and OTLP/gRPC.
 Built only with `-DMICROTEL_BUILD_LEAF=ON -DMICROTEL_WITH_CONCENTRATOR=ON`.
 
@@ -136,7 +136,7 @@ Built only with `-DMICROTEL_BUILD_LEAF=ON -DMICROTEL_WITH_CONCENTRATOR=ON`.
 These tests read their own receiver, `otlp/leaf` (below), whose pipeline has no
 batch processor, so the collector's output line for a request is exactly that
 request. Each binary also checks that it runs the backend it is named for:
-nanopb streams a payload in many `write` calls, upb in one.
+wire streams a payload in many `write` calls, upb in one.
 
 ### `support/` — 6 headers, included as `conformance/support/<name>.hpp`
 

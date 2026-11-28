@@ -24,8 +24,8 @@ it is the job's `name:` field, which for matrix jobs is expanded per cell.
 | `ci.yml` | `test-presence` | `test-presence` | ❌ (see below) |
 | `ci.yml` | `regen-check` | `regen-check` | ✅ |
 | `ci.yml` | `symbol-scan` | `symbol-scan` | ✅ |
-| `ci.yml` | `leaf-standalone` | `leaf-standalone / nanopb`, `leaf-standalone / upb` | ❌ |
-| `ci.yml` | `leaf-footprint` | `leaf-footprint / <cortex-m0plus, cortex-m4, aarch64> / <nanopb, upb>` (six cells) | ❌ |
+| `ci.yml` | `leaf-standalone` | `leaf-standalone / wire`, `leaf-standalone / upb` | ❌ |
+| `ci.yml` | `leaf-footprint` | `leaf-footprint / <cortex-m0plus, cortex-m4, aarch64> / <wire, upb>` (six cells) | ❌ |
 | `ci.yml` | `leaf-target` | `leaf-target / cortex-m0plus`, `leaf-target / cortex-m4`, `leaf-target / aarch64`, `leaf-target / i686` | ❌ |
 | `ci.yml` | `version-drift-check` | `version-drift-check` | ✅ |
 | `ci.yml` | `conformance` | `conformance` | ✅ |
@@ -78,7 +78,7 @@ type. There is no ARM64 runtime build; the only aarch64 cells are the leaf's
 (`leaf-footprint`, `leaf-target`).
 
 Each cell configures with the header check, tests, the glog and log4cxx
-bridges and the leaf on (upb encoder under gcc, nanopb under clang). The C++20
+bridges and the leaf on (upb encoder under gcc, wire under clang). The C++20
 cells also build the concentrator, and `cxx20 / clang` builds the examples.
 Then `cmake --build` and `ctest --output-on-failure`, unfiltered. Only the
 cxx20 pair is required.
@@ -180,9 +180,8 @@ Verifies that regenerating the proto accessors produces a zero-diff result again
 
 **Steps:**
 1. Install pinned `protoc` v29.4 and build `protoc-gen-upb` / `protoc-gen-upb_minitable` from the matching protobuf tag.
-2. Clone the nanopb generator at the tag `third_party/nanopb/` is pinned to (`nanopb-0.4.9.2`) and install `protobuf==5.29.4` into a venv for it.
-3. Run [`ci/scripts/regen-protos.sh`](../ci/scripts/regen-protos.sh) with those binaries and `--nanopb-generator`, which also regenerates the leaf's nanopb descriptors under `gen/nanopb/`.
-4. `git diff --exit-code gen/`, and `git status --porcelain gen/` for files the generator newly emits. Fail if either reports anything.
+2. Run [`ci/scripts/regen-protos.sh`](../ci/scripts/regen-protos.sh) with those binaries.
+3. `git diff --exit-code gen/`, and `git status --porcelain gen/` for files the generator newly emits. Fail if either reports anything.
 
 **Pass condition:** generated code matches the result of regenerating from pinned sources.
 
@@ -221,37 +220,25 @@ unprefixed; the fix is to regenerate the list using the recipe in
 [`third_party/upb/microtel_upb_rename.h`](../third_party/upb/microtel_upb_rename.h),
 never to widen the pattern.
 
-**The nanopb passes — nanopb stays in the leaf, renamed.** nanopb is a dependency
-of the leaf only (ICP 0031 Decision 4). The script splits artifacts by name:
-`libmicrotel_leaf*.a` and `libmicrotel_nanopb*.a` are leaf archives, everything
-else is not. One pass fails any non-leaf artifact that defines or references a
-nanopb symbol, renamed (`microtel_pb_*`) or not. The other fails any leaf archive
-carrying a nanopb global (`pb_*`) or a generated nanopb descriptor
-(`opentelemetry_proto_*_msg`, `_field_info`, `_submsg_info`) under its upstream
-name; they ship renamed by
-[`third_party/nanopb/microtel_pb_rename.h`](../third_party/nanopb/microtel_pb_rename.h),
-whose comment carries the regeneration recipe.
-
-The job builds with `-DMICROTEL_BUILD_LEAF=ON` (the default nanopb backend),
-so the install tree carries `libmicrotel_leaf.a` and the nanopb archives; it
-also passes `--leaf-build build`, which adds the build tree's leaf archives to
-the scan and fails if there are none.
+The job builds with `-DMICROTEL_BUILD_LEAF=ON` (the default wire backend) and
+passes `--leaf-build build`, which adds the build tree's leaf archives to the
+scan and fails if there are none. Until phase 2.8 two more passes kept nanopb
+renamed (`microtel_pb_*`) and inside the leaf archives; they went with nanopb
+([ICP 0051](icps/0051-leaf-wire-encoder-backend.md) Decision 7).
 
 **Pass 3 — the leaf** (run when `libmicrotel_leaf.a` is among the artifacts;
 [`docs/leaf-concentrator-design.md`](leaf-concentrator-design.md) §1.9, §7.6).
 The leaf is C and links into firmware that may have no C++ runtime, so neither
 its archive nor the C archives it links (upb runtime, generated upb accessors,
-utf8_range, or the nanopb runtime and descriptors) may define or reference a
-C++ runtime symbol (`_Z*`, `__cxa_*`, `__gxx_personality*`); every global the
-leaf archive defines must start with `microtel_leaf_`; and a nanopb or wire
-leaf (one whose archive defines `microtel_leaf_internal_encode_nanopb` or
-`microtel_leaf_internal_encode_wire`) and its nanopb archives must not
-reference `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc` or
-`posix_memalign` — the mechanical form of "the nanopb leaf needs no heap"
-(design §7.6) and of ICP 0051 Decision 3 for wire.
+utf8_range) may define or reference a C++ runtime symbol (`_Z*`, `__cxa_*`,
+`__gxx_personality*`); every global the leaf archive defines must start with
+`microtel_leaf_`; and a wire leaf (one whose archive defines
+`microtel_leaf_internal_encode_wire`) must not reference `malloc`, `calloc`,
+`realloc`, `free`, `aligned_alloc` or `posix_memalign` — the mechanical form
+of "the wire leaf needs no heap" (design §7.6, ICP 0051 Decision 3).
 
-The `symbol-scan` job runs this pass on the default nanopb leaf. The
-`leaf-standalone` job, a matrix over the three backends, builds the leaf the way a
+The `symbol-scan` job runs this pass on the default wire leaf. The
+`leaf-standalone` job, a matrix over the two backends, builds the leaf the way a
 firmware toolchain does — `cmake -S leaf` with only a C compiler, asserting
 that no C++ compiler was configured — installs it, and runs this script over
 that install tree.
@@ -262,7 +249,7 @@ the target's `nm`; see its own section below.
 **Steps:**
 1. Configure with `-DMICROTEL_BUILD_TESTS=OFF` — the gate must see the shipped
    configuration only, never gtest/gmock or other test-only inputs — and
-   `-DMICROTEL_BUILD_LEAF=ON`, which builds the nanopb leaf and its archives.
+   `-DMICROTEL_BUILD_LEAF=ON`, which builds the wire leaf.
 2. Build.
 3. `cmake --install build --prefix install-tree`.
 4. Run [`ci/scripts/symbol-scan.sh --prefix install-tree --leaf-build build`](../ci/scripts/symbol-scan.sh).
@@ -277,16 +264,15 @@ form (`symbol-scan.sh [build-dir]`) for the quicker local loop.
 
 **Pass condition:** zero forbidden symbols and zero unprefixed vendored symbols
 across every installed `libmicrotel_*.a` and the installed `microtel-preflight`
-binary, no nanopb symbol in any of them, and no unprefixed nanopb symbol in the
-leaf archives.
+binary, and a clean leaf pass over the leaf archives.
 
 ### `leaf-footprint` (job in `.github/workflows/ci.yml`)
 
 ICP 0031 gate 4 ([`leaf-concentrator-design.md`](leaf-concentrator-design.md)
 §7.6): the leaf's flash, RAM and stack, measured on every PR for the targets it
 exists for, with every backend on each so they compare like for like (issue
-#351). A matrix of nine cells, target × backend (`nanopb`, `upb`, `wire`; ICP
-0051 added `wire`), each running
+#351). A matrix of six cells, target × backend (`wire`, `upb`; ICP 0051 added
+`wire` and retired `nanopb`), each running
 [`ci/scripts/leaf-footprint.sh <target> <backend>`](../ci/scripts/leaf-footprint.sh):
 
 | Target | Toolchain (apt) |
@@ -304,14 +290,14 @@ worst-case stack of every public entry point with
 with `-fcallgraph-info=su`; write the tables, the caller-owned RAM and the
 whole-image `size` to the job summary; then run
 `symbol-scan.sh --prefix` over the install with `NM=<target>-nm`, so the
-closure checks (no C++ runtime, prefixed globals, and for nanopb and wire no heap) run on
+closure checks (no C++ runtime, prefixed globals, and for wire no heap) run on
 the target's objects.
 
 **Pass condition:** the build, the link, the stack analysis (every indirect
 call resolved, no undeclared recursion) and the closure scan succeed. The
-flash figures are compared with ICP 0031's targets (< 15 KB nanopb, < 30 KB upb)
-and ICP 0051's (< 7,500 bytes wire) and printed as OVER or UNDER, but do not
-fail the job: they are targets, and v2.1 makes the nanopb one a gate. Release figures are recorded in
+flash figures are compared with ICP 0051's target (< 7,500 bytes wire) and
+ICP 0031's (< 30 KB upb) and printed as OVER or UNDER, but do not fail the job:
+they are targets. Release figures are recorded in
 [`bench-results/leaf-footprint.md`](bench-results/leaf-footprint.md).
 
 ### `leaf-target` (job in `.github/workflows/ci.yml`)
@@ -323,8 +309,8 @@ project in [`tests/leaf/target/`](../tests/leaf/target/):
 
 | Cell | Runs on | What runs | Toolchain (apt) |
 |---|---|---|---|
-| `cortex-m0plus` | `qemu-system-arm -M microbit` (Cortex-M0; QEMU has no M0+, both are ARMv6-M) | the C runner, nanopb and wire, and an alignment control | `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `qemu-system-arm` |
-| `cortex-m4` | `qemu-system-arm -M mps2-an386` | the C runner, nanopb, upb and wire | the same |
+| `cortex-m0plus` | `qemu-system-arm -M microbit` (Cortex-M0; QEMU has no M0+, both are ARMv6-M) | the C runner with wire, and an alignment control | `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `qemu-system-arm` |
+| `cortex-m4` | `qemu-system-arm -M mps2-an386` | the C runner with upb and wire | the same |
 | `aarch64` | `qemu-aarch64` user mode | the gtest leaf suite and the C runner | `gcc-aarch64-linux-gnu`, `g++-aarch64-linux-gnu`, `qemu-user` |
 | `i686` | the runner itself (32-bit, static) | the same | `gcc-i686-linux-gnu`, `g++-i686-linux-gnu` |
 

@@ -1,6 +1,7 @@
 # microtel Leaf Metrics and Logs Design
 
 **Status:** Draft — 2026-11-27, for review. No code until it is signed off.
+**Note, 2026-11-28:** [ICP 0051](icps/0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb. This design now plans on the leaf's two backends, `wire` (the default, for microcontrollers) and `upb`. The footprint estimates and budgets of §5 were made for nanopb and need re-estimating for `wire`; the figures below are left as they were until then.
 **Issues:** #542 (metrics), #543 (logs). Milestone "Leaf: metrics and logs (after v1.3)".
 **ICPs:** [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md) (order, milestone, compile-time selection), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md) (wire contract, concentrator ingest).
 **Extends:** [`leaf-concentrator-design.md`](leaf-concentrator-design.md), the signed-off trace design. Section references below without a file name (§1.4, §3.8, §4.5, §5, §6.4) are to that document.
@@ -37,14 +38,13 @@ Today `leaf_core.c` (1,859 lines) holds everything. It splits along what a signa
 | log ring, log cursors | `leaf_logs.c` | `MICROTEL_LEAF_LOGS` |
 | per backend: `KeyValue` / `AnyValue` / Resource / scope writers | `backend_<b>.c` | always |
 | per backend, per signal | `backend_<b>_{trace,metrics,logs}.c` | that signal |
-| nanopb generated descriptors, per signal | `gen_nanopb_{common,trace,metrics,logs}.c` (wrappers that `#include` the generated `.pb.c`) | that signal |
 
 Notes:
 
 - **Id derivation is trace-only.** With traces off, `random_bytes` is not required and the device key is not computed. `boot_id` stays in the core: it is mixed into ids when traces are on, and sent on metrics and logs payloads (§2.3).
 - **Struct layouts do not depend on a switch.** `microtel_leaf_t` (`MICROTEL_LEAF_STATE_WORDS`, 32 words), `microtel_leaf_config_t` and `microtel_leaf_counters_t` keep every field in every build. Per-signal state lives at the head of that signal's own buffer (§1.2), so the 256-byte state does not grow.
 - **The rule of §1.1** ("only one source file per backend includes that encoder's headers") widens to "only the backend's own files" (ICP 0049 Decision 4).
-- **Static archives already select by object file.** A firmware that links `libmicrotel_leaf.a` pulls only the object files it references. The guarded wrappers make the same true for a firmware that compiles the sources directly. For the upb backend, the generated mini-tables come from the shared `microtel_upb_gen` archive (§2.1): unreferenced signals' tables are not pulled from the archive, and a source build needs `--gc-sections` or the per-signal file list in `leaf/README.md`.
+- **Static archives already select by object file.** A firmware that links `libmicrotel_leaf.a` pulls only the object files it references. The guarded source files make the same true for a firmware that compiles the sources directly. For the upb backend, the generated mini-tables come from the shared `microtel_upb_gen` archive (§2.1): unreferenced signals' tables are not pulled from the archive, and a source build needs `--gc-sections` or the per-signal file list in `leaf/README.md`.
 
 ### 1.2 Memory: one buffer per signal
 
@@ -297,7 +297,7 @@ Records are immutable once emitted, so the log buffer is a simple append-only re
 
 ## 5. Footprint
 
-**Estimates, not measurements.** Starting point: the v1.2 trace-only probe on a Cortex-M0+ with nanopb is 9,472 bytes of flash (core 5,074, backend 1,086, nanopb runtime 2,206, generated descriptors about 1,100; [`leaf-footprint.md`](bench-results/leaf-footprint.md)). Each profile's probe: one span with one attribute; three instruments with one series each (four with a 4-bound histogram); two log records of 32-byte bodies.
+**Estimates, not measurements, and made for nanopb**: they need re-estimating for `wire`, which replaced nanopb (ICP 0051 Decision 7; `wire` is 6,629 bytes of flash for the trace-only probe on Cortex-M0+). Starting point: the v1.2 trace-only probe on a Cortex-M0+ with nanopb is 9,472 bytes of flash (core 5,074, backend 1,086, nanopb runtime 2,206, generated descriptors about 1,100; [`leaf-footprint.md`](bench-results/leaf-footprint.md)). Each profile's probe: one span with one attribute; three instruments with one series each (four with a 4-bound histogram); two log records of 32-byte bodies.
 
 | Profile | Flash, nanopb, Cortex-M0+ (est.) | Flash, upb, Cortex-M4 (est.) | Caller RAM (est.) | Encode stack (est.) | **Proposed budget** (nanopb M0+ flash / caller RAM) |
 |---|---:|---:|---:|---:|---|
@@ -340,11 +340,11 @@ Records are immutable once emitted, so the log buffer is a simple append-only re
 
 Each lands as its own PR with its acceptance tests and a footprint measurement; metrics (1–4) are released before logs (5–6).
 
-1. **Shared-core split, traces made optional** (#565). The file split of §1.1, `leaf_config.h`, the switches and their errors, the disabled-function macros, `microtel_leaf_features()`, the guarded nanopb wrappers, the `leaf-config-matrix` job and the negative compile tests, the four-profile plumbing in the footprint and target jobs. *Accepts when:* trace-only golden vectors, symbols and footprint unchanged; a no-signal build fails with the message; the matrix compiles.
-2. **Metrics: counter, up-down counter, gauge** (#566). Leaf API, series table, both backends, nanopb metrics generation, golden vectors, the new reserved attributes and sequence number, unit and QEMU tests, footprint for the metrics-only profile.
+1. **Shared-core split, traces made optional** (#565). The file split of §1.1, `leaf_config.h`, the switches and their errors, the disabled-function macros, `microtel_leaf_features()`, the `leaf-config-matrix` job and the negative compile tests, the four-profile plumbing in the footprint and target jobs. *Accepts when:* trace-only golden vectors, symbols and footprint unchanged; a no-signal build fails with the message; the matrix compiles.
+2. **Metrics: counter, up-down counter, gauge** (#566). Leaf API, series table, both backends (the wire metrics encoder and upb metrics generation), golden vectors, the new reserved attributes and sequence number, unit and QEMU tests, footprint for the metrics-only profile.
 3. **Histogram** (#567). The optional kind: integer bounds, bucket search, encode in both backends, golden vectors, footprint with and without it, the kind-off compile check.
 4. **Concentrator metrics ingest** (#568). `IngestRequest::signal`, the metrics decoder and validation, per-boot start cache, sequence tracking, the pass-through queue, stats, config keys, fuzz target, collector conformance per backend and protocol (including the lost-payload repair test).
-5. **Logs** (#569). Leaf API, log buffer, UTF-8-safe truncation, `_in_span`, both backends, nanopb logs generation, golden vectors, unit and QEMU tests, footprint for logs-only and all-on.
+5. **Logs** (#569). Leaf API, log buffer, UTF-8-safe truncation, `_in_span`, both backends (wire and upb), golden vectors, unit and QEMU tests, footprint for logs-only and all-on.
 6. **Concentrator logs ingest** (#570). The logs decoder and validation, observed time, the log queue, stats, fuzz target, collector conformance per backend and protocol.
 
 ---

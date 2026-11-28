@@ -29,7 +29,7 @@ microtel/
 ├── packaging/          package-manager files (vcpkg overlay port)         user
 ├── gen/                generated protobuf C code (committed)              contributor
 ├── proto/              vendored OpenTelemetry .proto files                contributor
-├── third_party/        vendored upb, utf8_range, nanopb, tl-expected      contributor
+├── third_party/        vendored upb, utf8_range, tl-expected              contributor
 ├── .github/            workflows, issue and PR templates                  contributor
 └── .claude/            Claude Code project settings                       contributor
 ```
@@ -107,9 +107,9 @@ components behind it. Which track owns which directory is in
 ### `leaf/` — the C library for microcontrollers
 
 A C11 span builder and OTLP encoder for constrained devices: one public header
-(`leaf/include/microtel/leaf.h`), sources in `leaf/src/`, and the nanopb
-options file in `leaf/nanopb/`. It builds standalone with only a C compiler
-(`cmake -S leaf …`) or in-tree with `MICROTEL_BUILD_LEAF=ON`, and is exported
+(`leaf/include/microtel/leaf.h`) and sources in `leaf/src/`. It builds
+standalone with only a C compiler (`cmake -S leaf …`) or in-tree with
+`MICROTEL_BUILD_LEAF=ON`, and is exported
 as `microtel::leaf`. Experimental in v1.2. See
 [`leaf/README.md`](../leaf/README.md).
 
@@ -143,7 +143,7 @@ All tests; the taxonomy and conventions are in
 
 | Directory | What | README |
 |---|---|---|
-| `tests/unit/` | gtest unit tests, mirroring `src/` (plus `leaf/`, `preflight/`, `sugar/`, `nanopb/`) | [README](../tests/unit/README.md) |
+| `tests/unit/` | gtest unit tests, mirroring `src/` (plus `leaf/`, `preflight/`, `sugar/`) | [README](../tests/unit/README.md) |
 | `tests/integration/` | Real components wired together | [README](../tests/integration/README.md) |
 | `tests/conformance/` | End-to-end against a real OpenTelemetry Collector | [README](../tests/conformance/README.md) |
 | `tests/wire/`, `tests/grpc-wire/` | Indexes of byte-level coverage; the tests live under `tests/unit/wire/` | [wire](../tests/wire/README.md), [grpc-wire](../tests/grpc-wire/README.md) |
@@ -195,10 +195,8 @@ commit, updated at each release ([`releasing.md`](releasing.md)). See
 |---|---|---|
 | `proto/` | OpenTelemetry `.proto` files, pinned | [README](../proto/README.md) |
 | `gen/opentelemetry/` | upb C accessors generated from `proto/` (`microtel_upb_gen`) | [README](../gen/README.md) |
-| `gen/nanopb/` | nanopb C code for the leaf (`microtel_nanopb_gen`) | [README](../gen/README.md) |
 | `third_party/upb/` | upb runtime (`microtel_upb_runtime`), symbols renamed `microtel_upb_*` | [README](../third_party/upb/README.md) |
 | `third_party/utf8_range/` | UTF-8 validator used by upb (`microtel_utf8_range`) | [README](../third_party/utf8_range/README.md) |
-| `third_party/nanopb/` | nanopb runtime for the leaf (`microtel_nanopb`) | [README](../third_party/nanopb/README.md) |
 | `third_party/tl-expected/` | `tl::expected`, behind `microtel::Expected` on C++20 | [README](../third_party/tl-expected/README.md) |
 
 `gen/` is committed so a clone builds without a code-generation step.
