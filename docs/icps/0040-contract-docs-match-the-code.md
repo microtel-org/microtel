@@ -169,9 +169,9 @@ The Threading section is restated as:
 
 - Each `Encode` overload is called only by its signal's exporter worker:
   `OtlpExporter`, `OtlpMetricExporter` and `OtlpLogExporter` respectively
-  (LOCKED — cites `src/exporter/otlp_exporter.hpp:m_worker`,
-  `src/exporter/otlp_metric_exporter.hpp:m_worker`,
-  `src/exporter/otlp_log_exporter.hpp:m_worker`).
+  (LOCKED — cites `src/exporter/otlp_exporter_base.hpp:m_worker`,
+  `src/exporter/otlp_exporter_base.hpp:ProcessBatches`; repointed when the worker moved into
+  the base class the three exporters share).
 - One encoder per `Provider` serves all three workers, so `Encode` calls may
   run concurrently, one per signal. The implementation must stay safe for
   that. Today it does so by holding no state across or between calls. Any

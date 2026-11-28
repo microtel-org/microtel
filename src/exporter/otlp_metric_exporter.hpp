@@ -10,20 +10,13 @@
 #include "microtel/internal/wire_codec.hpp"
 #include "microtel/provider.hpp"
 
-#include "exporter/flush_tracker.hpp"
-#include "exporter/retry_engine.hpp"
+#include "exporter/otlp_exporter_base.hpp"
 #include "exporter/retry_policy.hpp"
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
-#include <cstdint>
-#include <deque>
 #include <functional>
-#include <mutex>
-#include <string_view>
-#include <thread>
+#include <vector>
 
 namespace microtel::exporter
 {
@@ -62,9 +55,14 @@ struct OtlpMetricExporterConfig
 /// - `IMetricEncoder` — required.
 /// - `IWireCodec` — required; must be connected before first `Export` call.
 ///
+/// The queue, worker, flush and shutdown machinery is `OtlpExporterBase`'s,
+/// shared with the other two signals' exporters.
+///
 /// @threadsafety `Export` is thread-safe. `ForceFlush` and `Shutdown` are
 ///   caller-thread-safe and idempotent.
-class OtlpMetricExporter final : public internal::IMetricExporter
+class OtlpMetricExporter final : public OtlpExporterBase<OtlpMetricExporter,
+                                                         internal::IMetricExporter,
+                                                         internal::MetricBatchHandle>
 {
 public:
     /// @param diag non-owning diagnostics sink, or `nullptr` to disable drop
@@ -84,54 +82,37 @@ public:
     OtlpMetricExporter(OtlpMetricExporter&&) = delete;
     OtlpMetricExporter& operator=(OtlpMetricExporter&&) = delete;
 
-    /// @brief Enqueue a metric batch for export. Non-blocking.
-    ///
-    /// Returns `AlreadyShutDown` if `Shutdown` has been called, `Dropped` if
-    /// the queue is at capacity, otherwise `Success`.
-    [[nodiscard]] internal::ExportResult Export(
-        internal::MetricBatchHandle&& batch) noexcept override;
-
-    [[nodiscard]] microtel::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override;
-
-    [[nodiscard]] microtel::Status Shutdown(std::chrono::milliseconds timeout) noexcept override;
-
 private:
-    void WorkerLoop() noexcept;
-    void DrainQueue(std::unique_lock<std::mutex>& lock) noexcept;
+    using Base = OtlpExporterBase<OtlpMetricExporter,
+                                  internal::IMetricExporter,
+                                  internal::MetricBatchHandle>;
+    friend Base;
+
+    /// @brief `OtlpExporterBase` hook: encode and send one drain's batches.
     /// @param delivered appended to, one entry per batch in order: whether it
     ///        was exported. Kept by the caller if this throws part-way.
     void ProcessBatches(std::vector<internal::MetricBatchHandle>& batches,
                         std::vector<bool>& delivered);
-    /// @brief Add `n` to the counter for `reason`. No-op without a sink.
-    ///        Lock-free, so it is safe under `m_mu`.
-    void RecordDropped(DropReason reason, std::uint64_t n) noexcept;
-    /// @brief Account for a batch lost to an exception escaping
-    ///        `ProcessBatches`. No-op without a sink.
-    ///
-    /// The worker is `noexcept` and holds nowhere to put the batch, so the
-    /// loss is unavoidable — but it is recorded rather than swallowed, so
-    /// `GetExporterHealth()` does not report a clean pipeline (issue #224).
-    /// Counted as a failed batch, not a `DropReason`: no existing reason names
-    /// this, and adding one is an ICP (`docs/interfaces.md` §3.5).
-    ///
-    /// @param what the exception's `what()`. Borrowed; copied into the error.
-    void RecordDrainFailure(std::string_view what) noexcept;
+
+    /// @name `OtlpExporterBase` hooks.
+    /// @{
+    [[nodiscard]] static std::size_t ItemCount(const internal::MetricBatchHandle& batch) noexcept
+    {
+        return batch.Metrics().size();
+    }
+    [[nodiscard]] std::size_t MaxQueueSize() const noexcept
+    {
+        return m_config.max_queue_size;
+    }
+    [[nodiscard]] const std::function<void()>& OnShutdownTimeout() const noexcept
+    {
+        return m_config.on_shutdown_timeout;
+    }
+    /// @}
 
     internal::IMetricEncoder* m_encoder;
     internal::IWireCodec* m_codec;
     OtlpMetricExporterConfig m_config;
-    internal::IDiagnosticsSink* m_diag;
-    /// @brief Retry loop and final-outcome accounting. Before `m_worker`,
-    ///        which uses it from the moment it starts.
-    RetryEngine m_retry;
-
-    std::deque<internal::MetricBatchHandle> m_queue;
-    std::mutex m_mu;
-    std::condition_variable m_cv;
-    /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
-    FlushTracker m_flush;
-    std::atomic<bool> m_shutdown{false};
-    std::thread m_worker;
 };
 
 }  // namespace microtel::exporter
