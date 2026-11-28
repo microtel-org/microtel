@@ -24,6 +24,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -1564,4 +1565,78 @@ TEST(OtlpExporterTest, ForceFlush_OverlappingFlushesAfterAFailure_BothFail_ThenT
     EXPECT_EQ(first, mt::Status::Failed);
     EXPECT_EQ(second, mt::Status::Failed);
     EXPECT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+}
+
+// ---------------------------------------------------------------------------
+// An unbounded timeout (issue #572)
+//
+// A caller's "wait forever". The flush wait used to be a wait_for, which adds
+// its duration to now() unsaturated: milliseconds::max() wrapped into the
+// past, and ForceFlush and Shutdown returned TimedOut at once on a worker
+// that was still sending. The gate holds the worker for kUnboundedHold: a
+// call that has not returned by then is waiting, as asked.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+constexpr auto kUnboundedHold = std::chrono::milliseconds(50);
+}  // namespace
+
+TEST(OtlpExporterTest, ForceFlush_UnboundedTimeout_WaitsForTheBusyWorker)
+{
+    mtmk::MockOtlpEncoder encoder;
+    encoder.bytes_to_return = Encoded();
+    GatedCodec codec;
+    codec.default_result = mti::WireResult{.success = true};
+    mte::OtlpExporter exporter{&encoder, &codec};
+    ASSERT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
+    codec.WaitUntilEntered();
+
+    auto flush =
+        std::async(std::launch::async,
+                   [&exporter] { return exporter.ForceFlush(std::chrono::milliseconds::max()); });
+    const bool waited = flush.wait_for(kUnboundedHold) == std::future_status::timeout;
+    codec.Release();
+
+    EXPECT_TRUE(waited) << "ForceFlush(milliseconds::max()) returned while the batch was sending";
+    EXPECT_EQ(flush.get(), mt::Status::Completed);
+}
+
+TEST(OtlpExporterTest, Shutdown_UnboundedTimeout_WaitsForTheBusyWorker)
+{
+    mtmk::MockOtlpEncoder encoder;
+    encoder.bytes_to_return = Encoded();
+    GatedCodec codec;
+    codec.default_result = mti::WireResult{.success = true};
+    mte::OtlpExporter exporter{&encoder, &codec};
+    ASSERT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
+    codec.WaitUntilEntered();
+
+    auto shutdown =
+        std::async(std::launch::async,
+                   [&exporter] { return exporter.Shutdown(std::chrono::milliseconds::max()); });
+    const bool waited = shutdown.wait_for(kUnboundedHold) == std::future_status::timeout;
+    codec.Release();
+
+    EXPECT_TRUE(waited) << "Shutdown(milliseconds::max()) returned while the batch was sending";
+    EXPECT_EQ(shutdown.get(), mt::Status::Completed);
+}
+
+// An unbounded retry budget used to wrap into the past, so the look-ahead saw
+// every backoff pass it and the batch was never retried.
+TEST(OtlpExporterTest, Retry_UnboundedBudget_StillRetries)
+{
+    mtmk::MockOtlpEncoder encoder;
+    mtmk::FakeWireCodec codec;
+    codec.scripted_results.push_back(mti::WireResult{.success = false, .retryable = true});
+    codec.default_result = mti::WireResult{.success = true};
+
+    mte::OtlpExporterConfig cfg;
+    cfg.retry_policy = ZeroDelayRetry(5);
+    cfg.retry_policy.retry_budget = std::chrono::milliseconds::max();
+    mte::OtlpExporter exporter{&encoder, &codec, cfg};
+
+    (void)exporter.Export(MakeBatch());
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(codec.send_call_count.load(), 2);
 }
