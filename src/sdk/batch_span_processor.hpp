@@ -162,6 +162,11 @@ public:
     // immutable after construction.
 
 private:
+    /// @brief Whether a record of @p record_bytes may be queued now: not after
+    ///        `Shutdown`, not over `max_record_bytes`, and only once
+    ///        `MakeRoomFor` has made room. Counts the drop when it may not.
+    ///        Called with `m_mu` held.
+    [[nodiscard]] bool AdmitLocked(std::size_t record_bytes) noexcept;
     /// @brief Make the queue able to accept a record of @p record_bytes.
     ///
     /// Applies both caps — `max_queue_size` in records and

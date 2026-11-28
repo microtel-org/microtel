@@ -33,28 +33,46 @@ BatchLogRecordProcessor::~BatchLogRecordProcessor() noexcept
 void BatchLogRecordProcessor::OnEmit(LogRecord&& record,
                                      const internal::InstrumentationScope& scope) noexcept
 {
-    const std::scoped_lock lock{m_mu};
+    // Built before the lock: the copy of the scope's strings is this caller's,
+    // and under `m_mu` every other caller would wait for it. A refused record
+    // is then destroyed here, off the lock too.
+    QueuedLog item{.record = std::move(record), .scope = scope};
+
+    bool wake = false;
+    {
+        const std::scoped_lock lock{m_mu};
+        if (!AdmitLocked())
+        {
+            return;
+        }
+        m_queue.push_back(std::move(item));
+        wake = BatchJustFilledLocked();
+    }
+    if (wake)
+    {
+        WakeWorker();
+    }
+}
+
+bool BatchLogRecordProcessor::AdmitLocked() noexcept
+{
     if (m_shutdown)
     {
         RecordDropped(DropReason::PostShutdown);
-        return;
+        return false;
     }
     if (m_queue.size() >= m_opts.max_queue_size)
     {
         // One record is lost either way; the policy chooses which one, not
         // how many, so the counter moves once before the branch.
         RecordDropped(DropReason::QueueFull);
-        if (m_opts.drop_policy == DropPolicy::DropOldest)
+        if (m_opts.drop_policy != DropPolicy::DropOldest)
         {
-            m_queue.pop_front();
+            return false;  // DropNewest: discard incoming record
         }
-        else
-        {
-            return;  // DropNewest: discard incoming record
-        }
+        m_queue.pop_front();
     }
-    m_queue.push_back(QueuedLog{.record = std::move(record), .scope = scope});
-    NotifyIfBatchFull();
+    return true;
 }
 
 void BatchLogRecordProcessor::RecordDropped(DropReason reason) noexcept

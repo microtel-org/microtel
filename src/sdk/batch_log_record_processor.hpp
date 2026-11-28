@@ -81,6 +81,11 @@ public:
     // BatchProcessorBase.
 
 private:
+    /// @brief Whether a record may be queued now: not after `Shutdown`, and
+    ///        on a full queue only under `DropOldest`, which evicts the oldest
+    ///        to make room. Counts the drop either way. Called with `m_mu`
+    ///        held.
+    [[nodiscard]] bool AdmitLocked() noexcept;
     /// @brief Group a drained batch by scope and hand each group to the
     ///        exporter. Worker thread, no lock held (`BatchProcessorBase`).
     void ExportBatch(std::vector<QueuedLog> batch) noexcept;

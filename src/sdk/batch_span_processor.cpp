@@ -132,8 +132,31 @@ bool BatchSpanProcessor::Enqueue(internal::SpanRecord&& record,
     // owes nothing to the queue, and holding `m_mu` across it would serialise
     // every other tracer thread behind one span's attribute list.
     const std::size_t record_bytes = EstimateRecordBytes(record);
+    // Built before the lock for the same reason: the copy of the scope's
+    // strings is this caller's, and under `m_mu` every other caller would wait
+    // for it. A refused record is then destroyed here, off the lock too.
+    QueuedSpan item{.record = std::move(record), .scope = scope, .bytes = record_bytes};
 
-    const std::scoped_lock lock{m_mu};
+    bool wake = false;
+    {
+        const std::scoped_lock lock{m_mu};
+        if (!AdmitLocked(record_bytes))
+        {
+            return false;
+        }
+        m_queue_bytes += record_bytes;
+        m_queue.push_back(std::move(item));
+        wake = BatchJustFilledLocked();
+    }
+    if (wake)
+    {
+        WakeWorker();
+    }
+    return true;
+}
+
+bool BatchSpanProcessor::AdmitLocked(std::size_t record_bytes) noexcept
+{
     if (m_shutdown)
     {
         RecordDropped(DropReason::PostShutdown);
@@ -147,15 +170,7 @@ bool BatchSpanProcessor::Enqueue(internal::SpanRecord&& record,
         RecordDropped(DropReason::RecordTooLarge);
         return false;
     }
-    if (!MakeRoomFor(record_bytes))
-    {
-        return false;
-    }
-    m_queue_bytes += record_bytes;
-    m_queue.push_back(
-        QueuedSpan{.record = std::move(record), .scope = scope, .bytes = record_bytes});
-    NotifyIfBatchFull();
-    return true;
+    return MakeRoomFor(record_bytes);
 }
 
 bool BatchSpanProcessor::MakeRoomFor(std::size_t record_bytes) noexcept
