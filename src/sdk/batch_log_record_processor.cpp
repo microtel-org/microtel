@@ -7,7 +7,6 @@
 #include "microtel/status.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <iterator>
 #include <memory>
@@ -21,28 +20,14 @@ BatchLogRecordProcessor::BatchLogRecordProcessor(internal::ILogExporter* exporte
                                                  std::shared_ptr<const Resource> resource,
                                                  BatchOptions opts,
                                                  internal::IDiagnosticsSink* diag) noexcept
-    : m_exporter(exporter),
-      m_resource(std::move(resource)),
-      m_opts(opts),
-      m_diag(diag),
-      m_worker([this] { WorkerLoop(); })
+    : Base(opts), m_exporter(exporter), m_resource(std::move(resource)), m_diag(diag)
 {
+    StartWorker();
 }
-
-constexpr auto kBlpDestructorTimeout = std::chrono::milliseconds(5000);
 
 BatchLogRecordProcessor::~BatchLogRecordProcessor() noexcept
 {
-    (void)Shutdown(kBlpDestructorTimeout);
-    JoinWorker();
-}
-
-void BatchLogRecordProcessor::JoinWorker() noexcept
-{
-    if (m_worker.joinable())
-    {
-        m_worker.join();
-    }
+    ShutdownAndJoinWorker();
 }
 
 void BatchLogRecordProcessor::OnEmit(LogRecord&& record,
@@ -69,130 +54,7 @@ void BatchLogRecordProcessor::OnEmit(LogRecord&& record,
         }
     }
     m_queue.push_back(QueuedLog{.record = std::move(record), .scope = scope});
-    if (m_queue.size() >= m_opts.max_export_batch_size)
-    {
-        m_cv.notify_one();
-    }
-}
-
-void BatchLogRecordProcessor::SetOptions(const BatchOptions& opts) noexcept
-{
-    const std::scoped_lock lock{m_mu};
-    m_opts = opts;
-    m_cv.notify_one();
-}
-
-microtel::Status BatchLogRecordProcessor::ForceFlush(std::chrono::milliseconds timeout) noexcept
-{
-    std::unique_lock lock{m_mu};
-    if (m_shutdown)
-    {
-        return microtel::Status::AlreadyShutDown;
-    }
-    const std::size_t target = ++m_flush_seq;
-    m_cv.notify_one();
-    const bool done =
-        m_flush_cv.wait_for(lock, timeout, [this, target] { return m_flush_done_seq >= target; });
-    return done ? microtel::Status::Completed : microtel::Status::TimedOut;
-}
-
-bool BatchLogRecordProcessor::JoinWithTimeout(std::chrono::milliseconds timeout) noexcept
-{
-    // Wait for the worker to publish its exit, bounded by the caller's
-    // timeout. This used to check the deadline and then call a bare join(),
-    // so a worker stalled in a slow exporter hung Shutdown -- and through it
-    // Provider::Shutdown -- and still reported Completed.
-    const bool exited_in_time = [&]
-    {
-        std::unique_lock lock{m_done_mu};
-        return m_done_cv.wait_for(lock, timeout, [this] { return m_done; });
-    }();
-
-    // Not detached on a timeout: the worker touches members of `this`, so
-    // detaching a thread that has not finished would leave it running against
-    // a destroyed processor. The timeout governs how long the caller waits
-    // before being told the truth, not whether the join happens -- JoinWorker
-    // or the destructor joins it later.
-    if (exited_in_time)
-    {
-        JoinWorker();
-    }
-    return exited_in_time;
-}
-
-microtel::Status BatchLogRecordProcessor::Shutdown(std::chrono::milliseconds timeout) noexcept
-{
-    {
-        const std::scoped_lock lock{m_mu};
-        if (m_shutdown)
-        {
-            return microtel::Status::AlreadyShutDown;
-        }
-        m_shutdown = true;
-        m_cv.notify_one();
-    }
-    return JoinWithTimeout(timeout) ? microtel::Status::Completed : microtel::Status::TimedOut;
-}
-
-BatchLogRecordProcessor::WakeResult BatchLogRecordProcessor::WaitAndCollect() noexcept
-{
-    std::unique_lock<std::mutex> lock{m_mu};
-    m_cv.wait_for(lock,
-                  m_opts.schedule_delay,
-                  [this]
-                  {
-                      return m_shutdown || m_flush_seq > m_flush_done_seq ||
-                             m_queue.size() >= m_opts.max_export_batch_size;
-                  });
-
-    const std::size_t count =
-        std::min(m_queue.size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
-    std::vector<QueuedLog> batch;
-    batch.reserve(count);
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        batch.push_back(std::move(m_queue.front()));
-        m_queue.pop_front();
-    }
-
-    std::size_t pending_flush_seq = 0;
-    if (m_flush_seq > m_flush_done_seq && m_queue.empty())
-    {
-        pending_flush_seq = m_flush_seq;
-    }
-
-    return {
-        .batch = std::move(batch),
-        .done = m_shutdown && m_queue.empty(),
-        .pending_flush_seq = pending_flush_seq,
-    };
-}
-
-void BatchLogRecordProcessor::WorkerLoop() noexcept
-{
-    while (true)
-    {
-        auto [batch, done, pending_flush_seq] = WaitAndCollect();
-        if (!batch.empty())
-        {
-            ExportBatch(std::move(batch));
-        }
-        if (pending_flush_seq > 0)
-        {
-            const std::scoped_lock lock{m_mu};
-            m_flush_done_seq = pending_flush_seq;
-            m_flush_cv.notify_all();
-        }
-        if (done)
-        {
-            break;
-        }
-    }
-    // The worker's last act. Notified under the lock, so a Shutdown that sees
-    // m_done cannot race the notify.
-    const std::scoped_lock lock{m_done_mu};
-    m_done = true;
-    m_done_cv.notify_all();
+    NotifyIfBatchFull();
 }
 
 void BatchLogRecordProcessor::RecordDropped(DropReason reason) noexcept

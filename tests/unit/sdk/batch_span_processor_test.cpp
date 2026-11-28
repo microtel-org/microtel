@@ -152,8 +152,7 @@ TEST(BatchSpanProcessorTest, Shutdown_WorkerStalledInExport_ReturnsTimedOutWithi
     EndSpan(*bsp, "stalled");
     ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
 
-    auto shutdown =
-        std::async(std::launch::async, [&bsp] { return bsp->Shutdown(kStallTimeout); });
+    auto shutdown = std::async(std::launch::async, [&bsp] { return bsp->Shutdown(kStallTimeout); });
     const bool returned = shutdown.wait_for(kReturnBound) == std::future_status::ready;
     exp.gate.Release();
 

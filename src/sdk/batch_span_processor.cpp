@@ -7,7 +7,6 @@
 #include "microtel/status.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -98,31 +97,20 @@ BatchSpanProcessor::BatchSpanProcessor(internal::IExporter* exporter,
                                        std::uint64_t max_total_queue_bytes,
                                        internal::IDiagnosticsSink* diag,
                                        internal::IBatchGroupExporter* group_exporter) noexcept
-    : m_exporter(exporter),
+    : Base(opts),
+      m_exporter(exporter),
       m_resource(std::move(resource)),
-      m_opts(opts),
       m_max_record_bytes(max_record_bytes),
       m_max_total_queue_bytes(max_total_queue_bytes),
       m_diag(diag),
-      m_group_exporter(group_exporter),
-      m_worker([this] { WorkerLoop(); })
+      m_group_exporter(group_exporter)
 {
+    StartWorker();
 }
-
-constexpr auto kBspDestructorTimeout = std::chrono::milliseconds(5000);
 
 BatchSpanProcessor::~BatchSpanProcessor() noexcept
 {
-    (void)Shutdown(kBspDestructorTimeout);
-    JoinWorker();
-}
-
-void BatchSpanProcessor::JoinWorker() noexcept
-{
-    if (m_worker.joinable())
-    {
-        m_worker.join();
-    }
+    ShutdownAndJoinWorker();
 }
 
 void BatchSpanProcessor::OnStart(microtel::Span& /*span*/,
@@ -166,10 +154,7 @@ bool BatchSpanProcessor::Enqueue(internal::SpanRecord&& record,
     m_queue_bytes += record_bytes;
     m_queue.push_back(
         QueuedSpan{.record = std::move(record), .scope = scope, .bytes = record_bytes});
-    if (m_queue.size() >= m_opts.max_export_batch_size)
-    {
-        m_cv.notify_one();
-    }
+    NotifyIfBatchFull();
     return true;
 }
 
@@ -202,127 +187,6 @@ bool BatchSpanProcessor::MakeRoomFor(std::size_t record_bytes) noexcept
         m_queue.pop_front();
     }
     return true;
-}
-
-void BatchSpanProcessor::SetOptions(const BatchOptions& opts) noexcept
-{
-    const std::scoped_lock lock{m_mu};
-    m_opts = opts;
-    m_cv.notify_one();
-}
-
-microtel::Status BatchSpanProcessor::ForceFlush(std::chrono::milliseconds timeout) noexcept
-{
-    std::unique_lock lock{m_mu};
-    if (m_shutdown)
-    {
-        return microtel::Status::AlreadyShutDown;
-    }
-    const std::size_t target = ++m_flush_seq;
-    m_cv.notify_one();
-    const bool done =
-        m_flush_cv.wait_for(lock, timeout, [this, target] { return m_flush_done_seq >= target; });
-    return done ? microtel::Status::Completed : microtel::Status::TimedOut;
-}
-
-bool BatchSpanProcessor::JoinWithTimeout(std::chrono::milliseconds timeout) noexcept
-{
-    // Wait for the worker to publish its exit, bounded by the caller's
-    // timeout. This used to check the deadline and then call a bare join(),
-    // so a worker stalled in a slow exporter hung Shutdown -- and through it
-    // Provider::Shutdown -- and still reported Completed.
-    const bool exited_in_time = [&]
-    {
-        std::unique_lock lock{m_done_mu};
-        return m_done_cv.wait_for(lock, timeout, [this] { return m_done; });
-    }();
-
-    // Not detached on a timeout: the worker touches members of `this`, so
-    // detaching a thread that has not finished would leave it running against
-    // a destroyed processor. The timeout governs how long the caller waits
-    // before being told the truth, not whether the join happens -- JoinWorker
-    // or the destructor joins it later.
-    if (exited_in_time)
-    {
-        JoinWorker();
-    }
-    return exited_in_time;
-}
-
-microtel::Status BatchSpanProcessor::Shutdown(std::chrono::milliseconds timeout) noexcept
-{
-    {
-        const std::scoped_lock lock{m_mu};
-        if (m_shutdown)
-        {
-            return microtel::Status::AlreadyShutDown;
-        }
-        m_shutdown = true;
-        m_cv.notify_one();
-    }
-    return JoinWithTimeout(timeout) ? microtel::Status::Completed : microtel::Status::TimedOut;
-}
-
-BatchSpanProcessor::WakeResult BatchSpanProcessor::WaitAndCollect() noexcept
-{
-    std::unique_lock<std::mutex> lock{m_mu};
-    m_cv.wait_for(lock,
-                  m_opts.schedule_delay,
-                  [this]
-                  {
-                      return m_shutdown || m_flush_seq > m_flush_done_seq ||
-                             m_queue.size() >= m_opts.max_export_batch_size;
-                  });
-
-    const std::size_t count =
-        std::min(m_queue.size(), static_cast<std::size_t>(m_opts.max_export_batch_size));
-    std::vector<QueuedSpan> batch;
-    batch.reserve(count);
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        m_queue_bytes -= m_queue.front().bytes;
-        batch.push_back(std::move(m_queue.front()));
-        m_queue.pop_front();
-    }
-
-    std::size_t pending_flush_seq = 0;
-    if (m_flush_seq > m_flush_done_seq && m_queue.empty())
-    {
-        pending_flush_seq = m_flush_seq;
-    }
-
-    return {
-        .batch = std::move(batch),
-        .done = m_shutdown && m_queue.empty(),
-        .pending_flush_seq = pending_flush_seq,
-    };
-}
-
-void BatchSpanProcessor::WorkerLoop() noexcept
-{
-    while (true)
-    {
-        auto [batch, done, pending_flush_seq] = WaitAndCollect();
-        if (!batch.empty())
-        {
-            ExportBatch(std::move(batch));
-        }
-        if (pending_flush_seq > 0)
-        {
-            const std::scoped_lock lock{m_mu};
-            m_flush_done_seq = pending_flush_seq;
-            m_flush_cv.notify_all();
-        }
-        if (done)
-        {
-            break;
-        }
-    }
-    // The worker's last act. Notified under the lock, so a Shutdown that sees
-    // m_done cannot race the notify.
-    const std::scoped_lock lock{m_done_mu};
-    m_done = true;
-    m_done_cv.notify_all();
 }
 
 void BatchSpanProcessor::RecordDropped(DropReason reason) noexcept

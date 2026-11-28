@@ -126,8 +126,7 @@ TEST(BatchLogRecordProcessorTest, ShutdownWithWorkerStalledInExportReturnsTimedO
     Emit(*blp);
     ASSERT_TRUE(exp.gate.WaitEntered(kReturnBound));
 
-    auto shutdown =
-        std::async(std::launch::async, [&blp] { return blp->Shutdown(kStallTimeout); });
+    auto shutdown = std::async(std::launch::async, [&blp] { return blp->Shutdown(kStallTimeout); });
     const bool returned = shutdown.wait_for(kReturnBound) == std::future_status::ready;
     exp.gate.Release();
 
