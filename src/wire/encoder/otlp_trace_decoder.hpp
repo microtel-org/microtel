@@ -21,10 +21,8 @@ namespace microtel::wire
 /// here. Each `Decode` builds one arena over a counting allocator that refuses
 /// to grow past `DecodeLimits::max_arena_bytes`, runs `upb_Decode` with
 /// `max_depth`, copies what it needs into plain C++ values, and frees the arena
-/// before returning (`docs/memory-model.md` §3.1). upb decodes with
-/// `kUpb_DecodeOption_AliasString`, so its string views point into the
-/// payload, and every one is copied into the result before `Decode` returns:
-/// nothing in the result refers to the payload or the arena.
+/// before returning (`docs/memory-model.md` §3.1). Strings are copied, never
+/// aliased (`kUpb_DecodeOption_AliasString` is not used).
 ///
 /// Only compiled with `MICROTEL_WITH_CONCENTRATOR=ON` (design §6.2).
 ///

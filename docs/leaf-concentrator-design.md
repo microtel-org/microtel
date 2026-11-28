@@ -1051,13 +1051,9 @@ It follows the encoder's arena rule (`memory-model.md` §3.1): one arena per
 directory. The arena uses a counting `upb_alloc` that refuses to grow past
 `max_arena_bytes`, which turns a decode that would blow up in memory into
 `TooLarge`. `upb_Decode` runs with `upb_DecodeOptions_MaxDepth(max_depth)`.
-upb decodes with `kUpb_DecodeOption_AliasString`, so its string views point
-into the payload instead of at copies in the arena. Every view is copied into
-the `SpanRecord`s before `Decode` returns, and the payload outlives the call,
-so nothing in the result refers to the payload; aliasing saves the arena a
-copy of every string. The arena starts in a 4 KiB block on the caller's stack
-when `max_arena_bytes` allows it, charged against the cap like any other
-block.
+`kUpb_DecodeOption_AliasString` is **not** used: strings are copied into the
+`SpanRecord`s anyway, and aliasing would only add a lifetime hazard to save one
+copy of data that is already small.
 
 The decoder accepts any valid `ExportTraceServiceRequest`, not only the
 subset a microtel leaf emits. Values that `microtel::AttributeValue` cannot

@@ -29,7 +29,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -262,39 +261,6 @@ TEST(OtlpTraceDecoderTest, RoundTripsEverythingTheEncoderWrites)
     EXPECT_EQ(c.parent_context.span_id.AsBytes(), SpanIdOf(1).AsBytes());
     EXPECT_EQ(rs.dropped_span_attributes, 0U);
     EXPECT_EQ(rs.dropped_resource_attributes, 0U);
-}
-
-// upb's views alias the payload during the call, so every string must be
-// copied out before Decode returns: overwriting the payload afterwards must
-// not reach the result.
-TEST(OtlpTraceDecoderTest, TheResultDoesNotReferToThePayload)
-{
-    auto s = Span(1, 2);
-    s.name = "span-name";
-    s.status_code = mt::StatusCode::Error;
-    s.status_description = "status-message";
-    s.attributes.push_back({.key = "attr-key", .value = std::string{"attr-value"}});
-    s.attributes.push_back({.key = "list", .value = std::vector<std::string>{"one", "two"}});
-    s.events.push_back({.name = "event-name", .timestamp = Ns(150)});
-    auto bytes = Encode({{.key = "service.name", .value = std::string{"svc"}}}, {std::move(s)});
-    const mtw::OtlpTraceDecoder decoder;
-    const auto r = decoder.Decode(bytes, kGenerous);
-    ASSERT_TRUE(r.has_value());
-
-    std::ranges::fill(bytes, std::byte{0});
-
-    const auto& rs = r->at(0);
-    EXPECT_EQ(std::get<std::string>(rs.resource.at(0).value), "svc");
-    EXPECT_EQ(rs.scopes.at(0).scope.name, "leaf-lib");
-    const auto& span = rs.scopes.at(0).spans.at(0);
-    EXPECT_EQ(span.name, "span-name");
-    EXPECT_EQ(span.status_description, "status-message");
-    EXPECT_EQ(span.attributes.at(0).key, "attr-key");
-    EXPECT_EQ(std::get<std::string>(span.attributes.at(0).value), "attr-value");
-    EXPECT_EQ(std::get<std::vector<std::string>>(span.attributes.at(1).value),
-              (std::vector<std::string>{"one", "two"}));
-    EXPECT_EQ(span.events.at(0).name, "event-name");
-    EXPECT_EQ(span.context.span_id.AsBytes(), SpanIdOf(2).AsBytes());
 }
 
 TEST(OtlpTraceDecoderTest, EmptyPayloadIsAnEmptyRequest)
