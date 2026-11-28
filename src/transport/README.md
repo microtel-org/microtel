@@ -75,7 +75,9 @@ tracks A, B, C and E could unblock).
     `Send_PeerRstStream_*`, `GrpcResponse_Split*`), and the response
     memory caps of `docs/memory-model.md` §6
     (`Send_ResponseOverMaxResponseBytes_*`,
-    `Send_TrailersOverMaxTrailerBytes_*`).
+    `Send_TrailersOverMaxTrailerBytes_*`), and a request body that fills the
+    socket while the peer stays silent, which only write interest resumes
+    (`Send_BodyBlocksOnFullSocket_*`).
   - `http2_tls_connect_test.cpp`: TLS, ALPN, certificate handling.
   - `fallback_transport_test.cpp`: `FallbackTransport` against HTTP/1.1-only
     peers: plaintext and TLS fallback, gRPC never falling back, the decision

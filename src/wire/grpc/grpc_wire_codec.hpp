@@ -15,8 +15,10 @@
 #include "wire/gzip.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -62,12 +64,17 @@ struct GrpcWireCodecConfig
 /// checked, and a `CF = 0x01` message is inflated under
 /// `max_decompressed_bytes` (`docs/grpc-wire-protocol.md` §2.3 and §5.2).
 ///
+/// **Fan-out:** `SendAll` submits every request as its own HTTP/2 stream
+/// before waiting for any, as `HttpWireCodec::SendAll` does (ICP 0007), so a
+/// flush of N batches costs one round trip rather than N. Each request is
+/// framed, compressed, authorised and classified exactly as `Send` would.
+///
 /// **Not implemented:** `grpc-timeout` — microtel manages its own deadlines
 /// and uses `RST_STREAM` on a local timeout (§2.5).
 ///
 /// **Dependencies (all non-owning):**
-/// - `ITransport` — required; connected lazily on the first `Send` call if
-///   not already connected (ICP 0017). A failed connect attempt is reported
+/// - `ITransport` — required; connected lazily on the first `Send`/`SendAll`
+///   call if not already connected (ICP 0017). A failed connect attempt is reported
 ///   as an ordinary retryable `WireResult`, not a distinct shape.
 /// - `IAuthProvider` — optional; `Authorization` header populated if set.
 /// - `IDiagnosticsSink` — optional; records `connect_failure`,
@@ -98,7 +105,47 @@ public:
     [[nodiscard]] internal::WireResult Send(internal::EncodedPayload&& payload,
                                             std::chrono::milliseconds deadline) override;
 
+    /// @brief Submit every payload as a concurrent stream, then wait for all.
+    ///
+    /// Results come back in the order of @p payloads, one each. A payload
+    /// whose headers cannot be built is dropped on its own (as `Send` drops
+    /// it); the rest of the fan-out goes ahead. One deadline covers the whole
+    /// fan-out, and a request still unanswered when it passes is cancelled.
+    [[nodiscard]] std::vector<internal::WireResult> SendAll(
+        std::vector<internal::EncodedPayload> payloads,
+        std::chrono::milliseconds deadline) override;
+
 private:
+    /// @brief One request, ready for the transport.
+    struct Request
+    {
+        /// @brief The 5-byte prefix and the message, compressed or not.
+        /// `RequestSpec::payload` borrows it, so it must outlive the stream.
+        std::vector<std::byte> framed;
+        std::vector<internal::HeaderField> headers;
+    };
+
+    /// @brief A `SendAll` request and the handle the transport gave it.
+    struct InFlight
+    {
+        Request request;
+        internal::RequestHandle handle;
+        /// @brief Index into the caller's `payloads`, so results keep the
+        /// caller's order even when an entry never went out.
+        std::size_t index{0};
+        /// @brief The deadline passed before the response came, and the
+        /// request was cancelled.
+        bool timed_out{false};
+    };
+
+    /// @brief Compresses (if configured), frames and builds the headers for
+    ///        one message.
+    /// @param raw the encoded message; copied into `Request::framed`, so it
+    ///        need not outlive the call.
+    /// @return the request, or the terminal `WireResult` when its headers
+    ///         cannot be built (`BuildHeaders`).
+    [[nodiscard]] microtel::Expected<Request, internal::WireResult> PrepareRequest(
+        std::span<const std::byte> raw) const;
     /// @brief Builds the complete request header block, `authorization`
     ///        included, and validates every field (`ValidateRequestHeaders`).
     /// @return the headers, or the terminal `WireResult` to return instead: a

@@ -895,6 +895,23 @@ void WarnMissingGrpcStatusOnce(int http_status, bool& already_warned)
 // gRPC frame builder — 5-byte length prefix (compression flag + BE uint32)
 // ---------------------------------------------------------------------------
 
+/// @brief The result of a request whose deadline passed before its response.
+///
+/// Retryable: the deadline is this attempt's, and the retry engine owns the
+/// budget for the next (error-model.md §7.2).
+[[nodiscard]] internal::WireResult DeadlineExceeded()
+{
+    return internal::WireResult{
+        .success = false,
+        .retryable = true,
+        .retry_after = {},
+        .partial_success_rejected = 0,
+        .error = microtel::Error{.kind = microtel::Error::Kind::Cancelled,
+                                 .message = "request deadline exceeded"},
+        .response_excerpt = {},
+    };
+}
+
 [[nodiscard]] std::vector<std::byte> FramePayload(std::span<const std::byte> body, bool compressed)
 {
     const std::size_t n = body.size();
@@ -1019,17 +1036,11 @@ std::optional<internal::WireResult> GrpcWireCodec::EnsureConnected()
     return std::nullopt;
 }
 
-internal::WireResult GrpcWireCodec::Send(internal::EncodedPayload&& payload,
-                                         std::chrono::milliseconds deadline)
+microtel::Expected<GrpcWireCodec::Request, internal::WireResult> GrpcWireCodec::PrepareRequest(
+    std::span<const std::byte> raw) const
 {
-    if (auto failure = EnsureConnected())
-    {
-        return std::move(*failure);
-    }
-
-    const internal::EncodedPayload owned = std::move(payload);
     std::vector<std::byte> compressed;
-    std::span<const std::byte> body = owned.Bytes();
+    std::span<const std::byte> body = raw;
     bool did_compress = false;
     if (m_config.compression_gzip)
     {
@@ -1046,16 +1057,33 @@ internal::WireResult GrpcWireCodec::Send(internal::EncodedPayload&& payload,
             did_compress = true;
         }
     }
-    const auto framed = FramePayload(body, did_compress);
+    auto framed = FramePayload(body, did_compress);
     auto headers = BuildHeaders(did_compress);
     if (!headers)
     {
         // Dropped, as in HttpWireCodec::Send: no auth header, or a bad field.
-        return std::move(headers.error());
+        return microtel::make_unexpected(std::move(headers.error()));
+    }
+    return Request{.framed = std::move(framed), .headers = std::move(*headers)};
+}
+
+internal::WireResult GrpcWireCodec::Send(internal::EncodedPayload&& payload,
+                                         std::chrono::milliseconds deadline)
+{
+    if (auto failure = EnsureConnected())
+    {
+        return std::move(*failure);
+    }
+
+    const internal::EncodedPayload owned = std::move(payload);
+    auto request = PrepareRequest(owned.Bytes());
+    if (!request)
+    {
+        return std::move(request.error());
     }
     internal::RequestSpec spec{
-        .headers = std::move(*headers),
-        .payload = std::span<const std::byte>{framed.data(), framed.size()},
+        .headers = std::move(request->headers),
+        .payload = std::span<const std::byte>{request->framed},
         .deadline = deadline,
     };
     auto handle = m_transport->Send(std::move(spec));
@@ -1074,20 +1102,86 @@ internal::WireResult GrpcWireCodec::Send(internal::EncodedPayload&& payload,
         std::future_status::ready)
     {
         m_transport->Cancel(handle);
-        return internal::WireResult{
-            .success = false,
-            .retryable = true,
-            .retry_after = {},
-            .partial_success_rejected = 0,
-            .error = microtel::Error{.kind = microtel::Error::Kind::Cancelled,
-                                     .message = "request deadline exceeded"},
-            .response_excerpt = {},
-        };
+        return DeadlineExceeded();
     }
 
     const auto tr = fut.get();
     return ClassifyResponse(
         tr, m_config.max_decompressed_bytes, m_diag, m_warned_missing_grpc_status);
+}
+
+std::vector<internal::WireResult> GrpcWireCodec::SendAll(
+    std::vector<internal::EncodedPayload> payloads, std::chrono::milliseconds deadline)
+{
+    if (payloads.empty())
+    {
+        return {};
+    }
+    if (auto failure = EnsureConnected())
+    {
+        // One copy per payload: `results[i]` must line up with the caller's
+        // `payloads[i]` (the exporters index both by i).
+        return std::vector<internal::WireResult>(payloads.size(), *failure);
+    }
+    const auto deadline_point = common::DeadlineAfter<std::chrono::steady_clock>(deadline);
+
+    // Indexed rather than appended: a payload whose headers cannot be built
+    // never reaches `in_flight`, and `results[i]` must still be payload i's.
+    std::vector<internal::WireResult> results(payloads.size());
+    std::vector<InFlight> in_flight;
+    in_flight.reserve(payloads.size());
+
+    // Every request is built before any is submitted. Building is what can
+    // throw (compression and header allocation), and once a request is on
+    // the wire the I/O thread reads its `framed` bytes until the stream
+    // closes; a throw with requests in flight would free those bytes under
+    // it. `framed` is a copy, so each encoded payload is released here.
+    for (std::size_t i = 0; i < payloads.size(); ++i)
+    {
+        const internal::EncodedPayload owned = std::move(payloads[i]);
+        auto request = PrepareRequest(owned.Bytes());
+        if (!request)
+        {
+            results[i] = std::move(request.error());
+            continue;
+        }
+        in_flight.push_back(
+            InFlight{.request = std::move(*request), .handle = {}, .index = i, .timed_out = false});
+    }
+
+    // Submit all, then wait for all. Neither loop throws: `ITransport::Send`
+    // and `Cancel` are noexcept, and the specs are built by moves. `in_flight`
+    // never reallocates after the reserve, so the spans stay valid.
+    for (auto& item : in_flight)
+    {
+        item.handle = m_transport->Send(internal::RequestSpec{
+            .headers = std::move(item.request.headers),
+            .payload = std::span<const std::byte>{item.request.framed},
+            .deadline = deadline,
+        });
+    }
+    for (auto& item : in_flight)
+    {
+        // A deadline already past is a poll. `Cancel` is synchronous with
+        // respect to the payload (issue #508), so once every request is
+        // answered or cancelled no stream reads `framed` any more.
+        if (item.handle.Future().wait_until(deadline_point) != std::future_status::ready)
+        {
+            m_transport->Cancel(item.handle);
+            item.timed_out = true;
+        }
+    }
+
+    // Classification allocates and may throw; nothing is in flight by now.
+    for (auto& item : in_flight)
+    {
+        results[item.index] = item.timed_out ? DeadlineExceeded()
+                                             : ClassifyResponse(item.handle.Future().get(),
+                                                                m_config.max_decompressed_bytes,
+                                                                m_diag,
+                                                                m_warned_missing_grpc_status);
+    }
+    return results;
 }
 
 }  // namespace microtel::wire

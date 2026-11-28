@@ -540,7 +540,7 @@ std::ptrdiff_t Http2Transport::ReadPayload(StreamState& state,
 // I/O-thread request lifecycle helpers
 // ---------------------------------------------------------------------------
 
-void Http2Transport::DrainPendingRequests() noexcept
+bool Http2Transport::DrainPendingRequests() noexcept
 {
     std::vector<PendingRequest> local;
     {
@@ -551,9 +551,10 @@ void Http2Transport::DrainPendingRequests() noexcept
     {
         SubmitStream(std::move(req));
     }
+    return !local.empty();
 }
 
-void Http2Transport::DrainCancelQueue() noexcept
+bool Http2Transport::DrainCancelQueue() noexcept
 {
     std::vector<std::uint64_t> local;
     {
@@ -568,19 +569,45 @@ void Http2Transport::DrainCancelQueue() noexcept
             continue;
         }
         const std::int32_t stream_id = it->second;
+        const auto stream = m_streams.find(stream_id);
+        // The reset is not sent until the caller's FlushSession, so a second
+        // cancel of the same stream can arrive first; one reset is enough.
+        if (stream == m_streams.end() || stream->second->cancelled)
+        {
+            continue;
+        }
         // Off the queue now, so ReadPayload needs the flag to keep refusing
         // until nghttp2 has sent the reset and closed the stream.
-        if (const auto stream = m_streams.find(stream_id); stream != m_streams.end())
-        {
-            stream->second->cancelled = true;
-        }
+        stream->second->cancelled = true;
+        // Flushed by the caller's FlushSession, whose nghttp2_session_send
+        // fires on_stream_close_callback; FulfillStream then removes the
+        // stream from the maps.
         ::nghttp2_submit_rst_stream(
             m_nghttp2_session.Get(), NGHTTP2_FLAG_NONE, stream_id, NGHTTP2_CANCEL);
-        ::nghttp2_session_send(m_nghttp2_session.Get());
-        // on_stream_close_callback fires during nghttp2_session_send above
-        // and calls FulfillStream, which removes the stream from the maps.
     }
+    return !local.empty();
 }
+
+namespace
+{
+
+/// Header fields `SubmitStream` lays out on the stack. Both codecs send about
+/// a dozen; a request with more falls back to the heap.
+constexpr std::size_t kInlineHeaderCount = 16;
+
+/// An `nghttp2_nv` borrowing @p hdr's bytes. nghttp2 copies them at submit.
+[[nodiscard]] nghttp2_nv MakeNv(const internal::HeaderField& hdr) noexcept
+{
+    nghttp2_nv nv{};
+    nv.name = MutStr(hdr.name);
+    nv.namelen = hdr.name.size();
+    nv.value = MutStr(hdr.value);
+    nv.valuelen = hdr.value.size();
+    nv.flags = NGHTTP2_NV_FLAG_NONE;
+    return nv;
+}
+
+}  // namespace
 
 void Http2Transport::SubmitStream(PendingRequest req) noexcept
 {
@@ -588,18 +615,17 @@ void Http2Transport::SubmitStream(PendingRequest req) noexcept
     state->spec = std::move(req.spec);
     state->handle_id = req.handle_id;
 
-    std::vector<nghttp2_nv> nvs;
-    nvs.reserve(state->spec.headers.size());
-    for (auto& hdr : state->spec.headers)
+    // On the stack when it fits, which is every request the codecs build.
+    const auto& headers = state->spec.headers;
+    std::array<nghttp2_nv, kInlineHeaderCount> inline_nvs{};
+    std::vector<nghttp2_nv> heap_nvs;
+    std::span<nghttp2_nv> nvs{inline_nvs.data(), std::min(headers.size(), inline_nvs.size())};
+    if (headers.size() > inline_nvs.size())
     {
-        nghttp2_nv nv{};
-        nv.name = MutStr(hdr.name);
-        nv.namelen = hdr.name.size();
-        nv.value = MutStr(hdr.value);
-        nv.valuelen = hdr.value.size();
-        nv.flags = NGHTTP2_NV_FLAG_NONE;
-        nvs.push_back(nv);
+        heap_nvs.resize(headers.size());
+        nvs = heap_nvs;
     }
+    std::ranges::transform(headers, nvs.begin(), MakeNv);
 
     nghttp2_data_provider prd{};
     const nghttp2_data_provider* prd_ptr = nullptr;
@@ -626,8 +652,24 @@ void Http2Transport::SubmitStream(PendingRequest req) noexcept
     state->promise = std::move(req.promise);
     m_handle_to_stream[handle_id] = stream_id;
     m_streams[stream_id] = std::move(state);
+    // Not sent here: DrainPendingRequests submits the whole queue and its
+    // caller flushes once, so a fan-out of N requests is one send, not N.
+}
 
+void Http2Transport::FlushSession() noexcept
+{
     ::nghttp2_session_send(m_nghttp2_session.Get());
+    const bool want_write = ::nghttp2_session_want_write(m_nghttp2_session.Get()) != 0;
+    if (want_write == m_write_armed)
+    {
+        return;
+    }
+    m_write_armed = want_write;
+    const auto interest =
+        want_write
+            ? (internal::EventMask::Read | internal::EventMask::Write | internal::EventMask::Error)
+            : (internal::EventMask::Read | internal::EventMask::Error);
+    m_reactor->Modify(m_socket.Get(), interest);
 }
 
 namespace
@@ -935,6 +977,8 @@ microtel::Expected<common::raii::Nghttp2Session, microtel::Error> Http2Transport
     // Likewise the GOAWAY: the new session has had none, and inheriting the
     // old one's would retire this connection the moment a stream finished.
     m_goaway_received.store(false, std::memory_order_release);
+    // And write interest: `Connect` registers the new socket for reads only.
+    m_write_armed = false;
 
     nghttp2_session_callbacks* cbs = nullptr;
     ::nghttp2_session_callbacks_new(&cbs);
@@ -1111,8 +1155,12 @@ void Http2Transport::IoThreadTurn() noexcept
     if (m_state.load(std::memory_order_acquire) == microtel::ConnectionState::Connected &&
         m_nghttp2_session.IsValid())
     {
-        DrainPendingRequests();
-        DrainCancelQueue();
+        const bool submitted = DrainPendingRequests();
+        const bool cancelled = DrainCancelQueue();
+        if (submitted || cancelled)
+        {
+            FlushSession();
+        }
         // A cancel can retire the last stream on a GOAWAY'd connection,
         // and no read event need follow it: without this the transport
         // would sit in Connected on a session nghttp2 refuses to open
@@ -1135,7 +1183,7 @@ void Http2Transport::AbandonInFlight(const char* message) noexcept
     m_handle_to_stream.clear();
 }
 
-void Http2Transport::OnIoEvent(int fd, internal::EventMask events) noexcept
+void Http2Transport::OnIoEvent(int /*fd*/, internal::EventMask events) noexcept
 {
     if (m_state.load(std::memory_order_acquire) != microtel::ConnectionState::Connected)
     {
@@ -1178,14 +1226,7 @@ void Http2Transport::OnIoEvent(int fd, internal::EventMask events) noexcept
         }
     }
 
-    ::nghttp2_session_send(m_nghttp2_session.Get());
-
-    const bool want_write = ::nghttp2_session_want_write(m_nghttp2_session.Get()) != 0;
-    const auto interest =
-        want_write
-            ? (internal::EventMask::Read | internal::EventMask::Write | internal::EventMask::Error)
-            : (internal::EventMask::Read | internal::EventMask::Error);
-    m_reactor->Modify(fd, interest);
+    FlushSession();
 }
 
 }  // namespace microtel::transport
