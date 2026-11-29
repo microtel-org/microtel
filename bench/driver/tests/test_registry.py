@@ -49,3 +49,38 @@ def test_control_port():
     suts = load(REGISTRY)
     for s in suts:
         assert s.ports.control == 19090
+
+
+# --- base images (pinned by digest, recorded in results.json) ---------------
+
+from driver.registry import base_images
+
+REPO_ROOT = Path(__file__).parent.parent.parent.parent
+
+
+def test_base_images_skips_stage_names_and_flags(tmp_path):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "ARG X=1\n"
+        "FROM ubuntu:24.04@sha256:aaaa AS deps\n"
+        "FROM deps AS build\n"
+        "from --platform=linux/amd64 debian:bookworm-slim@sha256:bbbb as runtime\n"
+        "FROM ubuntu:24.04@sha256:aaaa AS again\n")
+    assert base_images(dockerfile) == [
+        "ubuntu:24.04@sha256:aaaa",
+        "debian:bookworm-slim@sha256:bbbb",
+    ]
+
+
+def test_base_images_missing_file_is_empty(tmp_path):
+    assert base_images(tmp_path / "nope") == []
+
+
+def test_every_sut_base_image_is_pinned_by_digest():
+    # A floating tag lets an OS or library update move every SUT between two
+    # snapshots with no code change, and nothing records which one ran.
+    for sut in load(REGISTRY):
+        refs = base_images(REPO_ROOT / sut.dockerfile)
+        assert refs, f"{sut.name}: no FROM line in {sut.dockerfile}"
+        for ref in refs:
+            assert "@sha256:" in ref, f"{sut.name}: base image {ref} is not pinned by digest"

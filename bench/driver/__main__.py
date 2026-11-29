@@ -33,7 +33,7 @@ from .flamegraph import (
     perf_image_name,
 )
 from .profile import load as load_profile
-from .registry import filter_b0
+from .registry import base_images, filter_b0
 from .registry import get as get_sut
 from .registry import load as load_registry
 from .plots import write_plots
@@ -675,6 +675,7 @@ def _collect_sut_results(
             "library_build_flags": "",
             "image_tag":           image_tag,
             "image_id":            sut_image_ids.get(sut.name, ""),
+            "base_images":         base_images(_BENCH_DIR.parent / sut.dockerfile),
             "samples":             samples,
             "cpu":                 cpu,
             "flamegraph_svg":      str(svg_path) if svg_path else None,

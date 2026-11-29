@@ -6,7 +6,7 @@
 #
 #   docker build -f bench/sut/baseline-noop/Dockerfile -t bench-sut-baseline-noop .
 
-FROM ubuntu:24.04 AS build
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -31,7 +31,7 @@ RUN cmake -S /src/emit-app -B /build/emit-app \
         -DBENCH_BACKEND=NOOP \
     && cmake --build /build/emit-app
 
-FROM ubuntu:24.04 AS runtime
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS runtime
 
 COPY --from=build /build/emit-app/emit_app /emit_app
 

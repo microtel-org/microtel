@@ -29,7 +29,7 @@ namespace microtel::internal
 /// since nothing is buffered; `Shutdown` delegates to the exporter.
 ///
 /// `OnStart` is a no-op — v1 has no in-process span enrichment hooks
-/// (those land in v1.4 per the roadmap).
+/// (those land in v1.6 per the roadmap).
 ///
 /// **Lifetime.** The exporter pointer is non-owning; the caller (typically
 /// a `Provider`) keeps the exporter alive for the processor's lifetime.

@@ -36,7 +36,7 @@ Explicitly **out of scope** for v1.2 (anti-goals):
 - Logs (v1.3).
 - Advanced exemplar storage/formats beyond span-context linkage.
 - Metric backfill / persistence.
-- Full Views (regex matchers, full selector grammar) — deferred to v1.4.
+- Full Views (regex matchers, full selector grammar) — deferred to v1.6.
 
 ## Sign-off checklist
 
@@ -204,7 +204,7 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
 **Decision.**
 - v1.2 selector surface: **instrument name** (with a single trailing `*`
   wildcard), **instrument kind**, and **meter name/version**. Full regex /
-  selector grammar deferred to v1.4.
+  selector grammar deferred to v1.6.
 - Transforms: **rename**, **attribute-key allow-list filter**, **aggregation
   override** (including explicit-bucket boundaries, exponential params, or
   `drop`).

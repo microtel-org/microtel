@@ -105,7 +105,7 @@ The deeper implementation notes for the gRPC codec — state machine, byte-level
 
 **Does not own:** any OTLP semantics. The transport sends bytes and surfaces response bytes; it does not parse OTLP responses.
 
-**Provides:** `ITransport` — `Connect`, `Send`, `Close`, plus a callback path for `OnResponse`. The interface is the seam where an `nghttp3`-based HTTP/3 transport could drop in for v1.6+; no HTTP/3 work in v1.
+**Provides:** `ITransport` — `Connect`, `Send`, `Close`, plus a callback path for `OnResponse`. The interface is the seam where an `nghttp3`-based HTTP/3 transport could drop in for v1.7+; no HTTP/3 work in v1.
 
 **HTTP/1.1 for OTLP/HTTP** ([ICP 0042](icps/0042-http1-fallback-for-otlp-http.md)). For `Protocol::Http` the builder constructs a `FallbackTransport`, which forwards to an `Http2Transport` until a `Connect` finds the peer HTTP/1.1-only (a plaintext HTTP/1.1 answer to the preface, or a TLS ALPN answer of `http/1.1` or none). It then closes and destroys the `Http2Transport` and creates an `Http1Transport`, so there is never more than one I/O thread. `Http1Transport` is serial: one keep-alive connection, one request at a time, reconnecting on its I/O thread when the peer ends keep-alive. OTLP/gRPC gets a bare `Http2Transport` and never falls back.
 
@@ -180,7 +180,7 @@ A non-retryable failure (e.g., 415 Unsupported Media Type, or gRPC `RESOURCE_EXH
 
 The architecture deliberately accommodates these without implementing them:
 
-- **HTTP/3.** The `ITransport` seam is the drop-in point; nghttp3-based transport is v1.6+ if pursued.
+- **HTTP/3.** The `ITransport` seam is the drop-in point; nghttp3-based transport is v1.7+ if pursued.
 - **Metrics, logs.** v1.0 wired only the trace path. Both are wired now: `SdkBuilder::Build` creates a metric and a log exporter with their own wire codecs on the shared transport, and `SdkProvider` serves meters through a `PeriodicExportingMetricReader` and loggers through a `BatchLogRecordProcessor`. Their designs are [`metrics-design.md`](metrics-design.md) and [`logs-design.md`](logs-design.md).
 - **Control plane / hot reload.** No long-running socket, no `microtelctl`, no JSON wire in v1. The frozen-`Config`-at-`Build` rule above is what makes v1 simple; v1.1 adds thread-safe `Provider` setters for the reloadable knobs, and the socket with its documented threat model is v1.2 per [ICP 0024](icps/0024-v1.1-rescope.md).
 - **Leaf / concentrator.** v1.2 adds a pure-C leaf library (upb and nanopb backends; since phase 2.8 of [ICP 0051](icps/0051-leaf-wire-encoder-backend.md), wire and upb) and, on the runtime side, the receiver, both experimental, per [ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md) and [ICP 0032](icps/0032-release-reorder-v1.1.1.md); v2.0 makes them stable. The receiver is the public `LeafReceiver` from `Provider::GetLeafReceiver()` ([ICP 0034](icps/0034-leaf-receiver-api.md)), compiled in with `MICROTEL_WITH_CONCENTRATOR` (default OFF): the application hands it each leaf payload on its own thread; it decodes with upb (`src/wire/encoder/`, `IOtlpTraceDecoder`), validates, resolves the leaf's settings and Resource, corrects its timestamps to Unix time by the leaf's time mode, and enqueues the spans into the Provider's own span processor, and the exporter sends a drain that spans many leaves as one request. No thread and no socket is added. The design lives in [`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3–§5; its settings are the `[concentrator]` table of `configuration.md` §3.14.

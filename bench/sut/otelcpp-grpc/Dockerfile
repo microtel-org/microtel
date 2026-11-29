@@ -33,7 +33,7 @@ ARG INSTALL_PERF=false
 # Stage 1: base — OS and toolchain
 # Invalidated only when the ubuntu image or apt package list changes.
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS base
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -114,7 +114,7 @@ RUN cmake -S /src/emit-app -B /build/emit-app \
 # ---------------------------------------------------------------------------
 # Stage 4: runtime — minimal image with binary only
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS runtime
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS runtime
 
 # Re-declare so this stage can read the global ARG.
 ARG INSTALL_PERF=false

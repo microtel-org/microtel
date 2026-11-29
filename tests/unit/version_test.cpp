@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -151,6 +153,48 @@ TEST(VersionTest, SiteInstallSnippetPinsTheCurrentRelease)
     const std::string version{microtel::kVersionString};
     EXPECT_NE(site.find("GIT_TAG        v" + version + ")"), std::string::npos)
         << "site/index.html FetchContent snippet does not pin v" << version;
+}
+
+/// @p text lower-cased, for case-insensitive searches of prose.
+std::string Lowered(std::string text)
+{
+    std::ranges::transform(
+        text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+// docs/releasing.md §5 (landing page, part 3): nanopb left the leaf in v1.4.0
+// (ICP 0051), and the site went on quoting its flash figure in copy and in
+// both images. The site and the social card's source must not name it.
+TEST(VersionTest, SiteNamesNoRetiredLeafEncoder)
+{
+    for (const char* const path : {MICROTEL_SITE_PATH, MICROTEL_SITE_OG_SOURCE_PATH})
+    {
+        const std::string text = ReadSourceFile(path);
+        ASSERT_FALSE(text.empty()) << "cannot read " << path;
+        EXPECT_EQ(Lowered(text).find("nanopb"), std::string::npos) << path << " still names nanopb";
+    }
+}
+
+// docs/releasing.md §5 (landing page, part 4): og.png is rendered from og.html,
+// and the page's og:image:alt text describes it in words. Both name the leaf's
+// flash figure; they must name the same one.
+TEST(VersionTest, SocialCardAltTextMatchesItsSource)
+{
+    const std::string card = ReadSourceFile(MICROTEL_SITE_OG_SOURCE_PATH);
+    ASSERT_FALSE(card.empty()) << "cannot read " << MICROTEL_SITE_OG_SOURCE_PATH;
+    constexpr std::string_view kFigureEnd = " KB</text>";
+    const std::size_t end = card.find(kFigureEnd);
+    ASSERT_NE(end, std::string::npos) << "og.html has no \"<n> KB\" figure";
+    const std::size_t start = card.rfind('>', end);
+    ASSERT_NE(start, std::string::npos);
+    const std::string figure = card.substr(start + 1, end - start - 1) + " KB";
+
+    const std::string site = ReadSourceFile(MICROTEL_SITE_PATH);
+    ASSERT_FALSE(site.empty()) << "cannot read " << MICROTEL_SITE_PATH;
+    EXPECT_NE(site.find("og:image:alt\" content=\"microtel: " + figure + " flash"),
+              std::string::npos)
+        << "site/index.html's og:image:alt does not name the card's figure, " << figure;
 }
 
 }  // namespace

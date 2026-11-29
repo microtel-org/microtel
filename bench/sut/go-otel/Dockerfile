@@ -22,7 +22,7 @@ ARG INSTALL_PERF=false
 # ---------------------------------------------------------------------------
 # Stage 1: deps — download Go modules
 # ---------------------------------------------------------------------------
-FROM golang:1.24-bookworm AS deps
+FROM golang:1.24-bookworm@sha256:1a6d4452c65dea36aac2e2d606b01b4a029ec90cc1ae53890540ce6173ea77ac AS deps
 
 WORKDIR /build
 
@@ -51,7 +51,7 @@ RUN CGO_ENABLED=0 GOFLAGS='-mod=mod' \
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 ARG INSTALL_PERF=false
 

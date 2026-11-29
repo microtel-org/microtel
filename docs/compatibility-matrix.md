@@ -63,7 +63,7 @@ unsupported here**; v1.0 was gated on exactly that. This is that ledger.
 | A peer that hangs up under an in-flight write | Survivable: the export fails, the host process does not | `SIGPIPE` is suppressed per write — `MSG_NOSIGNAL` on plaintext sends, and a custom `BIO` carrying the same flag for TLS, covering `SSL_write` and the handshake writes inside `SSL_connect`. The host needs no `signal(SIGPIPE, SIG_IGN)` of its own, and microtel installs no handler and changes no process-wide disposition (`threading-model.md` §7.1). Evidence: `NoSignalIoTest` / `NoSignalBioTest` in `tests/unit/transport/nosignal_io_test.cpp`, plus the peer-reset tests in `tests/integration/transport/`. Issue #177. |
 | gzip request compression | Supported | conformance suites, both protocols |
 | Response decompression (`grpc-encoding` / `content-encoding: gzip`) | Supported, bounded by `max_decompressed_bytes` | `tests/unit/wire/grpc/`, `tests/unit/wire/http/`, `tests/fuzz/response_decompression_fuzz.cpp` |
-| HTTP/3 | Out of scope for v1 | v1.6 experiment per [roadmap](roadmap.md) §4 |
+| HTTP/3 | Out of scope for v1 | v1.7 experiment per [roadmap](roadmap.md) §4 |
 | Windows | Out of scope | a hard non-goal: [roadmap](roadmap.md) §8 and §12 |
 
 ---

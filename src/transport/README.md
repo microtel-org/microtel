@@ -12,7 +12,7 @@ requests on one keep-alive connection, plaintext or TLS (ALPN `http/1.1`),
 with the same reactor and connection setup. OTLP/HTTP gets a
 `FallbackTransport`, which starts on HTTP/2 and switches to HTTP/1.1 when a
 `Connect` finds the peer HTTP/1.1-only; gRPC gets a bare `Http2Transport`.
-It is also the seam where an HTTP/3 transport could drop in for v1.6+ without
+It is also the seam where an HTTP/3 transport could drop in for v1.7+ without
 changing `IWireCodec`.
 
 | File | Contents |
