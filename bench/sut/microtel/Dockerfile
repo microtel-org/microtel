@@ -25,7 +25,7 @@ ARG INSTALL_PERF=false
 # ---------------------------------------------------------------------------
 # Stage 1: deps — OS base and C dependencies
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS deps
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS deps
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -68,7 +68,7 @@ RUN cmake -S . -B build \
 # ---------------------------------------------------------------------------
 # Stage 3: runtime — minimal image containing only the binary
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS runtime
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS runtime
 
 # Re-declare so this stage can read the global ARG.
 ARG INSTALL_PERF=false

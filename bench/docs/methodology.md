@@ -46,6 +46,28 @@ as the delivery rate (received over emitted); nothing fails on them.
 Collector mode has higher span-count variance than blackhole mode due to
 Prometheus scrape timing and collector-internal batching.
 
+## Base images
+
+Every SUT and sink Dockerfile pins its base images by digest
+(`ubuntu:24.04@sha256:…`). The digest is the multi-arch index's, so amd64 and
+arm64 each still get their own image, both fixed. A floating tag let the OS and its libraries change
+between two snapshots with no code change and no record of it: the v1.4.0
+snapshot's otelcpp-http moved 13% for a reason it could not attribute
+([`docs/bench-results/README.md`](../../docs/bench-results/README.md)).
+
+`results.json` records each SUT's base images (`base_images`, read from its
+Dockerfile's `FROM` lines), and `results.md` lists them. `test_registry.py`
+fails if a SUT's base is not pinned by digest. To move to a newer base, update
+the tag and the digest together, in every Dockerfile that uses it, and say so
+in the next snapshot's README:
+
+```bash
+skopeo inspect --raw docker://docker.io/library/ubuntu:24.04 | sha256sum   # index digest
+```
+
+Apt packages installed on top are still unpinned. Record them with
+`dpkg-query -W` in each image, as `docs/bench-results/packages/` does.
+
 ## Run order and host noise
 
 The driver runs the SUTs one after another in registry order (the profile's

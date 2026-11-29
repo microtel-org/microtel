@@ -157,7 +157,11 @@ Against the v1.2.6 snapshot (2026-11-22), same host, same host state; medians:
   and 2026-11-29 is possible but unproven (for example libcurl, which only
   that SUT loads, is 8.5.0-2ubuntu10.16 now). [`packages/`](packages/) records
   every package version in each of this snapshot's four images, so the next
-  snapshot can tell.
+  snapshot can tell. Since this snapshot, every SUT Dockerfile pins its base image
+  by digest, and `results.json` records it per SUT (`base_images`). This
+  snapshot's images were built from `ubuntu:24.04` at index digest
+  `sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`,
+  the digest the Dockerfiles now pin; its `results.json` predates the field.
 
 **Harness changes since v1.2.6.** None changes what the Summary measures, but
 they are listed so a reader can tell a measurement change from a code change:

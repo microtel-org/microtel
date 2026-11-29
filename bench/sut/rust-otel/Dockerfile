@@ -23,7 +23,7 @@ ARG INSTALL_PERF=false
 # Stage 1: deps — build dependency crate graph with a stub binary
 # Cached as long as Cargo.toml (and Cargo.lock if present) are unchanged.
 # ---------------------------------------------------------------------------
-FROM rust:1.87-bookworm AS deps
+FROM rust:1.87-bookworm@sha256:251cec8da4689d180f124ef00024c2f83f79d9bf984e43c180a598119e326b84 AS deps
 
 WORKDIR /build
 
@@ -54,7 +54,7 @@ RUN cargo build --release
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 ARG INSTALL_PERF=false
 
