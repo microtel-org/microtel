@@ -47,7 +47,8 @@ target_compile_definitions(version_test PRIVATE
     MICROTEL_BENCH_RESULTS_DIR="${PROJECT_SOURCE_DIR}/docs/bench-results"
     MICROTEL_CONSUMER_FETCHCONTENT_PATH="${PROJECT_SOURCE_DIR}/tests/consumer_fetchcontent/CMakeLists.txt"
     MICROTEL_CONSUMER_CPM_PATH="${PROJECT_SOURCE_DIR}/tests/consumer_cpm/CMakeLists.txt"
-    MICROTEL_SITE_PATH="${PROJECT_SOURCE_DIR}/site/index.html")
+    MICROTEL_SITE_PATH="${PROJECT_SOURCE_DIR}/site/index.html"
+    MICROTEL_SITE_OG_SOURCE_PATH="${PROJECT_SOURCE_DIR}/site/assets/og.html")
 
 # M3 — Track A unit tests. Mirrors src/sdk/.
 add_subdirectory(sdk)
