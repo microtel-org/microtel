@@ -1,9 +1,9 @@
 # ICP 0050: Leaf metrics and logs — wire contract and concentrator ingest
 
-**Status:** Draft — 2026-11-27; revised 2026-11-29 for sign-off. Milestone "v1.5 — Adoption" ([ICP 0053](0053-control-plane-on-ice-v1.5-is-adoption.md)); issues #542, #543. Builds on [ICP 0049](0049-leaf-metrics-logs-scope-and-build-selection.md).
+**Status:** Accepted — signed off 2026-11-29 (Draft 2026-11-27). Milestone "v1.5 — Adoption" ([ICP 0053](0053-control-plane-on-ice-v1.5-is-adoption.md)); issues #542, #543. Builds on [ICP 0049](0049-leaf-metrics-logs-scope-and-build-selection.md).
 **Revised 2026-11-29**, after a review against v1.4.0:
 - Decision 2 now has the concentrator own every start time.
-- Decision 3 tells reordering apart from reboots.
+- Decision 3 tells reordering apart from reboots, and a delayed previous-boot payload from a reboot back.
 - Decision 6 names the internal changes leaf logs and metrics need: an `ILogRecordProcessor` overload and a composite metric producer.
 - Decision 7 gains the new counters.
 
@@ -51,16 +51,17 @@ Leaf metrics are sent cumulative since boot, with a start time the concentrator 
    - **No per-series state:** the cache is per leaf, bounded by `max_leaves`.
 3. **Sequence numbers: loss, reordering and reboots.** `microtel.leaf.seq` counts successful encodes per signal since boot, from 1. The concentrator keeps the highest accepted `seq` per (leaf, signal), with a reorder window of `W = 64` payloads.
    - **A reboot** is decided when any of these hold:
-     - a changed, non-zero `microtel.leaf.boot_id`. When the leaf sends one, it is the only trigger.
+     - a non-zero `microtel.leaf.boot_id` that differs from both the current one and the one it replaced. When the leaf sends one, it is the only trigger.
      - Without a `boot_id`: a second, non-duplicate `seq = 1` in the same boot.
      - Without a `boot_id`: a `seq` more than `W` below the highest.
      - Without a `boot_id`: an uptime more than 60 s below the highest seen.
    - **Within the window:** `seq ≤ highest` is a duplicate or a late payload, never a reboot.
      - Late metrics payloads are dropped, because their cumulative values are older.
-     - Late logs payloads are accepted once, tracked in a 64-bit window.
+     - Late logs payloads are accepted once, tracked in a `uint64_t` bitmask per (leaf, logs): fixed O(1) state.
      - Neither re-anchors anything.
+   - **A delayed payload from the previous boot is stale.** The concentrator keeps one `prev_boot_id` slot per leaf. A payload of any signal carrying `prev_boot_id` is not a reboot back: metrics and logs are dropped as `payloads_stale`, and traces are forwarded. Without the slot, one delayed datagram would flip the leaf between boots and re-anchor its start twice.
    - **Gaps** count `payloads_lost`.
-   - **A reboot is per leaf, not per signal.** It resets every signal's sequence state and the cached start, and a trace payload's `boot_id` change counts too.
+   - **A reboot is per leaf, not per signal.** It resets every signal's sequence state and the cached start, and a trace payload carrying a new `boot_id` counts too.
    - **Trace payloads do not carry `seq`**, so trace bytes are unchanged.
 4. **Wire contract version 2 for the new payloads.**
    - **What changes:** metrics and logs payloads carry `microtel.leaf.proto = 2` and `microtel.leaf.signal` (1 = metrics, 2 = logs), and `boot_id` whenever it is non-zero.

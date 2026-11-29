@@ -1,6 +1,6 @@
 # microtel Leaf Metrics and Logs Design
 
-**Status:** Draft — revised 2026-11-29 for sign-off (first draft 2026-11-27). No code until it is signed off.
+**Status:** Accepted — signed off 2026-11-29 (first draft 2026-11-27), with ICPs 0049 and 0050.
 **Issues:** #542 (metrics), #543 (logs); implementation #565–#570. Milestone "v1.5 — Adoption" (was "Leaf: metrics and logs (after v1.3)"; [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
 **ICPs:** [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md) (order, milestone, compile-time selection), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md) (wire contract, concentrator ingest).
 **Extends:** [`leaf-concentrator-design.md`](leaf-concentrator-design.md), the signed-off trace design. Section references below without a file name (§1.4, §1.7, §2.2, §3.4, §3.7, §3.8, §4.5, §5, §6.4, §7.2) are to that document.
@@ -491,10 +491,10 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 
 The concentrator keeps, in each leaf-table entry (§4.5):
 - a **boot epoch**: a counter that increments each time it decides the leaf rebooted;
-- the last `boot_id` seen;
+- the current `boot_id` and one `prev_boot_id` slot, the `boot_id` it replaced;
 - the highest uptime seen;
 - per signal (metrics, logs): the highest `seq` accepted and whether `seq = 1` has been seen this epoch;
-- for logs, a 64-bit window of recently accepted sequence numbers;
+- for logs, a `uint64_t` bitmask over the `W` sequence numbers below the highest: bit `i` is set when `highest − 1 − i` was accepted, and the mask shifts as the highest advances. Fixed O(1) state per leaf;
 - the cached metrics start (below).
 
 The reorder window is `W = 64` payloads, a constant.
@@ -503,12 +503,18 @@ The reorder window is `W = 64` payloads, a constant.
 
 | Trigger | When it applies |
 |---|---|
-| `microtel.leaf.boot_id` is present, non-zero, and differs from the cached one | always; the strongest signal, and when present the only one |
+| `microtel.leaf.boot_id` is present, non-zero, and differs from both the current one and `prev_boot_id` | always; the strongest signal, and when present the only one |
 | the payload's `seq` is 1, `seq = 1` was already accepted for this signal this epoch, and it is not an exact duplicate (same `encode_time`) | no `boot_id` |
 | `seq < highest − W` for this signal | no `boot_id`: the new boot's payload 1 was lost or late |
 | the uptime (`encode_time` in boot-relative mode, or concentrator-stamped with a clock) is more than 60 s below the highest seen | no `boot_id` |
 
-**A reboot is a property of the leaf, not of one signal.** It increments the epoch and resets every signal's sequence state and the cached start. It is counted once in `leaf_restarts`. A trace payload whose `boot_id` changes is a reboot too. The payload that triggered it is then handled as the first of the new epoch.
+**A reboot is a property of the leaf, not of one signal.** It increments the epoch and resets every signal's sequence state and the cached start. It is counted once in `leaf_restarts`. A trace payload carrying a new `boot_id` is a reboot too. The payload that triggered it is then handled as the first of the new epoch.
+
+**A delayed payload from the previous boot is stale, not a reboot.** A payload of any signal whose `boot_id` equals `prev_boot_id` arrived after the leaf had already moved to its new boot. It does not trigger a reboot back, and it changes no state:
+- **metrics and logs** are dropped and counted in `payloads_stale`. Metrics are older cumulative values; logs can no longer be checked against the previous boot's window, which was reset, so dropping them keeps "accepted once";
+- **traces** are forwarded as before, since they carry no sequence state.
+
+Only one previous boot is remembered. A payload from two boots back looks like a new boot, the case the slot does not cover; a leaf must also never reuse its previous boot's `boot_id`.
 
 **Otherwise, the payload's `seq` against the signal's highest:**
 
@@ -622,6 +628,7 @@ Together these switch each kind on alone and off alone, each signal off on its o
 - **envelope mismatch:** `IngestRequest::signal`, `microtel.leaf.signal` and the decoded request type disagreeing, in every combination, each `Malformed`. The new fuzz targets in PRs 4a and 6b mutate the signal key and the request type independently;
 - per-boot start caching: stable across 100 payloads in each time mode, re-mapped on each reboot trigger of §4.3, counted on eviction;
 - sequence handling: one lost payload counts one; duplicates and late payloads within `W` are handled as §4.3 says, and never re-anchor; a late logs payload is accepted once;
+- **boot flip-flop:** after a `boot_id` change, a delayed payload of each signal carrying the previous `boot_id` is stale (metrics and logs dropped, traces forwarded), and neither `leaf_restarts` nor the cached start moves;
 - a lost metrics payload is repaired by the next: the collector sees the right cumulative value;
 - the leaf metrics queue: one snapshot per leaf replaced by newer payloads, the pre-reboot snapshot kept, FIFO for full nodes, the cap and its counts, and the drain on every collection, `ForceFlush` and `Shutdown`;
 - logs share the log queue and its limits, each leaf's records exported under that leaf's Resource;
