@@ -71,10 +71,11 @@ The `microtel-preflight` tool is installed as
 | Feature | Default | CMake option | What it adds |
 |---|---|---|---|
 | `spdlog` | on | `MICROTEL_USE_SPDLOG=ON` | spdlog as a dependency, for the header-only spdlog log bridge (`microtel/adapters/spdlog_sink.hpp`). No installed archive references spdlog; link `spdlog::spdlog` yourself if you use the bridge. Turn it off with `"default-features": false` or `microtel[core]`. |
-| `leaf` | off | `MICROTEL_BUILD_LEAF=ON` | The experimental C leaf library (`microtel/leaf.h`), exported as `microtel::leaf`, with its renamed nanopb archives. |
+| `leaf` | off | `MICROTEL_BUILD_LEAF=ON` | The experimental C leaf library (`microtel/leaf.h`), exported as `microtel::leaf`. With the default `wire` backend it is the whole leaf closure, one archive with no third-party code. |
 | `concentrator` | off | `MICROTEL_WITH_CONCENTRATOR=ON` | The experimental `LeafReceiver`, so a `Provider` built with `SdkBuilder::WithLeafReceiver` can ingest leaf payloads. |
 
-The leaf's encoder backend is always nanopb, the default. vcpkg features must
+The leaf's encoder backend is always `wire`, the default (nanopb was removed in
+1.4.0, ICP 0051). vcpkg features must
 be additive, and the two backends exclude each other, so there is no `upb`
 backend feature. Build the leaf from source (`MICROTEL_LEAF_ENCODER=upb`) if
 you need it. A leaf for a microcontroller is normally cross-compiled on its
@@ -84,7 +85,7 @@ host build.
 ## Source pinning
 
 `portfile.cmake` downloads the release tag that matches the port's `version`
-(`REF "v${VERSION}"`), currently `v1.3.0`, and checks it against `SHA512`.
+(`REF "v${VERSION}"`), currently `v1.4.0`, and checks it against `SHA512`.
 `v1.2.1` is the first tag with the three build changes the port needs:
 `MICROTEL_USE_SYSTEM_DEPS`, `MICROTEL_WARNINGS_AS_ERRORS` and the
 `OpenSSL::Crypto` link. `docs/releasing.md` has the step for updating `version`
@@ -128,9 +129,9 @@ header check.
   installed, since they are source-only.
 - Static libraries only (`vcpkg_check_linkage(ONLY_STATIC_LIBRARY)`); microtel
   has no shared build. A dynamic triplet still gets static archives.
-- upb, utf8_range and nanopb stay vendored, with every global symbol renamed
-  `microtel_*`. vcpkg's `protobuf` and `utf8-range` ports depend on abseil,
-  and its `nanopb` port would drop the rename. See
+- upb and utf8_range stay vendored, with every global symbol renamed
+  `microtel_*`. vcpkg's `protobuf` and `utf8-range` ports depend on abseil.
+  See
   `docs/packaging-research.md` §4.
 
 ## Limits

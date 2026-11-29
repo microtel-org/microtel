@@ -4,7 +4,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO microtel-org/microtel
     REF "v${VERSION}"
-    SHA512 8753e648df8c078cfe7bb14bf7cfada082923d50b0456b88c415ecca72933a709524abdb1e8f5bf355c3f7c487d13800e9699fa10e3328c5a7cead8a6d7229f7
+    SHA512 8a605cf0a11d54268a9b4cee9c0b7e39c59bb6c0a3c63f6af7805b453aefaa4e8f642f4c7dfdb23adec9b6ad1c0967ad051ff69ad9689da1a999b23d75251930
     HEAD_REF master
 )
 
@@ -18,9 +18,9 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
 # nghttp2 is found through pkg-config, both here and by the installed config.
 vcpkg_find_acquire_program(PKGCONFIG)
 
-# upb, utf8_range and nanopb stay vendored: every global symbol is renamed
+# upb and utf8_range stay vendored: every global symbol is renamed
 # microtel_*, and vcpkg's protobuf/utf8-range ports would add abseil.
-# The leaf backend is pinned to nanopb (the default): backends are exclusive.
+# The leaf backend is pinned to wire (the default): backends are exclusive.
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
@@ -33,7 +33,7 @@ vcpkg_cmake_configure(
         -DMICROTEL_BUILD_FUZZ=OFF
         -DMICROTEL_BUILD_HEADER_CHECK=OFF
         -DMICROTEL_BUILD_OTELCPP_SHIM=OFF
-        -DMICROTEL_LEAF_ENCODER=nanopb
+        -DMICROTEL_LEAF_ENCODER=wire
         "-DPKG_CONFIG_EXECUTABLE=${PKGCONFIG}"
     MAYBE_UNUSED_VARIABLES
         MICROTEL_LEAF_ENCODER

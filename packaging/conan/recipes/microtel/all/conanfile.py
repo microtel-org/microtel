@@ -17,7 +17,8 @@ class MicrotelConan(ConanFile):
                    "logs (OTLP/HTTP and OTLP/gRPC) built on nghttp2, without the gRPC or "
                    "protobuf C++ libraries")
     # microtel, then vendored upb (BSD-3-Clause), utf8_range (MIT) and
-    # tl::expected (CC0-1.0). The leaf option adds nanopb (Zlib).
+    # tl::expected (CC0-1.0). Before 1.4.0 the leaf option also added nanopb
+    # (Zlib); from 1.4.0 the leaf is microtel's own code.
     license = ("Apache-2.0", "BSD-3-Clause", "MIT", "CC0-1.0")
     url = "https://github.com/conan-io/conan-center-index"
     homepage = "https://github.com/microtel-org/microtel"
@@ -38,6 +39,12 @@ class MicrotelConan(ConanFile):
     @property
     def _min_cppstd(self):
         return 20
+
+    @property
+    def _leaf_encoder(self):
+        # nanopb was removed in 1.4.0 (ICP 0051 Decision 7); wire writes the
+        # same bytes and needs no third-party archive.
+        return "nanopb" if Version(self.version) < "1.4.0" else "wire"
 
     @property
     def _compilers_minimum_version(self):
@@ -88,7 +95,7 @@ class MicrotelConan(ConanFile):
         tc.cache_variables["MICROTEL_BUILD_HEADER_CHECK"] = False
         tc.cache_variables["MICROTEL_BUILD_OTELCPP_SHIM"] = False
         tc.cache_variables["MICROTEL_BUILD_LEAF"] = bool(self.options.leaf)
-        tc.cache_variables["MICROTEL_LEAF_ENCODER"] = "nanopb"
+        tc.cache_variables["MICROTEL_LEAF_ENCODER"] = self._leaf_encoder
         tc.cache_variables["MICROTEL_WITH_CONCENTRATOR"] = bool(self.options.concentrator)
         tc.generate()
         CMakeDeps(self).generate()
@@ -139,12 +146,15 @@ class MicrotelConan(ConanFile):
             "upb_runtime": ["utf8_range"],
             "utf8_range": [],
         }
-        if self.options.leaf:
+        if self.options.leaf and self._leaf_encoder == "nanopb":
             libraries.update({
                 "leaf": ["nanopb_gen"],
                 "nanopb_gen": ["nanopb"],
                 "nanopb": [],
             })
+        elif self.options.leaf:
+            # A wire leaf is one archive with no dependencies.
+            libraries["leaf"] = []
         for name, requires in libraries.items():
             component = self.cpp_info.components[name]
             component.set_property("cmake_target_name", f"microtel::{name}")

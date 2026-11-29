@@ -7,7 +7,7 @@ built on nghttp2 and a vendored upb.
 
 | | |
 |---|---|
-| Recipe | `recipes-support/microtel/microtel_1.3.0.bb` (release v1.3.0) |
+| Recipe | `recipes-support/microtel/microtel_1.4.0.bb` (release v1.4.0) |
 | Depends on | `openembedded-core` only (`nghttp2`, `openssl`, `zlib`) |
 | Compatible with | scarthgap (5.0 LTS), styhead, walnascar, whinlatch |
 
@@ -52,12 +52,12 @@ PACKAGECONFIG:pn-microtel = "preflight leaf concentrator"
 | PACKAGECONFIG | Default | Effect |
 |---|---|---|
 | `preflight` | on | Install the `microtel-preflight` operator CLI in `microtel` |
-| `leaf` | off | Build the C11 leaf library (`microtel::leaf`, nanopb backend; adds Zlib to LICENSE) |
+| `leaf` | off | Build the C11 leaf library (`microtel::leaf`, `wire` backend) |
 | `concentrator` | off | Compile the concentrator's leaf receiver (experimental upstream) |
 
 ## Packaging notes
 
-- **No network at build time.** upb, utf8_range and nanopb are vendored in the
+- **No network at build time.** upb and utf8_range are vendored in the
   release tarball. microtel's CMake would download toml++ with FetchContent,
   so the recipe fetches the pinned toml++ v3.4.0 tarball in `do_fetch` instead
   and passes it in with `FETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS` and

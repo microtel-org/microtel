@@ -1,8 +1,8 @@
 # vcpkg overlay port for microtel. See README.md beside this file.
 #
 # Not a curated-registry port: microtel does not yet meet the registry's
-# six-month maturity rule, and it vendors upb, utf8_range and nanopb under
-# renamed symbols (docs/packaging-research.md §3.3 and §4).
+# six-month maturity rule, and it vendors upb and utf8_range under renamed
+# symbols (docs/packaging-research.md §3.3 and §4).
 
 # microtel installs static archives only (every library is hard-coded STATIC),
 # so a dynamic triplet still gets static archives.
@@ -24,7 +24,7 @@ else()
         OUT_SOURCE_PATH SOURCE_PATH
         REPO microtel-org/microtel
         REF "v${VERSION}"
-        SHA512 8753e648df8c078cfe7bb14bf7cfada082923d50b0456b88c415ecca72933a709524abdb1e8f5bf355c3f7c487d13800e9699fa10e3328c5a7cead8a6d7229f7
+        SHA512 8a605cf0a11d54268a9b4cee9c0b7e39c59bb6c0a3c63f6af7805b453aefaa4e8f642f4c7dfdb23adec9b6ad1c0967ad051ff69ad9689da1a999b23d75251930
         HEAD_REF master
     )
 endif()
@@ -46,8 +46,9 @@ vcpkg_find_acquire_program(PKGCONFIG)
 # library, so the installed package does not depend on it.
 # MICROTEL_WARNINGS_AS_ERRORS=OFF: a package build must not fail on a warning
 # that a newer compiler introduces.
-# The leaf's encoder backend is pinned to nanopb, its default; vcpkg features
-# must be additive, and the backends are mutually exclusive.
+# The leaf's encoder backend is pinned to wire, its default (nanopb was removed
+# in 1.4.0, ICP 0051); vcpkg features must be additive, and the backends are
+# mutually exclusive.
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
@@ -60,7 +61,7 @@ vcpkg_cmake_configure(
         -DMICROTEL_BUILD_FUZZ=OFF
         -DMICROTEL_BUILD_HEADER_CHECK=OFF
         -DMICROTEL_BUILD_OTELCPP_SHIM=OFF
-        -DMICROTEL_LEAF_ENCODER=nanopb
+        -DMICROTEL_LEAF_ENCODER=wire
         "-DPKG_CONFIG_EXECUTABLE=${PKGCONFIG}"
     MAYBE_UNUSED_VARIABLES
         MICROTEL_LEAF_ENCODER
