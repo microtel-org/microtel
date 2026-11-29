@@ -1,7 +1,7 @@
 # microtel Roadmap: From Exporter-First v1 to Full OpenTelemetry Coverage
 
 **Companion to:** the design documents indexed in [`docs/README.md`](README.md)
-**Status:** Draft v0.1. Implementation status updated 2026-10-27 against v1.2.4; release numbers per [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md), 2026-11-29.
+**Status:** Draft v0.1. Implementation status updated 2026-10-27 against v1.2.4; release numbers per [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md), 2026-11-29; the control plane deferred and v1.5 re-themed per [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md).
 **Scope:** Multi-year evolution from a traces-only exporter through full OTel SDK conformance and embedded deployments.
 
 ---
@@ -19,7 +19,7 @@ is tested, but carries no compatibility promise.
 | Theme | Status | What remains |
 |---|---|---|
 | Trace runtime + OTLP exporter | Done | None open. #271 and #223 are fixed, and v1.2.2 applies the sampler's attributes and trace state (#340) |
-| v1.1 Operational polish | Done, except the parts moved elsewhere | Python sugar (moved to M18); mTLS rotation (v1.5, #297) |
+| v1.1 Operational polish | Done, except the parts moved elsewhere | Python sugar (moved to M18); mTLS rotation (#297, deferred with the control plane) |
 | v1.1.1 Patch | Done | Per-key merge of table-valued settings (#257); retry for metric and log export (#222); backoff before the first retry (#311); interruptible retry backoff (#310); the resolved Resource logged at startup, escaped (#284, #315) |
 | v1.2 Logs | Done, supported | Logs cookbook (docs only) |
 | v1.2 Leaf / concentrator | Done, experimental (ICP 0031, ICP 0036) | Leaf programming and concentrator deployment guides; v2.0 stabilises the API |
@@ -28,10 +28,11 @@ is tested, but carries no compatibility promise.
 | v1.2.4 Patch | Done (#462) | Exponential histograms encoded (#447); metric data points carry time and start time ([ICP 0039](icps/0039-metric-start-timestamps.md), #449); observable sums report deltas under delta temporality (#453); span and link `trace_state` and flags encoded (#452); metrics conformance against the collector on both protocols, and a known-limitations section in the README (#459) |
 | v1.3 Metrics | Done, supported from v1.3 | Async-callback deadline: the export interval, capped by the caller's remaining time (#237, [ICP 0046](icps/0046-async-callback-deadline.md)); per-kind Delta/LowMemory presets (#455, [ICP 0045](icps/0045-temporality-selectors.md)); the meter scope's `schema_url` exported and part of the meter's identity (#456, [ICP 0048](icps/0048-meter-identity-includes-schema-url.md); tracer and logger scopes have none to export); Histogram instruments drop negative values, counted (#458, [ICP 0047](icps/0047-histogram-drops-negative-values.md)); collector conformance for the cardinality-overflow series (#302, done); exemplars not supported in v1.3, with capture off and no public option (#544, [ICP 0043](icps/0043-exemplar-capture-off-in-v1.3.md)) |
 | Metrics: additive features (after v1.3) | Not started | View aggregation override (#298); per-instrument or per-View temporality (#299); `Timer`/`Counter` sugar (#301); exemplar export (#454); OTel exemplar reservoirs and `OTEL_METRICS_EXEMPLAR_FILTER` (#300). Unnumbered: each ships in the next minor release after it is done |
-| Leaf: metrics and logs (after v1.3) | Design in review ([ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md), Draft) | Worked on straight after v1.3, metrics first, then logs ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md)): the shared-core split with every leaf signal selectable at compile time; leaf counter, up-down counter and gauge; histogram; concentrator metrics ingest; leaf logs; concentrator logs ingest (#542, #543; implementation #565–#570). Unnumbered: released as the next minor |
+| Leaf: metrics and logs (after v1.3) | Design in review ([ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md), Draft) | Worked on straight after v1.3, metrics first, then logs ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md)): the shared-core split with every leaf signal selectable at compile time; leaf counter, up-down counter and gauge; histogram; concentrator metrics ingest; leaf logs; concentrator logs ingest (#542, #543; implementation #565–#570). Released as v1.5 ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)) |
 | v1.4 Refactor and performance | Done, released as v1.4.0 ([ICP 0052](icps/0052-v1.4-is-the-refactor-release.md)) | None open. The `wire` leaf encoder is the default and nanopb is removed ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)); the gRPC send fan-out, ring-queue batch processors and a shared exporter base; saturated deadlines (#572). Measured in [`docs/bench-results/`](bench-results/README.md) |
-| v1.5 Control plane | Not started | Unix-socket server, `microtelctl`, threat model, operator guide (ICP 0024); mTLS rotation (#296, #297) |
-| Tier 3 otel-cpp shim | Done for all three signals, experimental | Beta gates in §10 (real-world app testing, frozen API, deprecation policy) |
+| v1.5 Adoption | Not started ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)) | Leaf metrics and logs (the row above, #542, #543); otel-cpp shim validated against real-world applications and the OpenTelemetry demo, its API gaps fixed, and a drop-in migration guide |
+| Control plane (deferred until deployment feedback) | On ice ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)) | Unix-socket server and `microtelctl` (#296), mTLS rotation (#297), threat model, operator guide. Reopens when a deployment asks for out-of-process administration; an ICP then picks the mechanism (local socket, file-watch reload or OpAMP). Runtime tuning is the four v1.1 `Provider` setters |
+| Tier 3 otel-cpp shim | Done for all three signals, experimental | Validation against real-world applications starts in v1.5; the beta promotion stays in v1.6, behind §10's gates (real-world app testing, frozen API, deprecation policy) |
 | v1.6 Conformance push | Not started | Custom samplers are reachable through `SamplerHandle` but not a documented extension point; histogram buckets can be set per instrument but not through Views |
 | v1.7 Performance & footprint | Partial | Static-archive install and `find_package` exist (ICP 0020); measured size targets and compile-time feature selection are proposed in ICP 0030; coroutines, pooling, HTTP/3 not started; the BSP ring buffer (#530) shipped in v1.4; also on the milestone: smaller `Http1Transport` (#521), transport header leak (#474), public transport stats (#515), shared-library support (#476) |
 | v2.x, v3.0 | Not started | v2.0 now stabilises the leaf and receiver APIs rather than introducing them |
@@ -128,13 +129,13 @@ Python bindings are **not** part of v1.0. They ship post-v1.0 as **M18**, coveri
 **Status:** done, shipped as v1.1.0. All five "ships when" gates are met. Python sugar moved to M18 with the rest of the Python bindings, and mTLS rotation has not been started.
 
 - **Sugar layer** (`microtel::sugar`): function-scoped spans via `std::source_location`, RAII scoped spans with inline attributes, traced-lambda helpers, exception recording, scoped timers (active once metrics arrive in v1.3), pre-bound `AttrKey` for hot paths. Python equivalents using decorators and context managers. See §5 below for full sugar evolution. *(C++ done, [ICP 0028](icps/0028-sugar-surface.md); scoped timers not started; Python not started, moved to M18.)*
-- **Hot reload via public setters.** Four thread-safe `Provider` setters — `SetBatchOptions`, `SetMetricInterval`, `SetSamplerRatio`, `SetLogLevel` — driven from whatever administrative surface the host application already has. Endpoint, protocol, TLS material, service.name, and resource attributes are explicitly **not** hot-reloadable in v1.1. The Unix-domain-socket server, its length-prefixed JSON wire, and the `microtelctl` client are deferred to **v1.5** ([ICP 0024](icps/0024-v1.1-rescope.md) moved them to v1.2, [ICP 0032](icps/0032-release-reorder-v1.1.1.md) to v1.4, [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md) to v1.5); see and `docs/control-plane-design.md`. *(Setters done, with a TSAN hammer test and a fuzz harness.)*
+- **Hot reload via public setters.** Four thread-safe `Provider` setters — `SetBatchOptions`, `SetMetricInterval`, `SetSamplerRatio`, `SetLogLevel` — driven from whatever administrative surface the host application already has. Endpoint, protocol, TLS material, service.name, and resource attributes are explicitly **not** hot-reloadable in v1.1. The Unix-domain-socket server, its length-prefixed JSON wire, and the `microtelctl` client are deferred until a deployment asks for them ([ICP 0024](icps/0024-v1.1-rescope.md) moved them to v1.2, [ICP 0032](icps/0032-release-reorder-v1.1.1.md) to v1.4, [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md) to v1.5, and [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md) off the numbered roadmap); see and `docs/control-plane-design.md`. *(Setters done, with a TSAN hammer test and a fuzz harness.)*
 - **W3C Baggage propagation.** Inject + extract. *(Done, [ICP 0025](icps/0025-propagation-core.md).)*
 - **Composable sampler chains.** `MakeChainSampler(ChainMode, ...)` with built-in rule-based combinators (`MakeAttributeRuleSampler`, `MakeSpanNameRuleSampler`, `MakeSpanKindRuleSampler`) over what a head sampler can see at `ShouldSample` time — sample-on-attribute, sample-on-name, sample-on-kind. **Not** sample-on-duration: the decision is made before the span runs, so duration-based selection is tail sampling and belongs in the collector. *(Done.)*
 - **Multi-profile within one process.** Named providers with independent endpoints, samplers, and Resources. *(Done: `WithProfileName` and `microtel::GetProvider(name)`, [ICP 0027](icps/0027-multi-profile-threading.md).)*
-- **Auth recipes, not built-in providers.** OAuth2 client credentials and AWS SigV4 ship as documented `AuthCallback` recipes — [`docs/auth-callback-recipes.md`](auth-callback-recipes.md) — over the shipped `WithAuthProvider` surface, with no code in the runtime. That document also records where the surface falls short of the claim: OAuth2 fits it; SigV4 needs per-request headers and a payload hash the callback never sees, so it signs at a sidecar until a per-request header hook exists. *(Recipes done.)* mTLS rotation likely v1.2 (more involved). *(Not started; now v1.5, #297.)*
+- **Auth recipes, not built-in providers.** OAuth2 client credentials and AWS SigV4 ship as documented `AuthCallback` recipes — [`docs/auth-callback-recipes.md`](auth-callback-recipes.md) — over the shipped `WithAuthProvider` surface, with no code in the runtime. That document also records where the surface falls short of the claim: OAuth2 fits it; SigV4 needs per-request headers and a payload hash the callback never sees, so it signs at a sidecar until a per-request header hook exists. *(Recipes done.)* mTLS rotation likely v1.2 (more involved). *(Not started; #297, deferred with the control plane.)*
 - **Resource detectors:** process (`process.pid`, `process.executable.name`, `process.executable.path`, `process.command`, `process.command_args`) and host (`host.name`, `host.id`). *(Done.)*
-- **`microtelctl` packaging — deferred to v1.5** with the socket server it drives: standalone Go binary in `.deb`/`.rpm`/`.tar.gz`, separate from the core runtime package — reconciles the v1.0 "single shared library + Python wheel" claim. *(Not started.)*
+- **`microtelctl` packaging — deferred** with the socket server it drives: standalone Go binary in `.deb`/`.rpm`/`.tar.gz`, separate from the core runtime package — reconciles the v1.0 "single shared library + Python wheel" claim. *(Not started.)*
 
 **Ships when:**
 
@@ -182,7 +183,7 @@ Python bindings are **not** part of v1.0. They ship post-v1.0 as **M18**, coveri
 
 **Theme:** Second signal lands.
 
-**Status:** done; metrics are supported from v1.3. Collector conformance tests landed in v1.2.4, over both protocols; the cardinality-overflow series followed in v1.3 (#302). Open issues are on the v1.3 milestone. v1.3 keeps the work that changes existing behaviour or fixes what is exported. Purely additive features (View aggregation override, per-instrument temporality, `Timer`/`Counter` sugar, exemplar export and reservoirs) moved to the unnumbered "Metrics: additive features (after v1.3)" milestone, so the compatibility promise doesn't wait for them. The control plane that ICP 0024 moved into this release is now its own release, v1.5 ([ICP 0032](icps/0032-release-reorder-v1.1.1.md), [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md)).
+**Status:** done; metrics are supported from v1.3. Collector conformance tests landed in v1.2.4, over both protocols; the cardinality-overflow series followed in v1.3 (#302). Open issues are on the v1.3 milestone. v1.3 keeps the work that changes existing behaviour or fixes what is exported. Purely additive features (View aggregation override, per-instrument temporality, `Timer`/`Counter` sugar, exemplar export and reservoirs) moved to the unnumbered "Metrics: additive features (after v1.3)" milestone, so the compatibility promise doesn't wait for them. The control plane that ICP 0024 moved into this release became its own release ([ICP 0032](icps/0032-release-reorder-v1.1.1.md), [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md)) and is now deferred until deployments ask for it ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
 
 **Prerequisite milestone (M11 from spec):** `docs/metrics-design.md` lands first, with reviewer sign-off. Covers the semantic decisions that v1.0 deliberately deferred: aggregation temporality (delta vs cumulative), cardinality limits, histogram bucket configuration, async-instrument callback semantics, reader/exporter interaction, views, exemplars roadmap. *(Done.)*
 
@@ -205,7 +206,7 @@ Then implementation:
 
 ### Leaf: metrics and logs (after v1.3)
 
-**Theme:** the leaf's second and third signals, with metrics first. An unnumbered milestone, worked on straight after v1.3 and released as the next minor once done ([ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md)); v1.4 shipped first, as the refactor and performance release, and the numbered themes after it moved back by one ([ICP 0052](icps/0052-v1.4-is-the-refactor-release.md)).
+**Theme:** the leaf's second and third signals, with metrics first, released as v1.5 ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)). It began as an unnumbered milestone, worked on straight after v1.3 and released as the next minor once done ([ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md)); v1.4 shipped first, as the refactor and performance release, and the numbered themes after it moved back by one ([ICP 0052](icps/0052-v1.4-is-the-refactor-release.md)).
 
 **Status:** design in review ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md), Draft). No code until it is signed off.
 
@@ -231,11 +232,29 @@ Then implementation:
 
 ---
 
-### v1.5 — Control Plane
+### v1.5 — Adoption: leaf metrics and logs, and a validated shim
 
-**Theme:** Out-of-process administration. Split out of the metrics release by [ICP 0032](icps/0032-release-reorder-v1.1.1.md), so metrics don't wait on it; moved from v1.4 by [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md).
+**Theme:** the two things most likely to bring users. microtel has no external production users yet, so v1.5 builds what makes it worth adopting rather than what operating it at scale would need ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
 
-**Status:** not started. Tracked in #296 and #297.
+**Status:** not started. Ships when leaf metrics and logs are done; shim fixes found by validation ship in whichever release follows them.
+
+- **Leaf metrics and logs** (#542, #543): the [section above](#leaf-metrics-and-logs-after-v13). Finalise [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) and ICPs 0049 and 0050 for sign-off, then build compile-time-selectable leaf metrics and logs on the `wire` and `upb` backends, and their concentrator ingest. Cortex-M devices get all three signals, which nothing in opentelemetry-cpp reaches.
+- **otel-cpp shim validation**, pulled forward from v1.6's Tier 3 beta work. Build open-source C++ applications and the OpenTelemetry demo's C++ service against the shim (`src/adapters/otelcpp/`); fix the API gaps they find, each a normal PR (with an ICP where a contract changes); publish a drop-in migration guide, expanding [`migration-from-otel-cpp.md`](migration-from-otel-cpp.md). It counts toward §10's "≥10 real-world applications" gate; the beta promotion itself stays in v1.6.
+- **Runtime tuning stays the four v1.1 `Provider` setters** (`SetBatchOptions`, `SetMetricInterval`, `SetSamplerRatio`, `SetLogLevel`, [ICP 0026](icps/0026-provider-setters.md)), driven from whatever admin surface the application already has. Nothing replaces them in v1.5.
+
+**Anti-goals in v1.5:** no control plane (below), no shim promotion to beta, still no Windows.
+
+---
+
+### Control plane — deferred until deployment feedback
+
+**Theme:** out-of-process administration. Split out of the metrics release by [ICP 0032](icps/0032-release-reorder-v1.1.1.md), numbered v1.5 by [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md), and taken off the numbered roadmap by [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md).
+
+**Status:** on ice. Tracked in #296 and #297, in the milestone "Control plane (deferred until deployment feedback)". `docs/control-plane-design.md` is the design on file; it is deferred, not cancelled.
+
+**What reopens it:** a deployment asks for administration from outside the process. Before any code, a short ICP picks the mechanism that deployment needs: the design's local Unix socket, file-watch reload of `microtel.toml`, or an OpAMP client. The threat model, the operator guide and `microtelctl` packaging go with the mechanism chosen. mTLS rotation (#297) can reopen on its own.
+
+What the design on file contains, if the socket is the mechanism chosen:
 
 - **Unix-domain-socket server** with the length-prefixed JSON wire from `docs/control-plane-design.md`, driving the four `Provider` setters that shipped in v1.1.
 - **`microtelctl`**, packaged as a standalone binary in `.deb`/`.rpm`/`.tar.gz`, separate from the core runtime package.
@@ -243,7 +262,7 @@ Then implementation:
 - **Control-plane operator guide.**
 - **mTLS client certificate rotation** (#297), which the v1.1 notes had pencilled in as "likely v1.2".
 
-**Anti-goals in v1.5:** no remote (network) control plane, no swapping the sampler *object* at runtime (Tier 4 in the design doc), still no Windows.
+**Anti-goals, when it resumes:** no remote (network) control plane unless the chosen mechanism is OpAMP, no swapping the sampler *object* at runtime (Tier 4 in the design doc), still no Windows.
 
 ---
 
@@ -253,7 +272,7 @@ Then implementation:
 
 **Status:** not started, apart from two pieces noted below.
 
-- **Compat shims to beta.** Tested against ≥10 representative real-world applications drawn from the OTel community demos and contributed adopters. Shim API surface frozen at OTel spec version X.Y. Documented deprecation policy.
+- **Compat shims to beta.** Tested against ≥10 representative real-world applications drawn from the OTel community demos and contributed adopters. *(The validation starts in v1.5, [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md); v1.6 promotes once §10's gates hold.)* Shim API surface frozen at OTel spec version X.Y. Documented deprecation policy.
 - **Auto-instrumentation for select libraries:** database clients (libpq, mysqlclient), HTTP clients (libcurl, cpp-httplib), gRPC clients via the standard interceptor mechanism. Each instrumentation is a separate package. Python auto-instrumentation follows the OTel-Python contrib pattern.
 - **Resource detectors expanded:** Kubernetes (downward API), AWS (EC2 IMDS, ECS task metadata, EKS), GCP (metadata server), Azure (IMDS).
 - **Span Processors as a public extension point.** Until v1.6, processors are internal-only. v1.6 publishes the `Processor` interface as stable, allowing third-party span processors (filtering, enrichment, fan-out). *(Not started: `ISpanProcessor` is internal.)*
@@ -402,7 +421,7 @@ The v1.0 footprint targets in [`docs/bench-spec.md`](bench-spec.md) §14.5 are s
 | v1.2 | + leaf (experimental): upb < 30 KB / nanopb < 15 KB flash targets (wire < 7,500 bytes replaces nanopb, ICP 0051) | + logs SDK, + concentrator ingest | leaf closure: upb or nanopb, plus libc (wire: libc only) |
 | v1.3 | unchanged | + metrics SDK | unchanged |
 | v1.4 | unchanged (leaf: `wire` default, nanopb removed) | unchanged | leaf closure: `wire` libc only, or upb plus libc |
-| v1.5 | + control plane (separate so) | unchanged | + ctl binary |
+| v1.5 | + leaf metrics and logs, each selected at compile time (a trace-only leaf unchanged) | unchanged | unchanged |
 | v1.6 | unchanged | + extension surface | + auto-instr packages (separate) |
 | v1.7 | refined | refined | + nghttp3 (optional) |
 | v2.0 | leaf API stable | unchanged | unchanged |
@@ -422,7 +441,8 @@ How the pitch to potential users evolves:
 - **v1.2:** *"…plus logs with built-in trace correlation, and a leaf library for embedded fleets, down to Cortex-M."* Adds: full-signal users currently running stock OTel-cpp and wanting the footprint reduction, and the constrained-device fleet audience the project's embedded positioning was always aimed at.
 - **v1.3:** *"…plus production-quality metrics with explicit cardinality control."* Adds: teams currently using the OTLP/HTTP exporter or Prometheus push gateway and wanting cleaner aggregation.
 - **v1.4:** *"…plus a faster gRPC export path and a smaller leaf."* Adds: nothing new to pitch; the existing audiences get better numbers.
-- **v1.5:** *"…plus out-of-process administration."* Adds: operators who manage many instrumented processes from outside them.
+- **v1.5:** *"…plus metrics and logs from the microcontroller, and an otel-cpp shim checked against real applications."* Adds: embedded fleets that want counters and logs from the device, and opentelemetry-cpp users who want to switch without rewriting call sites.
+- **When deployments ask for it:** *"…plus out-of-process administration."* Adds: operators who manage many instrumented processes from outside them.
 - **v1.6:** *"…plus auto-instrumentation for major libraries and a beta compat shim."* Adds: teams that want to migrate from stock OTel-cpp without code changes.
 - **v2.0:** *"…and the leaf API is stable."* Adds: fleet operators who need a compatibility promise before committing firmware to it.
 - **v3.0:** *"Full OpenTelemetry SDK, just smaller and faster."* The general pitch.
@@ -435,7 +455,7 @@ What we're explicitly **not** doing in each phase:
 
 | Phase | Not doing |
 |---|---|
-| v1.x core | Windows; full SDK conformance claim; a stable leaf API (experimental from v1.2); control plane (until v1.5); auto-instrumentation (until v1.6) |
+| v1.x core | Windows; full SDK conformance claim; a stable leaf API (experimental from v1.2); control plane (until a deployment asks for it); auto-instrumentation (until v1.6) |
 | v2.x | Full SDK conformance claim; profiles signal; formal RTOS integrations as core; leaf-side sampling; concentrator-side persistence beyond optional disk queue |
 | v3.0 | Nothing meaningful left as anti-goals — coverage is full |
 | All phases | Vendor-specific exporters (Datadog, New Relic, etc.) — collectors handle that; semantic-convention helper packages tied to specific OTel spec versions (we stay out of the semconv treadmill in core, may ship as separate optional package) |
@@ -465,7 +485,8 @@ The `bench/` directory evolves alongside the project:
 - **v1.2:** logs cookbook with bridge examples. *(Partial: `docs/logs-design.md` and the spdlog, glog and log4cxx adapter READMEs only.)*
 - **v1.2:** leaf programming guide, concentrator deployment guide, embedded examples. *(Moved from v2.0. Partial: `examples/leaf/README.md`, `leaf/README.md` and the design doc; no standalone guides.)*
 - **v1.3:** metrics design doc (M11 from v1 spec). *(Done.)*
-- **v1.5:** control plane operator guide, threat model. *(Not started.)*
+- **v1.5:** a drop-in migration guide validated against real applications; a leaf metrics and logs guide.
+- **With the control plane, when it resumes:** operator guide, threat model. *(Not started.)*
 - **v1.6:** conformance matrix, extension-author guide, auto-instrumentation cookbook.
 
 ### Community and governance
@@ -527,6 +548,7 @@ Brief notes on decisions whose rationale spans multiple releases and influences 
 | v1.3 keeps only metrics work that changes existing behaviour or fixes exported data; additive metrics features move to an unnumbered milestone | Milestone change, 2026-11-17 (no ICP: no release is renumbered) | v1.3 is the release that makes metrics supported. Additive features don't affect that promise, so they no longer hold it up. They ship in whichever minor release follows once each is done. Unrelated transport, packaging and docs issues left the v1.3 milestone for v1.6 and v1.2.7. Exemplars are declared unsupported in v1.3, with capture off by default (#544), rather than exported: export and reservoirs (#454, #300) move to the additive milestone. | v1.3 |
 | Leaf metrics before leaf logs, in an unnumbered milestone straight after v1.3; every leaf signal selectable at compile time | [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md) (Draft) | Reverses `leaf-concentrator-design.md` §1.3's logs-first order: IoT fleets mostly want counters and gauges, and free text fits poorly in a few hundred bytes of buffer. No release is renumbered. | the milestone after v1.3 |
 | The refactor and performance round ships as v1.4; the control plane, conformance push and performance themes move to v1.5, v1.6 and v1.7 | [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md) | The round removed nanopb and changed the leaf's default encoder, which needs a minor release, and minors ship in order. Amends ICP 0049's "v1.4 to v1.6 keep their numbers". The rows above keep the numbers they were decided under. | v1.4–v1.7 |
+| The control plane leaves the numbered roadmap until a deployment asks for it; v1.5 becomes "Adoption": leaf metrics and logs, and otel-cpp shim validation pulled forward from v1.6 | [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md) | microtel has no external production users. The control plane is the largest and most security-sensitive surface on the roadmap, and its mechanism (a local socket) was chosen before anyone deployed microtel; OpAMP or file-watch reload may fit better. The v1.1 `Provider` setters already cover in-process tuning. The leaf's third signal and a validated shim are what bring users. Earlier rows keep their numbers. | v1.5, the control plane |
 
 This log is appended to, never rewritten. When a decision is reversed, the original entry stays and a new entry records the reversal with rationale — the control-plane deferral is the first.
 
@@ -540,6 +562,7 @@ This log is appended to, never rewritten. When a decision is reversed, the origi
 4. **Windows support — ever?** Currently a hard non-goal. Could land in v3.x if there's real demand. The transport layer abstraction makes it possible; the work is in IOCP-based I/O and Windows packaging.
 5. **HTTP/3 graduation.** Experimental in v1.7. Could stabilize in v2.0 or stay experimental indefinitely depending on real-world signal.
 6. **HTTP/1.1 for plaintext OTLP/HTTP — worth it?** *Decided: yes, in v1.2.6* ([ICP 0042](icps/0042-http1-fallback-for-otlp-http.md)). v1.0 documented the gap instead: microtel was HTTP/2-only, so a plaintext `http://` endpoint was h2c with prior knowledge and could not reach an HTTP/1.1-only receiver, including the OpenTelemetry Collector's own plaintext `:4318`. OTLP/HTTP now tries h2c first and falls back to HTTP/1.1, serial, on one keep-alive connection; TLS offers ALPN `h2,http/1.1`. OTLP/gRPC never falls back. Throughput still needs h2 or gRPC. Issue #166.
+7. **Out-of-process administration: which mechanism, if any?** A local Unix socket (`docs/control-plane-design.md`), file-watch reload of `microtel.toml`, or an OpAMP client a fleet manager already speaks. Deferred until a deployment asks ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)); the first one that does decides, through an ICP.
 
 ---
 
