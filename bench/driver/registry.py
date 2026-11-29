@@ -89,6 +89,34 @@ def load(registry_path: Path) -> List[Sut]:
     return result
 
 
+def base_images(dockerfile: Path) -> List[str]:
+    """The external images a Dockerfile builds FROM, in order, each once.
+
+    A FROM that names an earlier stage is skipped, and so is a --platform
+    flag. The SUT Dockerfiles pin every one by digest, and results.json records
+    them per SUT. A missing file gives an empty list.
+    """
+    try:
+        text = Path(dockerfile).read_text()
+    except OSError:
+        return []
+    stages: set = set()
+    refs: List[str] = []
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].upper() != "FROM":
+            continue
+        args = [w for w in words[1:] if not w.startswith("--")]
+        if not args:
+            continue
+        ref = args[0]
+        if ref not in stages and ref not in refs:
+            refs.append(ref)
+        if len(args) >= 3 and args[1].upper() == "AS":
+            stages.add(args[2])
+    return refs
+
+
 def filter_b0(suts: List[Sut]) -> List[Sut]:
     """Return only B0-enabled SUTs."""
     return [s for s in suts if s.b0]

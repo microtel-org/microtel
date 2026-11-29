@@ -75,6 +75,7 @@ def build_results(
             "library_build_flags": sr["library_build_flags"],
             "image_tag":           sr["image_tag"],
             "image_id":            sr["image_id"],
+            "base_images":         list(sr.get("base_images") or []),
             "samples":             samples,
             "summary":             _summarize(samples),
             "cpu":                 sr.get("cpu"),
@@ -336,6 +337,17 @@ def _rate_rows(suts: list[dict]) -> list[str]:
     return ["| Spans/s, target → achieved | " + " | ".join(cell(s) for s in suts) + " |"]
 
 
+def _base_image_rows(suts: list[dict]) -> list[str]:
+    """The base images each SUT was built from, as pinned in its Dockerfile."""
+    with_bases = [s for s in suts if s.get("base_images")]
+    if not with_bases:
+        return []
+    rows = ["## Base images", "", "| SUT | Base images |", "|-----|-------------|"]
+    for s in with_bases:
+        rows.append(f"| {s['name']} | " + ", ".join(f"`{b}`" for b in s["base_images"]) + " |")
+    return rows + [""]
+
+
 def _render_md(doc: dict) -> str:
     lines = []
     env = doc.get("environment", {})
@@ -381,9 +393,9 @@ def _render_md(doc: dict) -> str:
         f"| Warmup spans | {profile.get('warmup_spans', '?')} |",
         f"| Sink | {profile.get('sink_mode', '?')} |",
         "",
-        "## Results",
-        "",
     ]
+    lines += _base_image_rows(doc.get("suts", []))
+    lines += ["## Results", ""]
 
     suts = doc.get("suts", [])
     if suts:
