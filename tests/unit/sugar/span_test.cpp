@@ -196,7 +196,7 @@ TEST(SugarTraced, LetsAnExceptionPropagateUnrecorded)
                  std::runtime_error);
 
     // The span was started, and nothing recorded the exception on it:
-    // catching is `mt::TryCatch`, roadmap §5 v1.4.
+    // catching is `mt::TryCatch`, roadmap §5 v1.6.
     ASSERT_EQ(tracer.starts.size(), 1U);
     EXPECT_EQ(tracer.starts[0].name, "boom");
     ASSERT_EQ(tracer.spans.size(), 1U);

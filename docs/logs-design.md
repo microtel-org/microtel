@@ -39,7 +39,7 @@ In scope for v1.3 (this doc decides all of these):
 
 Explicitly **out of scope** (anti-goals):
 
-- Log sampling / filtering beyond severity threshold (v1.4+).
+- Log sampling / filtering beyond severity threshold (not scheduled in the roadmap).
 - Log-to-metric or log-to-span derivation.
 - Persistence / backfill / disk buffering.
 - A second logs transport; logs share the one nghttp2 session.
