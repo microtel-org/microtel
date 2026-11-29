@@ -13,7 +13,7 @@ This is the one design pass for both new leaf signals. It decides *what* and *wh
 Recorded in ICP 0049, not re-decided here:
 
 - One design pass; **metrics are implemented and released first, then logs** (reverses §1.3).
-- A new unnumbered milestone, worked on straight after v1.3; v1.4 to v1.6 are not renumbered.
+- A new unnumbered milestone, worked on straight after v1.3 and released as the next minor once done. (v1.4 shipped first, as the refactor and performance release; [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md) moved the numbered themes after it back by one.)
 - Every signal, and every metric instrument kind, is selected at compile time by plain C defines; a disabled one has no API and is not linked; selecting nothing is a compile error; trace-only users see no change in API, bytes or footprint.
 
 ---
