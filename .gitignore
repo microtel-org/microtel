@@ -73,6 +73,12 @@ Testing/
 # Out-of-repo handoff artifacts (e.g. agent starting prompts)
 _handoff/
 
+# Local copy of the parity study's working directory. Its scripts and results
+# are tracked only on the bench/otelcpp-parity branch; ignoring the copy here
+# keeps it from being committed to master by accident.
+/bench/parity/
+/bench/parity.zip
+
 # Knowledge graph (generated; bootstrap with /graphify in Claude Code)
 graphify-out/
 bench/results/
