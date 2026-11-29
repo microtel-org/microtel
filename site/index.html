@@ -597,8 +597,8 @@ footer .brand{margin-right:4px}
       <h1>OpenTelemetry for C++, <em>without the passengers.</em></h1>
       <p class="lede">microtel speaks OTLP, over HTTP and gRPC, without linking gRPC, Abseil or libprotobuf. Same collectors, same backends, a fraction of the dependencies.</p>
       <div class="btns">
-        <a class="btn primary" href="#start">Get started</a>
-        <a class="btn ghost" href="https://github.com/microtel-org/microtel">View on GitHub</a>
+        <a class="btn primary" href="#start" data-goatcounter-click="cta-get-started" data-goatcounter-title="Get started (hero)">Get started</a>
+        <a class="btn ghost" href="https://github.com/microtel-org/microtel" data-goatcounter-click="cta-github" data-goatcounter-title="View on GitHub (hero)">View on GitHub</a>
       </div>
     </div>
     <div class="stats" role="list">
@@ -807,8 +807,7 @@ int main()
 {
     // Build() returns microtel::Expected&lt;std::shared_ptr&lt;Provider&gt;, ConfigError&gt;.
     auto built = microtel::SdkBuilder{}
-                     .WithEndpoint("http://localhost:4317")  // OTLP/gRPC, plaintext h2c
-                     .WithProtocol(microtel::Protocol::Grpc)
+                     .WithEndpoint("grpc://localhost:4317")  // OTLP/gRPC, plaintext h2c
                      .WithServiceName("checkout")
                      .WithServiceVersion("1.4.2")
                      .Build();
@@ -849,7 +848,7 @@ int main()
         <li><code>http://collector:4318</code><span>plaintext OTLP/HTTP. Tries h2c first and falls back to HTTP/1.1, which the stock Collector serves (since v1.2.6). HTTP/1.1 sends one request at a time; for throughput use gRPC or TLS.</span></li>
       </ul>
     </div>
-    <p><a href="https://github.com/microtel-org/microtel/blob/master/docs/migration-from-otel-cpp.md">Migrating from opentelemetry-cpp →</a></p>
+    <p><a href="https://github.com/microtel-org/microtel/blob/master/docs/migration-from-otel-cpp.md" data-goatcounter-click="cta-migrate-otelcpp" data-goatcounter-title="Migrating from opentelemetry-cpp">Migrating from opentelemetry-cpp →</a></p>
   </div>
 </section>
 
@@ -932,5 +931,9 @@ int main()
 })();
 </script>
 
-
+<!-- GoatCounter: cookie-free page and click counts, no banner needed. It
+     ignores localhost and file://. The three main calls to action carry
+     data-goatcounter-click so their clicks are counted. -->
+<script data-goatcounter="https://microtel.goatcounter.com/count"
+        async src="https://gc.zgo.at/count.js"></script>
 </body></html>

@@ -176,25 +176,83 @@ TEST(VersionTest, SiteNamesNoRetiredLeafEncoder)
     }
 }
 
+/// The leaf flash figure ("6.5 KB") on the social card's source, or empty.
+std::string SocialCardFigure()
+{
+    const std::string card = ReadSourceFile(MICROTEL_SITE_OG_SOURCE_PATH);
+    constexpr std::string_view kFigureEnd = " KB</text>";
+    const std::size_t end = card.find(kFigureEnd);
+    if (end == std::string::npos)
+    {
+        return {};
+    }
+    const std::size_t start = card.rfind('>', end);
+    if (start == std::string::npos)
+    {
+        return {};
+    }
+    return card.substr(start + 1, end - start - 1) + " KB";
+}
+
 // docs/releasing.md §5 (landing page, part 4): og.png is rendered from og.html,
 // and the page's og:image:alt text describes it in words. Both name the leaf's
 // flash figure; they must name the same one.
 TEST(VersionTest, SocialCardAltTextMatchesItsSource)
 {
-    const std::string card = ReadSourceFile(MICROTEL_SITE_OG_SOURCE_PATH);
-    ASSERT_FALSE(card.empty()) << "cannot read " << MICROTEL_SITE_OG_SOURCE_PATH;
-    constexpr std::string_view kFigureEnd = " KB</text>";
-    const std::size_t end = card.find(kFigureEnd);
-    ASSERT_NE(end, std::string::npos) << "og.html has no \"<n> KB\" figure";
-    const std::size_t start = card.rfind('>', end);
-    ASSERT_NE(start, std::string::npos);
-    const std::string figure = card.substr(start + 1, end - start - 1) + " KB";
+    const std::string figure = SocialCardFigure();
+    ASSERT_FALSE(figure.empty()) << MICROTEL_SITE_OG_SOURCE_PATH << " has no \"<n> KB\" figure";
 
     const std::string site = ReadSourceFile(MICROTEL_SITE_PATH);
     ASSERT_FALSE(site.empty()) << "cannot read " << MICROTEL_SITE_PATH;
     EXPECT_NE(site.find("og:image:alt\" content=\"microtel: " + figure + " flash"),
               std::string::npos)
         << "site/index.html's og:image:alt does not name the card's figure, " << figure;
+}
+
+// docs/releasing.md §5 (landing page, part 2): the page rounds the leaf's flash
+// to "~N KB" in the stats strip and the leaf section. v1.3.0 and v1.4.0 both
+// came close to shipping one of them stale; every one must be the card's.
+TEST(VersionTest, SiteLeafFlashFiguresMatchTheSocialCard)
+{
+    const std::string figure = SocialCardFigure();
+    ASSERT_FALSE(figure.empty()) << MICROTEL_SITE_OG_SOURCE_PATH << " has no \"<n> KB\" figure";
+    const std::string site = ReadSourceFile(MICROTEL_SITE_PATH);
+    ASSERT_FALSE(site.empty()) << "cannot read " << MICROTEL_SITE_PATH;
+
+    constexpr std::string_view kUnit = " KB";
+    int seen = 0;
+    for (std::size_t at = site.find('~'); at != std::string::npos; at = site.find('~', at + 1))
+    {
+        const std::size_t unit = site.find(kUnit, at);
+        const std::string number =
+            site.substr(at + 1, unit == std::string::npos ? 0 : unit - at - 1);
+        if (number.empty() || number.find_first_not_of("0123456789.") != std::string::npos)
+        {
+            continue;  // a "~" that does not start "~<number> KB"
+        }
+        ++seen;
+        EXPECT_EQ(number + std::string{kUnit}, figure)
+            << "site/index.html says ~" << number << " KB";
+    }
+    EXPECT_GT(seen, 0) << "site/index.html has no \"~<n> KB\" leaf figure";
+}
+
+// docs/releasing.md §5 (landing page, part 1): the Endpoints list says OTLP/gRPC
+// is grpc://…:4317. An http:// URL to 4317 speaks OTLP/HTTP unless the protocol
+// is also set, so a sample that uses one contradicts the list beside it.
+TEST(VersionTest, SiteGrpcEndpointsUseTheGrpcScheme)
+{
+    const std::string site = ReadSourceFile(MICROTEL_SITE_PATH);
+    ASSERT_FALSE(site.empty()) << "cannot read " << MICROTEL_SITE_PATH;
+    constexpr std::string_view kScheme = "http://";
+    for (std::size_t at = site.find(kScheme); at != std::string::npos;
+         at = site.find(kScheme, at + 1))
+    {
+        const std::size_t end = site.find_first_of(" \"'<)", at);
+        const std::string url = site.substr(at, end == std::string::npos ? 0 : end - at);
+        EXPECT_EQ(url.find(":4317"), std::string::npos)
+            << url << " on site/index.html: OTLP/gRPC is grpc://…:4317";
+    }
 }
 
 }  // namespace
