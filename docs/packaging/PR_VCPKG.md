@@ -36,7 +36,7 @@ release with the same options. Bump both at each release (`docs/releasing.md` §
    `microtel-org-microtel`: the directory, the `"name"` in `vcpkg.json`, and
    the PR title. The CMake package stays `microtel`.
 3. **Vendored code.** The guide says "do not use vendored dependencies".
-   microtel compiles in upb, utf8_range and (with `leaf`) nanopb, every global
+   microtel compiles in upb and utf8_range, every global
    symbol renamed `microtel_*`. The PR description below explains why.
    `docs/packaging-research.md` §4 has the long form. Be ready for a request to
    use the `tl-expected` port instead of the vendored header (§5 item 5
@@ -130,14 +130,14 @@ without linking gRPC, abseil or the protobuf C++ runtime.
   `leaf` (experimental C library, `microtel::leaf`), `concentrator`
   (experimental leaf receiver).
 
-**On vendored code.** upb, utf8_range and nanopb are vendored at pinned versions,
+**On vendored code.** upb and utf8_range are vendored at pinned versions,
 and every global symbol is prefixed `microtel_`. Upstream CI enforces the prefix
 (`ci/scripts/symbol-scan.sh`) on every install tree, so they cannot collide with
-a consumer's own protobuf/upb/nanopb. The packaged alternatives don't fit:
+a consumer's own protobuf or upb. The packaged alternatives don't fit:
 vcpkg's `protobuf` and `utf8-range` ports pull in abseil, which this library
 exists to avoid; upb has no ABI promise between its generated code and a
 different runtime version, so using `protobuf` would also mean running protoc
-at build time; and the `nanopb` port would drop the prefix. toml++ is not
+at build time. toml++ is not
 vendored: it comes from the `tomlplusplus` port and is compiled header-only into
 the library, so the installed package does not need libtomlplusplus.
 

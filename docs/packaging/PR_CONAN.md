@@ -50,7 +50,7 @@ The recipe in brief:
    `--build=missing`. Say so in the PR (`docs/packaging-research.md` §1).
 2. **Vendored code.** CCI asks for vendored dependencies to be unvendored
    "on a best effort basis", but says that when "upstream takes care to rename
-   symbols, it may be acceptable". upb, utf8_range and nanopb are renamed
+   symbols, it may be acceptable". upb and utf8_range are renamed
    `microtel_*` and checked by upstream CI. CCI has no `upb` or `utf8_range`
    recipe at all. CCI's `tl-expected` stops at 1.2.0 and microtel vendors
    1.3.1, so the vendored header stays.
@@ -117,10 +117,11 @@ applications that want OTLP export with a small dependency closure.
   pkg-config via `PkgConfigDeps`), zlib, tomlplusplus (header-only, compiled
   into the library; not visible to consumers).
 - Options: `leaf` (experimental C library, `microtel::leaf`), `concentrator`.
-- Vendored code: upb and utf8_range (protobuf v29.4) and, with `leaf`, nanopb,
-  each with every global symbol renamed `microtel_*`. Upstream CI enforces the
+- Vendored code: upb and utf8_range (protobuf v29.4), each with every global
+  symbol renamed `microtel_*`. From 1.4.0 the `leaf` option vendors nothing:
+  its `wire` encoder is microtel's own code (nanopb before 1.4.0). Upstream CI enforces the
   prefix on every install tree (`ci/scripts/symbol-scan.sh`), so it cannot
-  clash with a consumer's protobuf/upb/nanopb. Conan Center has no upb or
+  clash with a consumer's protobuf or upb. Conan Center has no upb or
   utf8_range recipe, and upb's generated code is tied to its runtime version.
 
 Tested locally with Conan 2.33.0, GCC 14, `compiler.cppstd=20`: default options

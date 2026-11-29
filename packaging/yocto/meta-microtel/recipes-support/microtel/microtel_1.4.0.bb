@@ -9,8 +9,8 @@ SECTION = "libs"
 
 # microtel itself is Apache-2.0. Vendored and absorbed into the static
 # archives: upb (BSD-3-Clause), utf8_range (MIT), tl-expected (CC0-1.0),
-# toml++ (MIT, header-only, compiled into libmicrotel_config.a). The nanopb
-# leaf backend (Zlib) is added by PACKAGECONFIG[leaf].
+# toml++ (MIT, header-only, compiled into libmicrotel_config.a). The leaf
+# (PACKAGECONFIG[leaf]) is microtel's own code: its wire backend vendors nothing.
 LICENSE = "Apache-2.0 & BSD-3-Clause & MIT & CC0-1.0"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=86d3f3a95c324c9479bd8986968f4327"
 
@@ -18,13 +18,13 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=86d3f3a95c324c9479bd8986968f4327"
 # FetchContent toml++ from GitHub at configure time; BitBake forbids network
 # access outside do_fetch, so it is fetched here and handed to FetchContent
 # through FETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS with FetchContent fully
-# disconnected. upb, utf8_range and nanopb are vendored in the tarball.
+# disconnected. upb and utf8_range are vendored in the tarball.
 SRC_URI = " \
     https://github.com/microtel-org/microtel/archive/refs/tags/v${PV}.tar.gz;downloadfilename=${BP}.tar.gz;name=microtel \
     https://github.com/marzer/tomlplusplus/archive/refs/tags/v${TOMLPP_PV}.tar.gz;downloadfilename=tomlplusplus-${TOMLPP_PV}.tar.gz;name=tomlplusplus;subdir=${BP}/_deps \
 "
 TOMLPP_PV = "3.4.0"
-SRC_URI[microtel.sha256sum] = "c9755c722f3a061eb2d173a7b24532a474df3dae72215486c97efb18ead1b54f"
+SRC_URI[microtel.sha256sum] = "5c181ed8c18b973df7fe734d5e7a238874d1d1e08d0b33c9b925c94ef45ee5bd"
 SRC_URI[tomlplusplus.sha256sum] = "8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155"
 
 
@@ -32,15 +32,14 @@ inherit cmake pkgconfig
 
 DEPENDS = "nghttp2 openssl zlib"
 
-# leaf          - the C11 leaf library (microtel::leaf, nanopb backend)
+# leaf          - the C11 leaf library (microtel::leaf, wire backend)
 # concentrator  - the leaf receiver in the C++ runtime (parses untrusted bytes;
 #                 experimental, off by default upstream)
 # preflight     - the microtel-preflight operator CLI in ${PN}
 PACKAGECONFIG ??= "preflight"
-PACKAGECONFIG[leaf] = "-DMICROTEL_BUILD_LEAF=ON -DMICROTEL_LEAF_ENCODER=nanopb,-DMICROTEL_BUILD_LEAF=OFF"
+PACKAGECONFIG[leaf] = "-DMICROTEL_BUILD_LEAF=ON -DMICROTEL_LEAF_ENCODER=wire,-DMICROTEL_BUILD_LEAF=OFF"
 PACKAGECONFIG[concentrator] = "-DMICROTEL_WITH_CONCENTRATOR=ON,-DMICROTEL_WITH_CONCENTRATOR=OFF"
 PACKAGECONFIG[preflight] = ",,"
-LICENSE:append = "${@bb.utils.contains('PACKAGECONFIG', 'leaf', ' & Zlib', '', d)}"
 
 EXTRA_OECMAKE = " \
     -DMICROTEL_BUILD_TESTS=OFF \
