@@ -307,32 +307,42 @@ still pinning v1.2.6 and calling metrics experimental, and v1.4.0 nearly
 shipped with nanopb-era leaf figures in both images. Audit all four parts in
 the release PR, against the snapshots §5 just refreshed:
 
-1. **Install and status.**
+1. **Install, packages and maturity labels.**
    - The FetchContent `GIT_TAG` (`version_test` holds it to the release).
    - The vcpkg and Conan tabs: they point at the in-repo port and recipe. If
-     a tab ever names a version, bump it with the packages (§4).
-   - The status table ("What's supported today"), the "Why" list and the FAQ:
-     every signal's and component's label must match the README's Status
-     table.
-2. **Headline numbers.** Each must be readable off this release's committed
-   snapshot. The site shows these:
+     a tab ever names a version, or the site gains a Yocto snippet, bump it
+     with the packages (§4).
+   - The code samples' endpoints follow the Endpoints list beside them: OTLP/gRPC
+     is `grpc://…:4317`, plaintext OTLP/HTTP is `http://…:4318` (`version_test`
+     fails on an `http://` URL to port 4317).
+   - The status table ("What's supported today"), the "Why" list and the
+     badges: every signal's and component's maturity label (supported,
+     experimental, not yet) must match the README's Status table.
+2. **Headline numbers and `<meta>` text.** The `<head>` tags are not visible
+   on the page but are what link previews show: `description`,
+   `og:title`, `og:description`, `og:image:alt` and the Twitter card. Today
+   only `og:image:alt` carries a figure; keep the descriptions free of numbers
+   that go stale, or add them here. Each figure on the page must be readable
+   off this release's committed snapshot. The site shows these:
 
    | Figure on the site | Source | v1.4.0 value |
    |---|---|---|
    | Span emit time, microtel against opentelemetry-cpp, OTLP/HTTP and OTLP/gRPC, and the ratio | [`bench-results/README.md`](bench-results/README.md) Summary | 214 / 716 ns (3.35×); 211 / 564 ns (2.67×) |
    | The chart bar widths (microtel ÷ opentelemetry-cpp) | the same | 29.89% |
    | Telemetry stack, shared base and totals, the ratio, and the library breakdown tree and its bar widths | [`sizes/library-sizes.md`](bench-results/sizes/library-sizes.md) | 1.3 / 13.5 MB (10.4×); 12.0 MB shared; 13.3 / 25.4 MB; upb 31 KB |
-   | Leaf flash, caller RAM and worst-case encode stack, Cortex-M4, `wire` | [`leaf-footprint.md`](bench-results/leaf-footprint.md) | 6,455 B (~6.5 KB); 512 B; 792 B static (~0.8 KB) |
+   | Leaf flash, caller RAM and worst-case encode stack, Cortex-M4, `wire` (the stats strip, the leaf section, `og:image:alt`) | [`leaf-footprint.md`](bench-results/leaf-footprint.md) | 6,455 B (~6.5 KB); 512 B; 792 B static (~0.8 KB) |
    | The fine print: versions, date and host state | `bench-results/README.md` | v1.4.0 against opentelemetry-cpp v1.30.0, 2026-11-29, boost off |
 
    Update the v1.4.0 column as you go: it is the record of what the last
    release checked. If the site gains a figure (flush time, throughput, log
-   emit time), add its row.
-3. **Architecture and dependency copy.** The "How" cards, the leaf section and
-   the FAQ must not name a removed dependency or a superseded default (the
-   leaf's nanopb encoder, retired in v1.4.0), and any release named for
-   planned work must match [`roadmap.md`](roadmap.md). `version_test` fails
-   if `site/` mentions nanopb.
+   emit time, the stripped-binary ratio), add its row. `version_test` holds
+   every "~N KB" leaf figure on the page to the social card's.
+3. **Architecture, dependency claims and the collapsed FAQ.** The "How" cards,
+   the leaf section and every FAQ answer (they are `<details>` and collapsed
+   by default, so open each one) must not name a removed dependency or a
+   superseded default (the leaf's nanopb encoder, retired in v1.4.0), and any
+   release named for planned work must match [`roadmap.md`](roadmap.md).
+   `version_test` fails if `site/` mentions nanopb.
 4. **Numbers baked into images.**
    - `site/assets/og.png`, the social card, is rendered from
      `site/assets/og.html` by `site/assets/render-og.sh` (headless Chrome, the
@@ -344,6 +354,11 @@ the release PR, against the snapshots §5 just refreshed:
      ("~3×" faster spans, "~9 KB" flash) by eye. As of v1.4.0 the flash figure
      is stale (the leaf is 6.5 KB on a Cortex-M4). Until it gets an in-repo
      source like the social card's, say so in the release PR.
+
+The page counts visits and three calls to action with GoatCounter (no
+cookies; it ignores localhost and `file://`). A call to action that is added
+or renamed keeps a `data-goatcounter-click` name, so its clicks stay
+comparable across releases.
 
 ## 6. Refresh the other two snapshots — their own PRs
 
