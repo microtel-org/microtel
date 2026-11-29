@@ -10,7 +10,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from driver.container import detect_engine, wait_tcp, wait_http
+from driver import container as container_mod
+from driver.container import Container, detect_engine, wait_tcp, wait_http
 
 
 def test_detect_engine_auto():
@@ -66,3 +67,27 @@ def test_wait_http_succeeds():
 def test_wait_http_times_out():
     with pytest.raises(TimeoutError):
         wait_http("http://127.0.0.1:19998/health", timeout=1.0, interval=0.2)
+
+
+def test_start_keeps_logs_out_of_journald(monkeypatch):
+    """#499: under podman's journald log driver, otelcpp's per-span drop
+    warnings exhaust journald's rate limit and the next SUT's ready line is
+    suppressed.  Containers must log to a file instead."""
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+
+    def fake_check_output(cmd, **kwargs):
+        calls.append(cmd)
+        return "0123456789abcdef\n"
+
+    monkeypatch.setattr(container_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(container_mod.subprocess, "check_output", fake_check_output)
+
+    Container("podman", "bench-sut-x").start("img")
+
+    run_cmd = next(c for c in calls if c[:2] == ["podman", "run"])
+    i = run_cmd.index("--log-driver")
+    assert run_cmd[i + 1] == "json-file"
+    assert i < run_cmd.index("img")
