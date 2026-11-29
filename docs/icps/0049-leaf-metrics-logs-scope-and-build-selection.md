@@ -1,9 +1,14 @@
 # ICP 0049: Leaf metrics and logs — order, milestone and compile-time signal selection
 
-**Status:** Draft — 2026-11-27. Milestone "Leaf: metrics and logs (after v1.3)"; issues #542, #543.
+**Status:** Draft — 2026-11-27; revised 2026-11-29 for sign-off. Milestone "v1.5 — Adoption" (was "Leaf: metrics and logs (after v1.3)"); issues #542, #543.
 **Note, 2026-11-28:** [ICP 0051](0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb, so this ICP now plans on the leaf's two backends, `wire` and `upb`. Its flash figures were set for nanopb and need re-estimating for `wire`; they are left as they are until then.
 **Note, 2026-11-29:** [ICP 0052](0052-v1.4-is-the-refactor-release.md) amends Decision 2. The refactor and performance round shipped as v1.4, and the control plane, conformance push and performance themes moved to v1.5, v1.6 and v1.7, so "v1.4 to v1.6 are not renumbered" no longer holds. This milestone still ships as the next minor once done.
 **Note, 2026-11-29 (later):** [ICP 0053](0053-control-plane-on-ice-v1.5-is-adoption.md) numbers this milestone v1.5: it is renamed "v1.5 — Adoption" and also carries the otel-cpp shim validation.
+**Revised 2026-11-29 for sign-off,** with the design ([`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md)) and [ICP 0050](0050-leaf-metrics-logs-wire-and-ingest.md). The decisions below are unchanged. The revision settles how they are carried out:
+- **Footprint:** the flash figures are re-estimated for `wire` (design §5). The trace-only gate is ≤ 6,700 bytes on Cortex-M0+, against v1.4.0's measured 6,629. The "< 15 KB nanopb" target in the motivation is now ICP 0051's 7,500-byte `wire` target, still trace-only.
+- **The "no change" promise of Decision 3 is checked against v1.4.0:** the golden vectors, the global symbols, the footprint and the static stack. Each signal gets its own internal batch type, so the trace encode's stack does not grow (design §1.4).
+- **The compile checks are a covering matrix,** 8 configurations × 2 backends, plus negative compile tests, not every combination of switches (design §6).
+- **Metrics and logs use append-only buffers** read through `memcpy`, so caller buffers still need no alignment, which ARMv6-M requires (design §1.2).
 **Affected interfaces / docs:**
 - `docs/leaf-concentrator-design.md` §1.3 (signal order reversed), §1.1 (the one-file-per-backend rule widened), Scope
 - `docs/leaf-metrics-logs-design.md` (new; the design pass this ICP and [ICP 0050](0050-leaf-metrics-logs-wire-and-ingest.md) rest on)
