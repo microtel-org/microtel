@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+  Source of site/assets/og.png, the site's social-card image (1200 x 630).
+  Edit the figures here, then run site/assets/render-og.sh to regenerate the
+  PNG. The figures must match the release's measurements: the leaf's flash
+  and caller RAM on a Cortex-M4 come from docs/bench-results/leaf-footprint.md
+  (the `wire` backend). docs/releasing.md §5 lists this file in the release
+  checklist.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>microtel social card</title>
+<style>
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  src: url(fonts/609fefae-d233-474e-b0fa-a4fa9b7d5a98.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 600;
+  src: url(fonts/c91f6ce5-33ca-49d3-a9c0-87df605f4c2f.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400 600;
+  src: url(fonts/7b382396-c8a2-4406-9720-3ba1c5c9a026.woff2) format('woff2');
+}
+html, body { margin: 0; padding: 0; background: #0f1419; }
+svg { display: block; }
+.mono { font-family: 'IBM Plex Mono', monospace; }
+.sans { font-family: 'IBM Plex Sans', sans-serif; }
+</style>
+</head>
+<body>
+<svg id="card" width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1200" height="630" fill="#0f1419"/>
+
+  <!-- The chip: a 400 x 400 body with nine pins on each side. -->
+  <g id="pins" fill="#3d4f63"></g>
+  <rect x="100" y="115" width="400" height="400" fill="#0f1419" stroke="#4e6279" stroke-width="3"/>
+  <circle cx="133.5" cy="148.5" r="9" fill="#4e6279"/>
+
+  <text class="mono" x="300" y="293" text-anchor="middle" font-size="92" font-weight="600" fill="#8be4b1">6.5 KB</text>
+  <text class="mono" x="300" y="343" text-anchor="middle" font-size="32" fill="#a5b4c3">flash</text>
+  <line x1="170" y1="380" x2="430" y2="380" stroke="#3c4e61" stroke-width="2"/>
+  <text class="mono" x="300" y="429" text-anchor="middle" font-size="32" fill="#ffffff">512 B RAM</text>
+  <text class="mono" x="300" y="472" text-anchor="middle" font-size="32" fill="#ffffff">no heap</text>
+
+  <!-- The right-hand column. -->
+  <text class="mono" x="589" y="165" font-size="30" font-weight="600" fill="#2eaf75">microtel</text>
+  <text class="sans" x="589" y="232" font-size="32" fill="#ebf4fd">OpenTelemetry for C++ that speaks</text>
+  <text class="sans" x="589" y="274" font-size="32" fill="#ebf4fd">OTLP/gRPC without linking gRPC.</text>
+  <text class="sans" x="589" y="360" font-size="54" font-weight="600" fill="#ffffff">Tiny device,</text>
+  <text class="sans" x="589" y="423" font-size="54" font-weight="600" fill="#90edb7">standard OTLP.</text>
+  <text class="mono" x="589" y="489" font-size="28" fill="#aab9c9">github.com/microtel-org/microtel</text>
+</svg>
+<script>
+  // Nine pins per side, 16 px wide on a 40 px pitch, 30 px out from the body.
+  const pins = document.getElementById('pins');
+  const ns = 'http://www.w3.org/2000/svg';
+  function pin(x, y, w, h) {
+    const r = document.createElementNS(ns, 'rect');
+    r.setAttribute('x', x); r.setAttribute('y', y);
+    r.setAttribute('width', w); r.setAttribute('height', h);
+    pins.appendChild(r);
+  }
+  for (let i = 0; i < 9; i++) {
+    const along = 132 + 40 * i;      // top and bottom: x of the pin's left edge
+    const down = 147 + 40 * i;       // left and right: y of the pin's top edge
+    pin(along, 85, 16, 30);          // top
+    pin(along, 515, 16, 30);         // bottom
+    pin(70, down, 30, 16);           // left
+    pin(500, down, 30, 16);          // right
+  }
+</script>
+</body>
+</html>

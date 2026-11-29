@@ -299,6 +299,52 @@ wire-byte accounting (#228).
 
 ---
 
+### The landing page (`site/`) — four parts, every release
+
+`site/index.html` repeats the release in more places than the README does,
+and two of its images have numbers baked in. v1.3.0 shipped with the site
+still pinning v1.2.6 and calling metrics experimental, and v1.4.0 nearly
+shipped with nanopb-era leaf figures in both images. Audit all four parts in
+the release PR, against the snapshots §5 just refreshed:
+
+1. **Install and status.**
+   - The FetchContent `GIT_TAG` (`version_test` holds it to the release).
+   - The vcpkg and Conan tabs: they point at the in-repo port and recipe. If
+     a tab ever names a version, bump it with the packages (§4).
+   - The status table ("What's supported today"), the "Why" list and the FAQ:
+     every signal's and component's label must match the README's Status
+     table.
+2. **Headline numbers.** Each must be readable off this release's committed
+   snapshot. The site shows these:
+
+   | Figure on the site | Source | v1.4.0 value |
+   |---|---|---|
+   | Span emit time, microtel against opentelemetry-cpp, OTLP/HTTP and OTLP/gRPC, and the ratio | [`bench-results/README.md`](bench-results/README.md) Summary | 214 / 716 ns (3.35×); 211 / 564 ns (2.67×) |
+   | The chart bar widths (microtel ÷ opentelemetry-cpp) | the same | 29.89% |
+   | Telemetry stack, shared base and totals, the ratio, and the library breakdown tree and its bar widths | [`sizes/library-sizes.md`](bench-results/sizes/library-sizes.md) | 1.3 / 13.5 MB (10.4×); 12.0 MB shared; 13.3 / 25.4 MB; upb 31 KB |
+   | Leaf flash, caller RAM and worst-case encode stack, Cortex-M4, `wire` | [`leaf-footprint.md`](bench-results/leaf-footprint.md) | 6,455 B (~6.5 KB); 512 B; 792 B static (~0.8 KB) |
+   | The fine print: versions, date and host state | `bench-results/README.md` | v1.4.0 against opentelemetry-cpp v1.30.0, 2026-11-29, boost off |
+
+   Update the v1.4.0 column as you go: it is the record of what the last
+   release checked. If the site gains a figure (flush time, throughput, log
+   emit time), add its row.
+3. **Architecture and dependency copy.** The "How" cards, the leaf section and
+   the FAQ must not name a removed dependency or a superseded default (the
+   leaf's nanopb encoder, retired in v1.4.0), and any release named for
+   planned work must match [`roadmap.md`](roadmap.md). `version_test` fails
+   if `site/` mentions nanopb.
+4. **Numbers baked into images.**
+   - `site/assets/og.png`, the social card, is rendered from
+     `site/assets/og.html` by `site/assets/render-og.sh` (headless Chrome, the
+     site's own fonts). Edit the figures in the HTML and re-render; never edit
+     the PNG. `version_test` holds the card's `og:image:alt` text to the flash
+     figure in `og.html`.
+   - `docs/assets/microtel-hero.png`, the README hero, has **no in-repo
+     source**: its typeface is not in the repository. Check its two figures
+     ("~3×" faster spans, "~9 KB" flash) by eye. As of v1.4.0 the flash figure
+     is stale (the leaf is 6.5 KB on a Cortex-M4). Until it gets an in-repo
+     source like the social card's, say so in the release PR.
+
 ## 6. Refresh the other two snapshots — their own PRs
 
 Two further committed files are point-in-time snapshots of generated output.
@@ -372,7 +418,8 @@ long-term-support window for a major line is in
 [ ] leaf/CMakeLists.txt  project(microtel_leaf VERSION …)
 [ ] README (Status, git clone, FetchContent GIT_TAG, CPM @version) and CONTRIBUTING.md
 [ ] tests/consumer_fetchcontent GIT_TAG and tests/consumer_cpm @version
-[ ] site/index.html FetchContent GIT_TAG, and its benchmark and leaf figures
+[ ] site/: install and status, headline numbers, architecture and dependency copy, baked-in image numbers (§5, landing page)
+[ ] site/assets/og.png re-rendered from og.html if a figure on it changed; microtel-hero.png checked by eye
 [ ] ci/scripts/version-drift-check.sh passes locally
 [ ] test-presence satisfied by a real test, not the [refactor] label
 [ ] COMPATIBILITY mode still right (major bumps only)
