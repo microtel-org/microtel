@@ -95,7 +95,13 @@ class Container:
         # still want `logs` to work.  stop() removes the container instead.
         subprocess.run([self._engine, "rm", "-f", self._name],
                        check=False, capture_output=True)
-        cmd = [self._engine, "run", "-d", "--name", self._name]
+        # File-backed logs (#499).  Podman's default journald driver shares one
+        # rate-limit bucket across every rootless container; otelcpp logs one
+        # warning per dropped span, which exhausts it and suppresses the next
+        # SUT's "ready" line.  json-file is Docker's default and podman's alias
+        # for k8s-file, so both engines accept it.
+        cmd = [self._engine, "run", "-d", "--name", self._name,
+               "--log-driver", "json-file"]
         for host_port, container_port in (ports or {}).items():
             cmd += ["-p", f"{host_port}:{container_port}"]
         for key, val in (env or {}).items():
