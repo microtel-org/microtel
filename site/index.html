@@ -602,9 +602,9 @@ footer .brand{margin-right:4px}
       </div>
     </div>
     <div class="stats" role="list">
-      <div class="stat" role="listitem"><b>1.3 MB</b><span>telemetry stack, about 11× smaller than the <span class="mono c-co">13.5 MB</span> for <span class="mono">opentelemetry-cpp</span> with its OTLP/gRPC exporter</span></div>
-      <div class="stat" role="listitem"><b>~3×</b><span>less time to create and end a span (<span class="mono">215 ns</span> vs <span class="mono">634 ns</span>, median)</span></div>
-      <div class="stat" role="listitem"><b>~9.3 KB</b><span>flash for the experimental C leaf on a Cortex-M4</span></div>
+      <div class="stat" role="listitem"><b>1.3 MB</b><span>telemetry stack, about 10× smaller than the <span class="mono c-co">13.5 MB</span> for <span class="mono">opentelemetry-cpp</span> with its OTLP/gRPC exporter</span></div>
+      <div class="stat" role="listitem"><b>~3×</b><span>less time to create and end a span (<span class="mono">214 ns</span> vs <span class="mono">716 ns</span> over OTLP/HTTP, median)</span></div>
+      <div class="stat" role="listitem"><b>~6.5 KB</b><span>flash for the experimental C leaf on a Cortex-M4</span></div>
     </div>
     <p class="small">Measured on one machine with our published harness. Method and raw data in the repo.</p>
   </div>
@@ -621,7 +621,7 @@ footer .brand{margin-right:4px}
         <li><strong>OTLP/HTTP and OTLP/gRPC</strong> over one HTTP/2 transport (<span class="mono">nghttp2</span>).</li>
         <li><strong>No gRPC, Abseil or protobuf-cpp.</strong> A CI check fails any change that would bring them back.</li>
         <li><strong>Works with what you already run.</strong> Any OTLP collector or backend.</li>
-        <li><strong>Traces and logs supported.</strong> Metrics are available and experimental until v1.3.</li>
+        <li><strong>Traces, metrics and logs supported.</strong> Metrics since v1.3, without exemplars.</li>
       </ul>
     </div>
 
@@ -678,34 +678,34 @@ footer .brand{margin-right:4px}
   <div class="wrap">
     <div class="head"><h2>Measured, published, reproducible.</h2></div>
     <div class="charts">
-      <figure class="chart" role="img" aria-label="Time to create and end a span, median, OTLP/HTTP, same harness. opentelemetry-cpp 634 nanoseconds, microtel 215 nanoseconds: about 3 times less time per span. Over OTLP/gRPC: 588 versus 210 nanoseconds, 2.8 times.">
+      <figure class="chart" role="img" aria-label="Time to create and end a span, median, OTLP/HTTP, same harness. opentelemetry-cpp 716 nanoseconds, microtel 214 nanoseconds: about 3 times less time per span. Over OTLP/gRPC: 564 versus 211 nanoseconds, 2.7 times.">
         <h3>Time to create and end a span <small>median, OTLP/HTTP, same harness</small></h3>
         <div class="lane" aria-hidden="true">
-          <div class="lane-h"><span>opentelemetry-cpp</span><span class="tot c-co">634 ns</span></div>
+          <div class="lane-h"><span>opentelemetry-cpp</span><span class="tot c-co">716 ns</span></div>
           <div class="track"><div class="seg co" style="width:100%"></div></div>
         </div>
         <div class="lane" aria-hidden="true">
           <div class="lane-h"><span>microtel</span></div>
-          <div class="track"><div class="seg g" style="width:33.91%"></div><span class="after">215 ns</span></div>
+          <div class="track"><div class="seg g" style="width:29.89%"></div><span class="after">214 ns</span></div>
         </div>
         <div class="big" aria-hidden="true"><b>~3×</b><span>less time per span</span></div>
-        <p class="small" aria-hidden="true">over OTLP/gRPC: <span class="mono">588</span> vs <span class="mono">210 ns</span>, <span class="mono">2.8×</span></p>
+        <p class="small" aria-hidden="true">over OTLP/gRPC: <span class="mono">564</span> vs <span class="mono">211 ns</span>, <span class="mono">2.7×</span></p>
       </figure>
-      <figure class="chart" role="img" aria-label="What you deploy, stripped, Ubuntu 24.04 packages, on one scale. opentelemetry-cpp with OTLP/gRPC exporter: 12.0 MB shared plus 13.5 MB, 25.4 MB total. microtel: 12.0 MB shared plus 1.3 MB, 13.2 MB total. Shared base: OpenSSL, zlib, C/C++ runtime, the same files in both.">
+      <figure class="chart" role="img" aria-label="What you deploy, stripped, Ubuntu 24.04 packages, on one scale. opentelemetry-cpp with OTLP/gRPC exporter: 12.0 MB shared plus 13.5 MB, 25.4 MB total. microtel: 12.0 MB shared plus 1.3 MB, 13.3 MB total. Shared base: OpenSSL, zlib, C/C++ runtime, the same files in both.">
         <h3>What you deploy <small>stripped, Ubuntu 24.04 packages</small></h3>
         <div class="lane" aria-hidden="true">
           <div class="lane-h"><span>opentelemetry-cpp + OTLP/gRPC exporter</span><span class="tot c-co">25.4 MB total</span></div>
           <div class="track"><div class="seg sl" style="width:47.08%">12.0 MB shared</div><div class="seg co" style="width:52.92%">+13.5 MB</div></div>
         </div>
         <div class="lane" aria-hidden="true">
-          <div class="lane-h"><span>microtel</span><span class="tot c-g">13.2 MB total</span></div>
-          <div class="track"><div class="seg sl" style="width:47.08%">12.0 MB shared</div><div class="seg g" style="width:4.96%;padding:0"></div><span class="after">+1.3 MB</span></div>
+          <div class="lane-h"><span>microtel</span><span class="tot c-g">13.3 MB total</span></div>
+          <div class="track"><div class="seg sl" style="width:47.08%">12.0 MB shared</div><div class="seg g" style="width:5.10%;padding:0"></div><span class="after">+1.3 MB</span></div>
         </div>
         <p class="small" aria-hidden="true">Shared base: OpenSSL, zlib, C/C++ runtime (the same files in both)</p>
       </figure>
     </div>
     <div class="numbers-fine">
-      <p class="fine">Ryzen 5 5600G, one host, each SDK exporting to a local blackhole sink over a container network. microtel v1.2.6 against opentelemetry-cpp v1.30.0, measured 2026-11-22. A microbenchmark of span cost is not an end-to-end overhead test; at moderate request rates most tracing cost is in the export path. The method, raw results and size breakdown are in <code>docs/bench-results/</code>.</p>
+      <p class="fine">Ryzen 5 5600G, one host, each SDK exporting to a local blackhole sink over a container network. microtel v1.4.0 against opentelemetry-cpp v1.30.0, measured 2026-11-29 with CPU frequency boost off. A microbenchmark of span cost is not an end-to-end overhead test; at moderate request rates most tracing cost is in the export path. The method, raw results and size breakdown are in <code>docs/bench-results/</code>.</p>
       <p><a href="https://github.com/microtel-org/microtel/tree/HEAD/docs/bench-results">Read the benchmark method →</a></p>
     </div>
   </div>
@@ -718,10 +718,10 @@ footer .brand{margin-right:4px}
       <span class="badge">Experimental · traces only</span>
       <p>A C11 "leaf" builds spans in memory your firmware provides and encodes them as standard OTLP. Your code moves the bytes over whatever link the device already has: UART, CAN, BLE, UDP, MQTT. On a gateway, microtel's LeafReceiver ingests them, adds a per-device resource, corrects clocks, and exports one OTLP stream to your collector.</p>
       <div class="mcu-stats">
-        <div><b>~9.3 KB</b><span>flash (Cortex-M4, -Os, nanopb encoder)</span></div>
+        <div><b>~6.5 KB</b><span>flash (Cortex-M4, -Os, wire encoder)</span></div>
         <div><b>512 B</b><span>caller-owned RAM in a minimal probe</span></div>
         <div><b>No heap</b><span>&nbsp;</span></div>
-        <div><b>Stack</b><span>not included (about 3.4 KB worst case)</span></div>
+        <div><b>Stack</b><span>not included (about 0.8 KB worst case)</span></div>
       </div>
     </div>
     <figure class="fan" style="margin:0" role="img" aria-label="Fan-in diagram. Green is microtel, slate is your code. Five microcontrollers each run the microtel leaf. Your code carries the OTLP bytes over UART, CAN, BLE, UDP or MQTT to your receiver on a gateway. Your receiver hands OTLP bytes to microtel LeafReceiver, which ingests them, adds a resource and fixes clocks, then exports one OTLP stream to the OpenTelemetry Collector and on to any OTLP backend. microtel does not implement the device links.">
@@ -774,7 +774,7 @@ footer .brand{margin-right:4px}
 <pre id="c-fc"><code>include(FetchContent)
 FetchContent_Declare(microtel
   GIT_REPOSITORY https://github.com/microtel-org/microtel.git
-  GIT_TAG        v1.2.6)
+  GIT_TAG        v1.4.0)
 FetchContent_MakeAvailable(microtel)
 target_link_libraries(my_app PRIVATE microtel::microtel)</code></pre>
       </div>
@@ -861,7 +861,7 @@ int main()
       <tbody>
         <tr><th scope="row">Traces</th><td><span class="st ok">Supported</span></td></tr>
         <tr><th scope="row">Logs</th><td><span class="st ok">Supported (spdlog, glog and log4cxx bridges)</span></td></tr>
-        <tr><th scope="row">Metrics</th><td><span class="st exp">Experimental until v1.3</span></td></tr>
+        <tr><th scope="row">Metrics</th><td><span class="st ok">Supported since v1.3; exemplars are not supported</span></td></tr>
         <tr><th scope="row">OTLP/gRPC</th><td><span class="st ok">Supported</span></td></tr>
         <tr><th scope="row">OTLP/HTTP over TLS</th><td><span class="st ok">Supported</span></td></tr>
         <tr><th scope="row">Plaintext OTLP/HTTP</th><td><span class="st ok">Supported since v1.2.6; HTTP/1.1 receivers are served one request at a time</span></td></tr>
@@ -872,7 +872,7 @@ int main()
       </tbody>
     </table>
     <div class="key small" aria-label="Status key"><span class="st ok">supported</span><span class="st lim">limited</span><span class="st exp">experimental</span><span class="st">not yet</span></div>
-    <p class="fine" style="margin-top:24px"><strong style="color:var(--t3)">Known limitations:</strong> exemplars are captured but not exported; the Delta and LowMemory presets apply delta to up-down counters (fix planned for v1.3). Full list in the README.</p>
+    <p class="fine" style="margin-top:24px"><strong style="color:var(--t3)">Known limitations:</strong> metric exemplars are not supported (not captured or exported). Full list in the README.</p>
   </div>
 </section>
 

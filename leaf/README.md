@@ -174,12 +174,11 @@ bytes ²:
 ¹ ARMv6-M (Cortex-M0 / M0+) needs an `__atomic_compare_exchange_4`, which
 newlib lacks, for upb's arena; see the footprint results.
 
-² Measured 2026-11-28 with the CI toolchains (`arm-none-eabi-gcc` 13.2.1,
-`aarch64-linux-gnu-gcc` 13.3.0). nanopb, the default through v1.3, measured
-the same day: 9,430 / 9,190 / 16,018 bytes of flash, encode stack 3,552 on
-Cortex-M0+, where wire's is 808. The release figures in
-[`leaf-footprint.md`](../docs/bench-results/leaf-footprint.md) are v1.3.0's
-until the v1.4.0 release refreshes them.
+² Measured with the CI toolchains (`arm-none-eabi-gcc` 13.2.1,
+`aarch64-linux-gnu-gcc` 13.3.0); the v1.4.0 release figures are in
+[`leaf-footprint.md`](../docs/bench-results/leaf-footprint.md). nanopb, the
+default through v1.3, measured 2026-11-28: 9,430 / 9,190 / 16,018 bytes of
+flash, encode stack 3,552 on Cortex-M0+, where wire's is 808.
 
 ## Footprint
 

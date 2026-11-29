@@ -1,17 +1,17 @@
 sections,vmsize,filesize
-.text,817440,817440
-.eh_frame,87888,87888
-.rela.dyn,48144,48144
-.rodata,40920,40920
-.gcc_except_table,36208,36208
-.data.rel.ro,15591,18152
-.eh_frame_hdr,16568,16568
+.text,832448,832448
+.eh_frame,91064,91064
+.rela.dyn,49848,49848
+.rodata,41432,41432
+.gcc_except_table,37480,37480
+.data.rel.ro,16295,18952
+.eh_frame_hdr,17008,17008
 .dynstr,8154,8154
 .dynsym,6888,6888
+[Unmapped],0,6099
 .rela.plt,5808,5808
-[Unmapped],0,4435
 .plt,3888,3888
-.tbss,2585,0
+.tbss,2681,0
 [ELF Section Headers],0,2048
 .got.plt,1960,1960
 .data,1000,996

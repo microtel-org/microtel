@@ -2,23 +2,23 @@
  "microtel": {
   "binary": {
    "buckets": {
-    "microtel": 794014,
+    "microtel": 814127,
     "toml++": 55949,
-    "upb": 32683,
+    "upb": 31194,
     "emit-app": 33137,
-    "unattributed": 187313
+    "unattributed": 193265
    },
    "sections": {
-    "[section .rela.dyn]": 47928,
-    "[section .rodata]": 40838,
-    "[section .gcc_except_table]": 36208,
+    "[section .rela.dyn]": 49632,
+    "[section .rodata]": 41350,
+    "[section .gcc_except_table]": 37480,
     "[section .text]": 7255,
-    "[section .data.rel.ro]": 17808,
+    "[section .data.rel.ro]": 18608,
     "[section .dynstr]": 7606,
     "[section .dynsym]": 6287,
+    "[Unmapped]": 6100,
     "[section .rela.plt]": 5808,
     "[section .eh_frame]": 956,
-    "[Unmapped]": 4436,
     "[section .plt]": 3888,
     "[section .tbss]": 0,
     "[ELF Section Headers]": 2048,
@@ -60,11 +60,11 @@
     "[LOAD #5 [RW]]": 0
    },
    "stdcxx_inlined": {
-    "microtel": 559060,
+    "microtel": 562248,
     "emit-app": 22285
    },
    "unknown_cu": {},
-   "bloaty_total": 1103096
+   "bloaty_total": 1127672
   },
   "shared": {
    "zlib": {
@@ -100,34 +100,34 @@
  "otelcpp-grpc": {
   "binary": {
    "buckets": {
-    "opentelemetry-cpp": 911022,
-    "emit-app": 48682,
+    "opentelemetry-cpp": 911008,
+    "emit-app": 50600,
     "header-inlined third-party": 8149,
-    "unattributed": 164931
+    "unattributed": 163027
    },
    "sections": {
     "[section .rela.dyn]": 47136,
-    "[section .rodata]": 44304,
-    "[section .gcc_except_table]": 20226,
+    "[section .rodata]": 44528,
+    "[section .gcc_except_table]": 20234,
     "[section .data.rel.ro]": 15784,
-    "[section .dynstr]": 14165,
-    "[Unmapped]": 5438,
-    "[section .rela.plt]": 4920,
-    "[section .plt]": 3296,
+    "[section .dynstr]": 14291,
+    "[section .rela.plt]": 4992,
+    "[section .plt]": 3344,
+    "[Unmapped]": 3030,
     "[section .data]": 2264,
     "[ELF Section Headers]": 2048,
-    "[section .got.plt]": 1664,
+    "[section .got.plt]": 1688,
     "[section .dynamic]": 1472,
     "[section .bss]": 0,
-    "[section .gnu.version]": 536,
-    "[section .gnu.version_r]": 528,
+    "[section .gnu.version_r]": 544,
+    "[section .gnu.version]": 542,
     "[section .shstrtab]": 303,
     "[section .text]": 293,
     "[section .eh_frame]": 196,
     "[section .got]": 112,
     "[section .comment]": 84,
-    "[LOAD #5 [RW]]": 40,
     "[section .tbss]": 0,
+    "[LOAD #5 [RW]]": 16,
     "[section .eh_frame_hdr]": 28,
     "[section .init]": 27,
     "[section .init_array]": 24,
@@ -135,12 +135,12 @@
     "[section .fini]": 13,
     "[section .fini_array]": 8,
     "[section .plt.got]": 8,
-    "[LOAD #2 [R]]": 1
+    "[LOAD #2 [R]]": 5
    },
    "upb_in_sections": {},
    "stdcxx_inlined": {
     "opentelemetry-cpp": 536925,
-    "emit-app": 25095
+    "emit-app": 25654
    },
    "unknown_cu": {},
    "bloaty_total": 1132784

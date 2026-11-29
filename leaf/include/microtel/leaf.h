@@ -53,7 +53,7 @@ extern "C"
  *  archive mismatch.
  *  @{ */
 #define MICROTEL_LEAF_VERSION_MAJOR 1u
-#define MICROTEL_LEAF_VERSION_MINOR 3u
+#define MICROTEL_LEAF_VERSION_MINOR 4u
 #define MICROTEL_LEAF_VERSION_PATCH 0u
 /** @} */
 

@@ -34,7 +34,8 @@ target_include_directories(log_sink_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # kVersionString against kVersionMajor/Minor/Patch (both in the public
 # include/microtel/version.hpp), and against the release named in README.md and
-# CONTRIBUTING.md, and the tag the FetchContent and CPM consumer projects pin.
+# CONTRIBUTING.md, and the tag the FetchContent and CPM consumer projects and
+# the project site's install snippet pin.
 # Header-only.
 microtel_add_test(
     NAME    version_test
@@ -45,7 +46,8 @@ target_compile_definitions(version_test PRIVATE
     MICROTEL_SECURITY_PATH="${PROJECT_SOURCE_DIR}/.github/SECURITY.md"
     MICROTEL_BENCH_RESULTS_DIR="${PROJECT_SOURCE_DIR}/docs/bench-results"
     MICROTEL_CONSUMER_FETCHCONTENT_PATH="${PROJECT_SOURCE_DIR}/tests/consumer_fetchcontent/CMakeLists.txt"
-    MICROTEL_CONSUMER_CPM_PATH="${PROJECT_SOURCE_DIR}/tests/consumer_cpm/CMakeLists.txt")
+    MICROTEL_CONSUMER_CPM_PATH="${PROJECT_SOURCE_DIR}/tests/consumer_cpm/CMakeLists.txt"
+    MICROTEL_SITE_PATH="${PROJECT_SOURCE_DIR}/site/index.html")
 
 # M3 — Track A unit tests. Mirrors src/sdk/.
 add_subdirectory(sdk)

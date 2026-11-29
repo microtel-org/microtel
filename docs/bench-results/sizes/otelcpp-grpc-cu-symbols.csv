@@ -365,14 +365,14 @@ compileunits,symbols,vmsize,filesize
 [section .rela.dyn],std::cerr@GLIBCXX_3.4,24,24
 [section .rela.dyn],std::cout@GLIBCXX_3.4,24,24
 [section .rela.dyn],std::out_of_range@GLIBCXX_3.4,24,24
-[section .rodata],[section .rodata],25656,25656
+[section .rodata],[section .rodata],25761,25761
 [section .rodata],std::_Sp_counted_ptr_inplace<>,1820,1820
 [section .rodata],std::_Sp_counted_ptr<>,1756,1756
 [section .rodata],std::_Sp_counted_deleter<>,1479,1479
 [section .rodata],opentelemetry::v1::nostd::shared_ptr<>::shared_ptr_wrapper,1453,1453
 [section .rodata],std::default_delete<>,851,851
+[section .rodata],std::thread::_State_impl<>,653,653
 [section .rodata],opentelemetry::v1::common::KeyValueIterableView<>,546,546
-[section .rodata],std::thread::_State_impl<>,534,534
 [section .rodata],opentelemetry::v1::common::detail::kHexDigitValues,512,512
 [section .rodata],opentelemetry::v1::trace::SpanContextKeyValueIterableView<>,473,473
 [section .rodata],opentelemetry::v1::sdk::instrumentationscope::ScopeConfigurator<>::Builder::Build()::{lambda()#2},449,449
@@ -915,7 +915,7 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,opentelemetry::v1::sdk::metrics::SyncMetricStorage::RecordLong()::attr,64,0
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,opentelemetry::v1::sdk::metrics::SyncMetricStorage::RecordDouble()::attr,56,0
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,opentelemetry::v1::sdk::metrics::HistogramAggregationConfig::DefaultBoundaries()::boundaries,8,0
-[section .gcc_except_table],,20226,20226
+[section .gcc_except_table],,20234,20234
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,opentelemetry::v1::sdk::metrics::MeterContext::Shutdown(),3682,3682
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,opentelemetry::v1::sdk::metrics::MeterContext::RemoveMeter(),2834,2834
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,opentelemetry::v1::sdk::metrics::MeterContext::ForceFlush(),2302,2302
@@ -1215,7 +1215,7 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,opentelemetry::v1::nostd::shared_ptr<>::shared_ptr_wrapper::Get(),88,88
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,std::_Sp_counted_ptr<>::_M_destroy(),88,88
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,std::_Sp_counted_ptr<>::_M_get_deleter(),88,88
-[section .dynstr],[section .dynstr],12495,12495
+[section .dynstr],[section .dynstr],12621,12621
 [section .dynstr],std::__cxx11::basic_istringstream<>@GLIBCXX_3.4.21,128,128
 [section .dynstr],std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,126,126
 [section .dynstr],std::_Sp_counted_base<>,112,112
@@ -1283,6 +1283,26 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,opentelemetry::v1::sdk::trace::Recordable::operator ?::SpanData*(),44,44
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,opentelemetry::v1::sdk::metrics::Meter::ValidateInstrument()::instrument_validator,8,0
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,opentelemetry::v1::sdk::trace::MultiRecordable::GetRecordable()::empty,8,0
+/src/emit-app/src/control_socket.cpp,bench::RunControlLoop(),6468,6468
+/src/emit-app/src/control_socket.cpp,bench::SerializeRunResult[abi:cxx11](),1228,1228
+/src/emit-app/src/control_socket.cpp,bench::(anonymous namespace)::ExtractUint64Field(),972,972
+/src/emit-app/src/control_socket.cpp,std::vector<>::_M_realloc_insert<>(),628,628
+/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_mutate(),479,479
+/src/emit-app/src/control_socket.cpp,std::__str_concat<>(),428,428
+/src/emit-app/src/control_socket.cpp,std::stop_token::_Stop_state_t::_M_request_stop(),404,404
+/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_replace(),401,401
+/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_assign(),366,366
+/src/emit-app/src/control_socket.cpp,std::jthread::jthread<>(),332,332
+/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::reserve(),312,312
+/src/emit-app/src/control_socket.cpp,std::operator+<>(),312,312
+/src/emit-app/src/control_socket.cpp,bench::(anonymous namespace)::WorkerThread(),276,276
+/src/emit-app/src/control_socket.cpp,bench::Pacer::Wait(),232,232
+/src/emit-app/src/control_socket.cpp,std::jthread::~jthread(),172,172
+/src/emit-app/src/control_socket.cpp,std::vector<>::~vector(),148,148
+/src/emit-app/src/control_socket.cpp,std::thread::_State_impl<>::_M_run(),104,104
+/src/emit-app/src/control_socket.cpp,std::stop_source::~stop_source(),96,96
+/src/emit-app/src/control_socket.cpp,std::thread::_State_impl<>::~_State_impl(),72,72
+/src/emit-app/src/control_socket.cpp,std::thread::_M_thread_deps_never_run(),56,56
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,opentelemetry::v1::sdk::metrics::AdaptingIntegerArray::EnlargeToFit(),5572,5572
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,opentelemetry::v1::sdk::metrics::AdaptingCircularBufferCounter::Downscale(),1314,1314
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,opentelemetry::v1::sdk::metrics::AdaptingCircularBufferCounter::Increment(),1094,1094
@@ -1326,60 +1346,47 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,opentelemetry::v1::sdk::metrics::MetricReader::SetMetricProducer(),76,76
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,opentelemetry::v1::sdk::metrics::MetricReader::IsShutdown(),44,44
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,opentelemetry::v1::sdk::metrics::MetricReader::OnInitialized(),44,44
-/src/emit-app/src/control_socket.cpp,bench::RunControlLoop(),5212,5212
-/src/emit-app/src/control_socket.cpp,bench::SerializeRunResult[abi:cxx11](),1068,1068
-/src/emit-app/src/control_socket.cpp,bench::(anonymous namespace)::ExtractUint64Field(),972,972
-/src/emit-app/src/control_socket.cpp,std::vector<>::_M_realloc_insert<>(),572,572
-/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_mutate(),479,479
-/src/emit-app/src/control_socket.cpp,std::__str_concat<>(),428,428
-/src/emit-app/src/control_socket.cpp,std::stop_token::_Stop_state_t::_M_request_stop(),404,404
-/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_replace(),401,401
-/src/emit-app/src/control_socket.cpp,bench::(anonymous namespace)::WorkerThread(),380,380
-/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::_M_assign(),366,366
-/src/emit-app/src/control_socket.cpp,std::__cxx11::basic_string<>::reserve(),312,312
-/src/emit-app/src/control_socket.cpp,std::operator+<>(),312,312
-/src/emit-app/src/control_socket.cpp,std::jthread::jthread<>(),300,300
-/src/emit-app/src/control_socket.cpp,std::jthread::~jthread(),172,172
-/src/emit-app/src/control_socket.cpp,std::vector<>::~vector(),148,148
-/src/emit-app/src/control_socket.cpp,std::stop_source::~stop_source(),96,96
-/src/emit-app/src/control_socket.cpp,std::thread::_State_impl<>::_M_run(),88,88
-/src/emit-app/src/control_socket.cpp,std::thread::_State_impl<>::~_State_impl(),72,72
-/src/emit-app/src/control_socket.cpp,std::thread::_M_thread_deps_never_run(),56,56
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::v1::sdk::resource::OTELResourceDetector::Detect(),6275,6275
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynsym],1654,1654
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynstr],1092,1092
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynsym],1726,1726
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynstr],763,763
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,absl::otel_v1::variant_internal::VariantCoreAccess::Replace<>(),644,644
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__detail::_Map_base<>::operator[](),636,636
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::v1::sdk::resource::OTELResourceDetector::~OTELResourceDetector(),88,88
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::v1::sdk::resource::ResourceDetector::Create(),72,72
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Mutex_base<>,48,48
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>,48,48
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_istringstream<>@GLIBCXX_3.4.21,48,48
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>,35,35
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::bad_weak_ptr@GLIBCXX_3.4.15,30,30
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,48,48
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_ifstream<>@GLIBCXX_3.4,48,48
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::bad_weak_ptr@GLIBCXX_3.4.15,44,44
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,__libc_single_threaded@GLIBC_2.32,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,google::protobuf::internal::fixed_address_empty_string[abi:cxx11],24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::logs::v1::ExportLogsServiceRequest,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::logs::v1::ExportLogsServiceResponse,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::logs::v1::_ExportLogsServiceResponse_default_instance_,24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceRequest,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::metrics::v1::_ExportMetricsServiceResponse_default_instance_,24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::trace::v1::ExportTraceServiceRequest,24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::trace::v1::ExportTraceServiceResponse,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::trace::v1::_ExportTraceServiceResponse_default_instance_,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>::_M_destroy(),24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>::_M_release(),24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>::_M_release_last_use_cold(),24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_ptr<>::_M_dispose(),24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_make_shared_tag::_S_ti()::__tag,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_string<>::_M_assign(),24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_string<>::_M_mutate(),24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_string<>::_M_replace(),24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_string<>::reserve(),24,24
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_ifstream<>@GLIBCXX_3.4,24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_stringbuf<>@GLIBCXX_3.4.21,24,24
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_filebuf<>@GLIBCXX_3.4,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_ios<>@GLIBCXX_3.4,24,24
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_streambuf<>@GLIBCXX_3.4,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::cerr@GLIBCXX_3.4,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::cout@GLIBCXX_3.4,24,24
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::vector<>::_M_realloc_insert<>(),24,24
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_make_shared_tag,22,22
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_make_shared_tag::_S_ti()::__tag,17,17
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceResponse,16,16
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_counted_base<>::_M_release_last_use_cold(),14,14
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,10,10
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_filebuf<>@GLIBCXX_3.4,4,4
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::_Sp_make_shared_tag,19,19
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::out_of_range@GLIBCXX_3.4,10,10
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,std::basic_streambuf<>@GLIBCXX_3.4,6,6
 /src/opentelemetry-cpp/sdk/src/logs/logger.cc,opentelemetry::v1::sdk::logs::Logger::EnabledImplementation(),3884,3884
 /src/opentelemetry-cpp/sdk/src/logs/logger.cc,opentelemetry::v1::sdk::logs::Logger::CreateLogRecord(),2430,2430
 /src/opentelemetry-cpp/sdk/src/logs/logger.cc,opentelemetry::v1::sdk::logs::(anonymous namespace)::IsAllowedByTraceBasedFiltering(),1070,1070
@@ -1521,7 +1528,6 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_log_record_exporter_options.cc,std::_Rb_tree<>::_M_erase(),1172,1172
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_log_record_exporter_options.cc,opentelemetry::v1::exporter::otlp::OtlpGrpcLogRecordExporterOptions::~OtlpGrpcLogRecordExporterOptions(),1064,1064
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc,opentelemetry::v1::exporter::otlp::OtlpRecordableUtils::PopulateRequest(),6052,6052
-[Unmapped],,0,5438
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,std::__detail::_Hashtable_alloc<>::_M_allocate_node<>(),2172,2172
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,opentelemetry::v1::sdk::logs::LoggerContext::SetLoggerConfigurator(),1808,1808
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,opentelemetry::v1::sdk::logs::LoggerContext::LoggerContext(),976,976
@@ -1550,7 +1556,7 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,opentelemetry::v1::exporter::otlp::OtlpLogRecordable::SetResource(),44,44
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,opentelemetry::v1::exporter::otlp::OtlpLogRecordable::SetTimestamp(),44,44
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,opentelemetry::v1::exporter::otlp::OtlpLogRecordable::SetTraceFlags(),44,44
-[section .rela.plt],,4920,4920
+[section .rela.plt],,4992,4992
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,opentelemetry::v1::sdk::metrics::(anonymous namespace)::GetLastValuePointData(),2185,2185
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,opentelemetry::v1::sdk::metrics::DoubleLastValueAggregation::Diff(),396,396
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,opentelemetry::v1::sdk::metrics::LongLastValueAggregation::Merge(),396,396
@@ -1605,12 +1611,13 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,_GLOBAL__sub_I__ZN13opentelemetry2v13sdk4logs23MultiLogRecordProcessorC2EOSt6vectorISt10unique_ptrINS2_18LogRecordProcessorESt14default_deleteIS6_EESaIS9_EE,44,44
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,opentelemetry::v1::sdk::logs::MultiLogRecordProcessor::ForceFlush(),44,44
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,opentelemetry::v1::sdk::logs::MultiLogRecordProcessor::Shutdown(),44,44
-[section .plt],,3296,3296
+[section .plt],,3344,3344
 /src/emit-app/src/main.cpp,main,2652,2652
 /src/emit-app/src/main.cpp,(anonymous namespace)::EnvOr[abi:cxx11](),248,248
 /src/emit-app/src/main.cpp,std::__cxx11::basic_string<>::basic_string<>(),208,208
 /src/emit-app/src/main.cpp,bench::BackendOptions::~BackendOptions(),148,148
 /src/emit-app/src/main.cpp,__clang_call_terminate,8,8
+[Unmapped],,0,3030
 /src/opentelemetry-cpp/sdk/src/common/random.cc,opentelemetry::v1::sdk::common::(anonymous namespace)::TlsRandomNumberGenerator::Seed(),883,883
 /src/opentelemetry-cpp/sdk/src/common/random.cc,std::vector<>::_M_realloc_insert<>(),558,558
 /src/opentelemetry-cpp/sdk/src/common/random.cc,opentelemetry::v1::sdk::common::Random::GenerateRandomBuffer(),500,500
@@ -1635,7 +1642,7 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc,opentelemetry::v1::sdk::logs::ReadableLogRecord::GetDefaultInstrumentationScope()::default_scope,16,0
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc,_start,8,8
 [ELF Section Headers],,0,2048
-[section .got.plt],,1664,1664
+[section .got.plt],,1688,1688
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,opentelemetry::v1::sdk::metrics::ObservableInstrument::ObservableInstrument(),960,960
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,opentelemetry::v1::sdk::metrics::ObservableInstrument::~ObservableInstrument(),456,456
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,opentelemetry::v1::sdk::metrics::ObservableInstrument::AddCallback(),76,76
@@ -1701,31 +1708,21 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::Default(),160,160
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::Disabled(),160,160
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::Enabled(),160,160
+/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,[section .dynstr],59,59
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::IsEnabled(),44,44
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::operator==(),44,44
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,19,19
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::Disabled()::kDisabledConfig,16,0
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::proto::collector::trace::v1::ExportTraceServiceResponse,15,15
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::MultiRecordable::GetRecordable()::empty,8,0
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::v1::sdk::trace::TracerConfig::Default()::kDefaultConfig,8,0
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::proto::collector::logs::v1::ExportLogsServiceRequest,7,7
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,std::basic_ifstream<>@GLIBCXX_3.4,7,7
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceResponse,5,5
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,std::__cxx11::basic_stringbuf<>@GLIBCXX_3.4.21,4,4
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,std::_Sp_make_shared_tag,2,2
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::Default(),160,160
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::Disabled(),160,160
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::Enabled(),160,160
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::IsEnabled(),44,44
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::operator==(),44,44
+/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,[section .dynstr],34,34
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::Disabled()::kDisabledConfig,16,0
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceRequest,15,15
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,10,10
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::MeterConfig::Default()::kDefaultConfig,8,0
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::v1::sdk::metrics::SyncMetricStorage::RecordDouble()::attr,8,0
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,std::_Sp_make_shared_tag::_S_ti()::__tag,7,7
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,opentelemetry::proto::collector::trace::v1::ExportTraceServiceResponse,1,1
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,std::__cxx11::basic_stringbuf<>@GLIBCXX_3.4.21,1,1
 /src/opentelemetry-cpp/sdk/src/logs/batch_log_record_processor_options.cc,opentelemetry::v1::sdk::logs::batch_log_record_processor_options_env::GetExportTimeoutFromEnv(),172,172
 /src/opentelemetry-cpp/sdk/src/logs/batch_log_record_processor_options.cc,opentelemetry::v1::sdk::logs::batch_log_record_processor_options_env::GetScheduleDelayFromEnv(),172,172
 /src/opentelemetry-cpp/sdk/src/logs/batch_log_record_processor_options.cc,opentelemetry::v1::sdk::logs::batch_log_record_processor_options_env::GetMaxExportBatchSizeFromEnv(),140,140
@@ -1734,33 +1731,24 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,opentelemetry::v1::sdk::trace::batch_span_processor_options_env::GetScheduleDelayFromEnv(),172,172
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,opentelemetry::v1::sdk::trace::batch_span_processor_options_env::GetMaxExportBatchSizeFromEnv(),140,140
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,opentelemetry::v1::sdk::trace::batch_span_processor_options_env::GetMaxQueueSizeFromEnv(),140,140
-[section .gnu.version],,536,536
-[section .gnu.version_r],,528,528
+[section .gnu.version_r],,544,544
+[section .gnu.version],,542,542
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,opentelemetry::v1::sdk::resource::detail::PercentDecode(),505,505
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,opentelemetry::v1::sdk::metrics::Base2ExponentialHistogramIndexer::ComputeIndex(),304,304
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,opentelemetry::v1::sdk::metrics::Base2ExponentialHistogramIndexer::Base2ExponentialHistogramIndexer(),104,104
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,std::out_of_range@GLIBCXX_3.4,24,24
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,std::bad_weak_ptr@GLIBCXX_3.4.15,18,18
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,std::basic_ifstream<>@GLIBCXX_3.4,10,10
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceRequest,9,9
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,std::__cxx11::basic_stringstream<>@GLIBCXX_3.4.21,9,9
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,opentelemetry::proto::collector::trace::v1::ExportTraceServiceResponse,8,8
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceResponse,3,3
+/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,[section .dynstr],81,81
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,opentelemetry::v1::sdk::metrics::InstrumentMetaDataValidator::ValidateName(),172,172
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,opentelemetry::v1::sdk::metrics::InstrumentMetaDataValidator::ValidateUnit(),92,92
+/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,[section .dynstr],53,53
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,opentelemetry::v1::sdk::metrics::InstrumentMetaDataValidator::InstrumentMetaDataValidator(),44,44
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,opentelemetry::v1::sdk::metrics::InstrumentMetaDataValidator::ValidateDescription(),44,44
-/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,std::__cxx11::basic_stringbuf<>@GLIBCXX_3.4.21,19,19
-/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,opentelemetry::proto::collector::logs::v1::ExportLogsServiceRequest,17,17
-/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,__libc_single_threaded@GLIBC_2.32,10,10
-/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,std::basic_ifstream<>@GLIBCXX_3.4,7,7
 /src/emit-app/src/workload.cpp,bench::ParseWorkloadMode(),248,248
 /src/emit-app/src/workload.cpp,bench::EmitOnce(),80,80
-/src/emit-app/src/workload.cpp,opentelemetry::proto::collector::trace::v1::ExportTraceServiceRequest,24,24
-/src/emit-app/src/workload.cpp,std::basic_filebuf<>@GLIBCXX_3.4,20,20
-/src/emit-app/src/workload.cpp,__libc_single_threaded@GLIBC_2.32,14,14
-/src/emit-app/src/workload.cpp,std::_Sp_counted_base<>,13,13
-/src/emit-app/src/workload.cpp,std::_Sp_counted_base<>::_M_release_last_use_cold(),5,5
+/src/emit-app/src/workload.cpp,[section .dynstr],30,30
+/src/emit-app/src/workload.cpp,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceResponse,21,21
+/src/emit-app/src/workload.cpp,std::basic_streambuf<>@GLIBCXX_3.4,13,13
+/src/emit-app/src/workload.cpp,std::_Sp_make_shared_tag,5,5
+/src/emit-app/src/workload.cpp,std::bad_weak_ptr@GLIBCXX_3.4.15,4,4
 /src/opentelemetry-cpp/sdk/src/common/empty_attributes.cc,opentelemetry::v1::sdk::GetEmptyAttributes[abi:cxx11](),200,200
 /src/opentelemetry-cpp/sdk/src/common/empty_attributes.cc,opentelemetry::v1::common::KeyValueIterableView<>::~KeyValueIterableView(),88,88
 /src/opentelemetry-cpp/sdk/src/common/empty_attributes.cc,opentelemetry::v1::common::KeyValueIterableView<>::ForEachKeyValue(),44,44
@@ -1784,8 +1772,11 @@ compileunits,symbols,vmsize,filesize
 [section .text],_GLOBAL__sub_I__ZNK13opentelemetry2v13sdk4logs17ReadableLogRecord15GetSeverityTextEv,10,10
 [section .text],opentelemetry::v1::sdk::common::platform::AtFork(),7,7
 [section .text],std::__cxx11::basic_string<>::basic_string<>(),4,4
+/src/emit-app/src/thread_cpu.cpp,bench::ReadThreadCpu(),256,256
+/src/emit-app/src/thread_cpu.cpp,std::out_of_range@GLIBCXX_3.4,14,14
+/src/emit-app/src/thread_cpu.cpp,opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceResponse,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,opentelemetry::v1::sdk::metrics::PeriodicExportingMetricReaderOptions::PeriodicExportingMetricReaderOptions(),240,240
-/src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,std::_Sp_counted_base<>::_M_release_last_use_cold(),5,5
+/src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,std::basic_streambuf<>@GLIBCXX_3.4,5,5
 [section .eh_frame],[section .eh_frame],120,120
 [section .eh_frame],__clang_call_terminate,28,28
 [section .eh_frame],_start,24,24
@@ -1798,11 +1789,11 @@ compileunits,symbols,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/exporter.cc,opentelemetry::v1::sdk::trace::SpanExporter::SpanExporter(),44,44
 [section .got],,112,112
 [section .comment],,0,84
-[LOAD #5 [RW]],,64,40
 [section .tbss],[section .tbss],32,0
 [section .tbss],opentelemetry::v1::nostd::bad_variant_access,32,0
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,opentelemetry::v1::sdk::common::platform::AtFork(),41,41
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,pthread_atfork,8,8
+[LOAD #5 [RW]],,40,16
 [section .eh_frame_hdr],,28,28
 [section .init],,27,27
 [section .init_array],,0,24
@@ -1810,4 +1801,4 @@ compileunits,symbols,vmsize,filesize
 [section .fini],pthread_atfork,13,13
 [section .fini_array],,0,8
 [section .plt.got],,8,8
-[LOAD #2 [R]],,1,1
+[LOAD #2 [R]],,5,5

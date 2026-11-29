@@ -32,7 +32,7 @@ and ends a span takes about **a third of the time** at the median;
 
 **At a glance:** no gRPC, abseil or protobuf C++ runtime ·
 OTLP/gRPC and OTLP/HTTP over one nghttp2 transport · an experimental C11
-microcontroller client at about 9.3 KB of flash (Cortex-M4), 512 bytes of
+microcontroller client at about 6.5 KB of flash (Cortex-M4), 512 bytes of
 caller-owned RAM and no heap · spans in about a third of opentelemetry-cpp's time
 ([caveats](#performance)).
 
@@ -171,16 +171,16 @@ requires an [ICP](docs/icps/).
 
 ## Status
 
-The current release is **v1.3.0**, and the project follows SemVer.
+The current release is **v1.4.0**, and the project follows SemVer.
 [SECURITY.md](.github/SECURITY.md) lists which versions get fixes.
 
 | Area | Status |
 |---|---|
 | Traces | Supported. `Tracer` and `Span`; `StartAsCurrentSpan` with a thread-local context; W3C `traceparent`, `tracestate` and `baggage` inject/extract; head samplers (always on/off, trace-ID ratio, parent-based) and composable rule chains; batch span processor; process and host resource detectors; `HealthSnapshot` drop and queue counters. |
 | Operations | Supported since v1.1. Runtime setters on `Provider` (`SetBatchOptions`, `SetSamplerRatio`, `SetMetricInterval`, `SetLogLevel`); several named providers in one process via `GetProvider(name)`; static headers and a `WithAuthProvider` callback; TLS, custom CA and mTLS; gzip; the `microtel::sugar` convenience layer. |
-| Metrics | Supported from v1.3: all seven instruments, periodic reader, cumulative, delta and low-memory temporality presets mapped per instrument kind, cardinality limits, and views. Exemplars are not supported in v1.3 (see [Known limitations](#known-limitations)). Conformance-tested against the collector over both protocols. |
+| Metrics | Supported from v1.3: all seven instruments, periodic reader, cumulative, delta and low-memory temporality presets mapped per instrument kind, cardinality limits, and views. Exemplars are not supported in v1.3 or v1.4 (see [Known limitations](#known-limitations)). Conformance-tested against the collector over both protocols. |
 | Logs | Supported since v1.2: `Logger` and `LogRecord`, OTLP export over both protocols with retry, automatic trace/span correlation, conformance-tested against the collector, and bridges for spdlog, glog and log4cxx. |
-| Leaf / concentrator | New in v1.2, experimental and off by default. A C11 leaf library for microcontrollers (about 9.3 KB of flash, no heap) and a `LeafReceiver` that turns a microtel process into a gateway for them; see [Leaf and concentrator](#leaf-and-concentrator-tracing-for-microcontrollers). Traces only. The C API may change in any 1.x minor. |
+| Leaf / concentrator | New in v1.2, experimental and off by default. A C11 leaf library for microcontrollers (about 6.5 KB of flash, no heap) and a `LeafReceiver` that turns a microtel process into a gateway for them; see [Leaf and concentrator](#leaf-and-concentrator-tracing-for-microcontrollers). Traces only. The C API may change in any 1.x minor. |
 | Custom export transport | Experimental. `SdkBuilder::WithExportTransport` sends a full C++ Provider's OTLP requests through your own link (UART, CAN, UDP, MQTT…) instead of HTTP/2, for example to a concentrator. See [ICP 0036](docs/icps/0036-custom-export-transport.md). |
 | opentelemetry-cpp API shim | Experimental, source-only and off by default. Routes existing `opentelemetry-cpp` API call sites to microtel for a documented subset of the API; **not yet a drop-in replacement** (see [How you use it](#how-you-use-it) and [migration-from-otel-cpp.md](docs/migration-from-otel-cpp.md)). |
 
@@ -189,7 +189,7 @@ the full list, and [docs/roadmap.md](docs/roadmap.md) has what's next.
 
 ## Known limitations
 
-- **Metric exemplars are not supported in v1.3.** The SDK does not capture
+- **Metric exemplars are not supported in v1.3 or v1.4.** The SDK does not capture
   them, and the OTLP encoder does not write them, so none reach the collector.
   Exemplars are outside the v1.3 compatibility promise: a later minor release
   that captures and exports them by default (#454) is not a breaking change
@@ -273,7 +273,7 @@ include(FetchContent)
 FetchContent_Declare(
     microtel
     GIT_REPOSITORY https://github.com/microtel-org/microtel.git
-    GIT_TAG        v1.3.0
+    GIT_TAG        v1.4.0
     GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(microtel)
 target_link_libraries(my_app PRIVATE microtel::microtel)
@@ -282,7 +282,7 @@ target_link_libraries(my_app PRIVATE microtel::microtel)
 **CPM.cmake.**
 
 ```cmake
-CPMAddPackage("gh:microtel-org/microtel@1.3.0")
+CPMAddPackage("gh:microtel-org/microtel@1.4.0")
 target_link_libraries(my_app PRIVATE microtel::microtel)
 ```
 
@@ -311,7 +311,7 @@ Get the latest release, then build and install it under your home directory,
 which needs no `sudo`:
 
 ```bash
-git clone --branch v1.3.0 https://github.com/microtel-org/microtel.git
+git clone --branch v1.4.0 https://github.com/microtel-org/microtel.git
 cd microtel
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMICROTEL_BUILD_TESTS=OFF
 cmake --build build -j"$(nproc)"
@@ -476,8 +476,8 @@ latency->Record(4.2, attrs);
 microtel also traces devices too small to run any OpenTelemetry SDK. Both parts
 are experimental (see the note at the end of this section). **microtel-leaf**
 is a C11 library that emits OTLP spans from a microcontroller. On a Cortex-M4
-it adds about 9.3 KB of flash to the firmware image and needs 512 bytes of RAM
-you allocate, about 3.4 KB of stack at its deepest call, and no heap. A
+it adds about 6.5 KB of flash to the firmware image and needs 512 bytes of RAM
+you allocate, about 0.8 KB of stack at its deepest call, and no heap. A
 microtel **concentrator** on a nearby gateway exports the spans to your
 collector.
 
@@ -601,30 +601,32 @@ default and effect.
 
 ## Performance
 
-In the project's benchmark of microtel v1.2.6 against opentelemetry-cpp v1.30.0
-on the same host:
+In the project's benchmark of microtel v1.4.0 against opentelemetry-cpp v1.30.0
+on the same host, with CPU frequency boost off:
 
 - **Span emit time:** one timed call that creates and ends a span takes
-  215 ns at the median against 634 ns over OTLP/HTTP, about **3× less**
-  (474 ns against 3 356 ns, about 7×, at p95). Over OTLP/gRPC it is 210 ns
-  against 588 ns.
+  214 ns at the median against 716 ns over OTLP/HTTP, about **3× less**
+  (472 ns against 3 269 ns, about 7×, at p95). Over OTLP/gRPC it is 211 ns
+  against 564 ns, 2.7× less. The HTTP ratio, 3.35×, is up from 2.95× in the
+  v1.2.6 snapshot because opentelemetry-cpp's HTTP SUT measured 13% slower
+  for a reason not yet found; microtel's own time did not change.
   The timed call is the benchmark's whole `EmitSpan()`: `StartSpan`, `End()`
   and the harness's own overhead (a virtual call, a counter increment and two
   clock reads). The profile sets no attributes.
 - **Size:** stripped, with Ubuntu 24.04 packages, the telemetry stack the
-  benchmark loads is **1.3 MB** with microtel against **13.5 MB** with
+  benchmark loads is **1.3 MB** with microtel against **13.5 MB** (10.4×) with
   opentelemetry-cpp's OTLP/gRPC exporter (gRPC, protobuf, Abseil, c-ares, re2
   and its OTLP proto libraries), on top of the same **12.0 MB** of OpenSSL,
   zlib and the C/C++ runtime that both load.
   [docs/bench-results/sizes/](docs/bench-results/sizes/library-sizes.md) has
   the per-library breakdown and how it was measured.
-- **Flush:** opentelemetry-cpp flushes faster: 2.2 ms per 10,000 spans over
-  OTLP/HTTP and 2.1 ms over OTLP/gRPC, against 3.1 ms and 6.0 ms for microtel.
-  At its default queue size opentelemetry-cpp also drops about 12% of the
-  spans in each sample; microtel delivers all of them.
+- **Flush:** per 10,000 spans, microtel flushes in 1.9 ms over OTLP/gRPC
+  against opentelemetry-cpp's 2.3 ms, and in 3.3 ms over OTLP/HTTP against
+  its 2.2 ms. At its default queue size opentelemetry-cpp also drops 11–14% of
+  the spans in each sample; microtel delivers all of them.
 
 Those figures come from hot-loop traces exporting to a local blackhole sink
-over a container network, on one host. [docs/bench-results/](docs/bench-results/README.md) has the summary
+over a container network, on one host, `performance` governor, boost off. [docs/bench-results/](docs/bench-results/README.md) has the summary
 table, the committed snapshot it is read off, the method and how to reproduce
 it; the experimental leaf's flash, RAM and stack are in
 [docs/bench-results/leaf-footprint.md](docs/bench-results/leaf-footprint.md).

@@ -37,7 +37,9 @@ The two consumer projects pin the same tag — `GIT_TAG` in
 `tests/consumer_fetchcontent/CMakeLists.txt` and `@X.Y.Z` in
 `tests/consumer_cpm/CMakeLists.txt` — and `version_test` holds them to it too
 (from v1.2.3). CI overrides both pins with the checkout under test, so bumping
-them before the tag exists is safe.
+them before the tag exists is safe. The project site's install snippet pins it
+once more, `GIT_TAG` in `site/index.html`, and `version_test` holds that to it
+too (from v1.4.0; v1.3.0 shipped with the site still pinning v1.2.6).
 
 Two of those seven have a history worth knowing:
 
@@ -370,6 +372,7 @@ long-term-support window for a major line is in
 [ ] leaf/CMakeLists.txt  project(microtel_leaf VERSION …)
 [ ] README (Status, git clone, FetchContent GIT_TAG, CPM @version) and CONTRIBUTING.md
 [ ] tests/consumer_fetchcontent GIT_TAG and tests/consumer_cpm @version
+[ ] site/index.html FetchContent GIT_TAG, and its benchmark and leaf figures
 [ ] ci/scripts/version-drift-check.sh passes locally
 [ ] test-presence satisfied by a real test, not the [refactor] label
 [ ] COMPATIBILITY mode still right (major bumps only)

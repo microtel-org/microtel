@@ -1,37 +1,37 @@
 sections,vmsize,filesize
-.text,859216,859216
-.eh_frame,81352,81352
+.text,860544,860544
+.eh_frame,81912,81912
 .rela.dyn,47160,47160
-.rodata,44324,44324
-.gcc_except_table,20226,20226
-.eh_frame_hdr,18164,18164
-.dynstr,15960,15960
+.rodata,44548,44548
+.gcc_except_table,20234,20234
+.eh_frame_hdr,18180,18180
+.dynstr,16014,16014
 .data.rel.ro,15752,15784
-.dynsym,6432,6432
-[Unmapped],0,5433
-.rela.plt,4920,4920
-.plt,3296,3296
+.dynsym,6504,6504
+.rela.plt,4992,4992
+.plt,3344,3344
+[Unmapped],0,3025
 .bss,2768,0
 .data,2280,2280
 [ELF Section Headers],0,2048
-.got.plt,1664,1664
+.got.plt,1688,1688
 .dynamic,1472,1472
 [ELF Program Headers],784,784
-.gnu.version,536,536
-.gnu.version_r,528,528
+.gnu.version,546,546
+.gnu.version_r,544,544
 .gnu.hash,368,368
 .shstrtab,0,308
 .got,128,128
 .comment,0,84
 .tbss,64,0
 [ELF Header],64,64
-[LOAD #5 [RW]],48,24
 .note.ABI-tag,36,36
 .note.gnu.build-id,36,36
 .init,32,32
 .interp,32,32
 .note.gnu.property,32,32
 .init_array,0,24
+[LOAD #5 [RW]],24,0
 .plt.got,16,16
 .fini,13,13
 .fini_array,0,8

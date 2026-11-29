@@ -1,11 +1,11 @@
 inlines,vmsize,filesize
-[section .eh_frame],81352,81352
+[section .eh_frame],81912,81912
 [section .rela.dyn],47160,47160
-[section .rodata],44321,44321
+[section .rodata],44545,44545
 /usr/include/c++/13/bits/char_traits.h:435,28650,28650
-[section .gcc_except_table],20226,20226
-[section .eh_frame_hdr],18164,18164
-[section .dynstr],15959,15959
+[section .gcc_except_table],20234,20234
+[section .eh_frame_hdr],18180,18180
+[section .dynstr],16013,16013
 /usr/include/c++/13/bits/new_allocator.h:172,15888,15888
 [section .data.rel.ro],15752,15784
 /usr/include/c++/13/istream:106,13751,13751
@@ -22,14 +22,13 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/basic_string.h:804,6848,6848
 /usr/include/c++/13/bits/char_traits.h:358,6845,6845
 /usr/include/c++/13/bits/basic_ios.h:462,6747,6747
+[section .dynsym],6504,6504
 /usr/include/c++/13/bits/basic_ios.h:282,6460,6460
-[section .dynsym],6432,6432
 /usr/include/c++/13/bits/basic_string.h:193,6097,6097
 /usr/include/c++/13/bits/unique_ptr.h:403,5898,5898
 /usr/include/c++/13/ostream:667,5868,5868
 /usr/include/c++/13/bits/stl_vector.h:370,5713,5713
 /usr/include/c++/13/istream:1012,5642,5642
-[Unmapped],0,5438
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:155,5388,5388
 /usr/include/c++/13/sstream:1029,5384,5384
 /usr/include/c++/13/streambuf:205,5384,5384
@@ -37,8 +36,8 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_construct.h:162,5126,5126
 /usr/include/c++/13/ext/atomicity.h:98,5095,5095
 /usr/include/c++/13/bits/shared_ptr_base.h:347,5089,5089
+[section .rela.plt],4992,4992
 /usr/include/c++/13/bits/hashtable.h:530,4955,4955
-[section .rela.plt],4920,4920
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:157,4889,4889
 /usr/include/c++/13/istream:697,4855,4855
 /usr/include/c++/13/sstream:1071,4788,4788
@@ -54,12 +53,13 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/shared_ptr_base.h:350,3567,3567
 /usr/include/c++/13/bits/shared_ptr_base.h:343,3481,3481
 /usr/include/c++/13/bits/new_allocator.h:139,3453,3453
+[section .plt],3344,3344
 /usr/include/c++/13/bits/basic_string.h:213,3314,3314
-[section .plt],3296,3296
 /usr/include/c++/13/bits/stl_vector.h:993,3168,3168
 /usr/include/c++/13/bits/new_allocator.h:134,3156,3156
 /usr/include/c++/13/bits/char_traits.h:429,3115,3115
 /usr/include/c++/13/bits/stl_vector.h:381,3046,3046
+[Unmapped],0,3030
 /usr/include/c++/13/ext/atomicity.h:85,3028,3028
 /usr/include/c++/13/bits/unique_ptr.h:199,3014,3014
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:218,2989,2989
@@ -109,7 +109,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/ext/atomicity.h:84,1717,1717
 /usr/include/c++/13/bits/basic_ios.h:461,1714,1714
 /usr/include/c++/13/bits/stl_vector.h:400,1694,1694
-[section .got.plt],1664,1664
+[section .got.plt],1688,1688
 /usr/include/c++/13/bits/basic_string.h:2208,1656,1656
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc:104,1654,1654
 /usr/include/c++/13/bits/stl_algobase.h:437,1621,1621
@@ -180,16 +180,17 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:782,880,880
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:48,871,871
 /usr/include/c++/13/bits/shared_ptr_base.h:130,863,863
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:223,860,860
 /usr/include/google/protobuf/metadata_lite.h:126,859,859
 /usr/include/c++/13/ext/atomicity.h:92,850,850
 /src/opentelemetry-cpp/api/include/opentelemetry/trace/span_context.h:24,844,844
 /usr/include/c++/13/bits/stl_vector.h:738,833,833
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:264,819,819
 /src/opentelemetry-cpp/api/include/opentelemetry/common/spin_lock_mutex.h:79,817,817
 /usr/include/c++/13/bits/basic_string.h:3715,814,814
 /usr/include/c++/13/bits/std_function.h:243,808,808
 /usr/include/c++/13/bits/char_traits.h:389,796,796
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:141,795,795
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:223,793,793
 /usr/include/c++/13/bits/hashtable_policy.h:1693,789,789
 [ELF Program Headers],784,784
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1353,781,781
@@ -197,7 +198,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/streambuf:495,770,770
 /usr/include/c++/13/streambuf:536,770,770
 /usr/include/c++/13/streambuf:539,770,770
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:264,755,755
 /usr/include/c++/13/bits/shared_ptr_base.h:922,754,754
 /usr/include/c++/13/bits/stl_tree.h:209,750,750
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1383,745,745
@@ -212,11 +212,11 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:1006,702,702
 /usr/include/c++/13/bits/stl_vector.h:1129,702,702
 /usr/include/c++/13/bits/stl_vector.h:1910,702,702
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:172,693,693
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/state/metric_collector.h:69,690,690
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/data/metric_data.h:33,682,682
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:50,679,679
 /usr/include/c++/13/bits/stl_algobase.h:438,670,670
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:172,665,665
 /usr/include/c++/13/bits/hashtable.h:1609,664,664
 /usr/include/c++/13/bits/basic_string.h:683,662,662
 /usr/include/c++/13/bits/stl_tree.h:790,657,657
@@ -238,15 +238,16 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:100,569,569
 /usr/include/c++/13/bits/stl_algobase.h:435,563,563
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:195,562,562
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:358,561,561
 /usr/include/google/protobuf/repeated_ptr_field.h:750,560,560
 /usr/include/c++/13/bits/functional_hash.h:206,558,558
 /usr/include/c++/13/bits/atomic_base.h:362,557,557
 /usr/include/c++/13/bits/stl_bvector.h:697,550,550
+[section .gnu.version_r],544,544
+[section .gnu.version],542,542
 /usr/include/google/protobuf/metadata_lite.h:210,540,540
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:337,539,539
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:358,538,538
-[section .gnu.version],536,536
-[section .gnu.version_r],528,528
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:0,530,530
 /usr/include/c++/13/bits/std_function.h:591,527,527
 /usr/include/c++/13/bits/move.h:199,523,523
 /usr/include/c++/13/bits/hashtable_policy.h:2000,521,521
@@ -256,7 +257,9 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:625,516,516
 /usr/include/c++/13/bits/stl_tree.h:601,515,515
 /src/opentelemetry-cpp/api/include/opentelemetry/common/spin_lock_mutex.h:95,514,514
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:0,513,513
 /usr/include/c++/13/bits/shared_ptr_base.h:1535,512,512
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:667,509,509
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:74,507,507
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:244,507,507
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:387,503,503
@@ -264,7 +267,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/shared_ptr_base.h:424,501,501
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1396,499,499
 /usr/include/c++/13/bits/std_mutex.h:113,499,499
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:0,497,497
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:101,495,495
 /usr/include/c++/13/bits/vector.tcc:445,494,494
 /usr/include/google/protobuf/repeated_ptr_field.h:213,490,490
@@ -278,10 +280,10 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/instruments.h:62,468,468
 /usr/include/c++/13/bits/stl_algobase.h:441,468,468
 /usr/include/x86_64-linux-gnu/c++/13/bits/gthr-default.h:749,467,467
+/build/emit-app//src/emit-app/src/control_socket.cpp:0,466,466
 /usr/include/c++/13/bits/stl_algobase.h:262,460,460
 /usr/include/c++/13/bits/hashtable.h:2527,459,459
 /usr/include/c++/13/bits/basic_string.h:389,456,456
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:0,454,454
 /usr/include/c++/13/bits/unordered_map.h:109,452,452
 /usr/include/c++/13/bits/vector.tcc:524,452,452
 /usr/include/c++/13/bits/hashtable.h:2174,450,450
@@ -294,15 +296,14 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:71,432,432
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:85,430,430
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:0,429,429
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:667,429,429
 /usr/include/c++/13/bits/hashtable.h:1671,429,429
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1056,426,426
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:435,424,424
 /usr/include/c++/13/bits/stl_tree.h:175,422,422
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:581,419,419
 /usr/include/c++/13/bits/std_mutex.h:116,419,419
 /usr/include/c++/13/bits/shared_ptr_base.h:608,416,416
 /usr/include/c++/13/bits/unique_ptr.h:210,415,415
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:435,414,414
 /usr/include/c++/13/bits/shared_ptr_base.h:917,412,412
 /usr/include/c++/13/bits/basic_string.h:551,411,411
 /usr/include/c++/13/bits/stl_tree.h:210,407,407
@@ -310,7 +311,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:998,404,404
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:347,403,403
 /usr/include/c++/13/bits/hashtable_policy.h:1734,403,403
-/build/emit-app//src/emit-app/src/control_socket.cpp:0,402,402
 /usr/include/c++/13/bits/hashtable.h:2567,402,402
 /usr/include/c++/13/bits/unique_ptr.h:176,400,400
 /usr/include/c++/13/bits/stl_tree.h:1941,399,399
@@ -354,10 +354,10 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:55,343,343
 /src/opentelemetry-cpp/exporters/otlp/include/opentelemetry/exporters/otlp/otlp_grpc_client_options.h:28,342,342
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:191,342,342
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:0,342,342
 /usr/include/c++/13/bits/stl_bvector.h:563,342,342
 /usr/include/google/protobuf/metadata_lite.h:202,339,339
 /usr/include/c++/13/bits/hashtable.h:417,334,334
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:0,327,327
 /usr/include/c++/13/bits/hashtable.h:311,327,327
 /usr/include/c++/13/bits/shared_ptr_base.h:1089,326,326
 /usr/include/google/protobuf/message_lite.h:425,326,326
@@ -404,6 +404,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:98,303,303
 [section .shstrtab],0,303
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:95,302,302
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:241,302,302
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:346,300,300
 /usr/include/c++/13/bits/stl_tree.h:605,300,300
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:162,299,299
@@ -429,7 +430,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:1892,264,264
 /usr/include/c++/13/typeinfo:198,264,264
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:113,261,261
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:241,260,260
 /usr/include/c++/13/bits/vector.tcc:483,259,259
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:187,258,258
 /usr/include/c++/13/bits/std_function.h:589,258,258
@@ -444,12 +444,12 @@ inlines,vmsize,filesize
 /usr/include/google/protobuf/repeated_ptr_field.h:1522,252,252
 /usr/include/c++/13/bits/chrono.h:225,251,251
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/state/attributes_hashmap.h:167,249,249
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:162,249,249
 /usr/include/c++/13/bits/stl_bvector.h:244,249,249
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:104,248,248
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:121,248,248
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:68,248,248
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:343,248,248
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:162,248,248
 /usr/include/c++/13/tuple:201,248,248
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/common/attribute_utils.h:125,245,245
 /usr/include/c++/13/bits/hashtable.h:797,244,244
@@ -471,6 +471,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:40,230,230
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:986,230,230
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/unique_ptr.h:141,229,229
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:151,229,229
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1070,229,229
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc:86,228,228
 /opt/otelcpp/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:0,224,224
@@ -504,7 +505,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:728,207,207
 /usr/include/c++/13/bits/stl_tree.h:1951,207,207
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:0,206,206
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:151,206,206
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:137,204,204
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:145,204,204
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:153,204,204
@@ -539,6 +539,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:428,191,191
 /usr/include/c++/13/bits/unique_ptr.h:140,190,190
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:193,189,189
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:97,189,189
 /usr/include/c++/13/bits/stl_tree.h:182,189,189
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1024,188,188
 /usr/include/c++/13/bits/std_function.h:285,188,188
@@ -568,6 +569,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_log_record_exporter.cc:211,178,178
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:548,178,178
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:636,178,178
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:424,178,178
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/variant.h:666,177,177
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:0,177,177
 /usr/include/c++/13/bits/stl_vector.h:609,177,177
@@ -575,7 +577,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_exporter.cc:213,175,175
 /usr/include/c++/13/bits/stl_tree.h:893,175,175
 /usr/include/google/protobuf/repeated_ptr_field.h:1274,175,175
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:424,174,174
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:144,173,173
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:908,173,173
 /usr/include/c++/13/ostream:173,173,173
@@ -654,6 +655,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/common/env_variables.cc:264,151,151
 /src/opentelemetry-cpp/sdk/src/common/env_variables.cc:270,151,151
 /src/opentelemetry-cpp/sdk/src/logs/logger_provider.cc:70,151,151
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:173,151,151
 /usr/include/c++/13/bits/charconv.h:70,151,151
 /usr/include/c++/13/bits/vector.tcc:520,151,151
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:175,150,150
@@ -696,7 +698,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_vector.h:1283,142,142
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/string_view.h:49,141,141
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1072,141,141
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:0,141,141
 /usr/include/c++/13/bits/hashtable.h:2023,141,141
 /usr/include/c++/13/bits/stl_algobase.h:108,141,141
 /usr/include/c++/13/bits/hashtable_policy.h:1987,140,140
@@ -709,9 +710,9 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:117,138,138
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:147,138,138
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:185,137,137
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:0,137,137
 /usr/include/c++/13/bits/refwrap.h:347,137,137
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/logs/processor.h:74,136,136
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:97,136,136
 /usr/include/c++/13/bits/stl_tree.h:195,136,136
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:342,135,135
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:261,135,135
@@ -796,12 +797,12 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:402,124,124
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:424,124,124
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:445,124,124
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:389,124,124
 /usr/include/x86_64-linux-gnu/c++/13/bits/c++config.h:322,124,124
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:109,123,123
 /src/opentelemetry-cpp/sdk/src/resource/resource.cc:73,123,123
 /usr/include/c++/13/bits/invoke.h:74,123,123
 /src/opentelemetry-cpp/sdk/src/logs/logger_provider.cc:72,122,122
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:173,122,122
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_exporter.cc:204,121,121
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:189,121,121
 /usr/include/c++/13/bits/hashtable.h:2597,121,121
@@ -820,7 +821,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:326,119,119
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc:137,119,119
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc:608,119,119
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:389,119,119
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:0,119,119
 /usr/include/c++/13/bits/stl_tree.h:2115,119,119
 /opt/otelcpp/include/opentelemetry/trace/tracer.h:85,118,118
@@ -859,7 +859,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:408,113,113
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:90,113,113
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:633,113,113
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:411,113,113
 /usr/include/c++/13/bits/charconv.h:69,113,113
 /usr/include/c++/13/bits/hashtable.h:1395,113,113
 /usr/include/c++/13/bits/std_thread.h:97,113,113
@@ -899,6 +898,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/hashtable_policy.h:807,111,111
 /usr/include/c++/13/bits/stl_vector.h:1292,111,111
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:326,110,110
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:411,110,110
 /usr/include/c++/13/bits/hashtable.h:2015,110,110
 /usr/include/c++/13/bits/std_function.h:292,110,110
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:46,109,109
@@ -959,14 +959,15 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc:120,105,105
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:186,105,105
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:143,105,105
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:100,105,105
 /usr/include/c++/13/bits/atomic_base.h:708,105,105
+/build/emit-app//src/emit-app/src/control_socket.cpp:45,104,104
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1463,104,104
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:200,104,104
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/common/attribute_utils.h:119,104,104
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:88,104,104
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:544,104,104
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:1104,104,104
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:0,104,104
 /usr/include/c++/13/bits/atomic_base.h:228,104,104
 /usr/include/c++/13/bits/hashtable.h:2016,104,104
 /usr/include/c++/13/bits/hashtable.h:2177,104,104
@@ -980,7 +981,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/common/random.cc:59,103,103
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:27,103,103
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc:66,103,103
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:100,103,103
 /usr/include/c++/13/bits/stl_tree.h:302,103,103
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1351,102,102
 /opt/otelcpp/include/opentelemetry/common/key_value_iterable_view.h:62,102,102
@@ -990,6 +990,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader.cc:169,102,102
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc:172,102,102
 /usr/include/c++/13/bits/hashtable.h:2166,102,102
+/build/emit-app//src/emit-app/src/control_socket.cpp:172,101,101
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:525,101,101
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:546,101,101
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:566,101,101
@@ -1036,6 +1037,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:109,98,98
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc:286,98,98
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc:42,98,98
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:0,98,98
 /usr/include/c++/13/bits/basic_string.h:983,98,98
 /usr/include/c++/13/bits/charconv.h:98,98,98
 /usr/include/c++/13/bits/shared_ptr_base.h:1665,98,98
@@ -1045,7 +1047,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/api/include/opentelemetry/trace/default_span.h:69,97,97
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:661,97,97
 /src/opentelemetry-cpp/sdk/src/metrics/state/metric_collector.cc:126,97,97
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:400,97,97
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:0,97,97
 /usr/include/c++/13/bits/stl_algobase.h:1124,97,97
 /src/opentelemetry-cpp/api/include/opentelemetry/common/timestamp.h:181,96,96
 /src/opentelemetry-cpp/exporters/otlp/include/opentelemetry/exporters/otlp/otlp_recordable.h:38,96,96
@@ -1070,7 +1072,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/view/view_registry.cc:141,95,95
 /src/opentelemetry-cpp/sdk/src/resource/resource.cc:59,95,95
 /usr/include/c++/13/bits/charconv.h:99,95,95
-/build/emit-app//src/emit-app/src/control_socket.cpp:43,94,94
 /src/opentelemetry-cpp/api/include/opentelemetry/common/timestamp.h:196,94,94
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/trace/multi_span_processor.h:187,94,94
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc:47,94,94
@@ -1084,7 +1085,6 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:87,93,93
 /src/opentelemetry-cpp/api/include/opentelemetry/common/detail/ascii.h:32,93,93
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc:205,93,93
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:0,93,93
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:65,93,93
 /usr/include/google/protobuf/arena.h:705,93,93
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/span.h:202,92,92
@@ -1095,7 +1095,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc:77,92,92
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/atomicity.h:98,92,92
 /usr/include/c++/13/bits/shared_ptr_base.h:503,92,92
-/build/emit-app//src/emit-app/src/control_socket.cpp:57,91,91
+/build/emit-app//src/emit-app/src/control_socket.cpp:59,91,91
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:77,91,91
 /opt/otelcpp/include/opentelemetry/trace/trace_state.h:41,91,91
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:394,91,91
@@ -1109,6 +1109,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:367,90,90
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:34,90,90
 /src/opentelemetry-cpp/sdk/src/resource/resource.cc:43,90,90
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:400,90,90
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:735,90,90
 /usr/include/c++/13/bits/hashtable.h:1484,90,90
 /usr/include/c++/13/bits/hashtable.h:2600,90,90
@@ -1118,7 +1119,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:2124,90,90
 /usr/include/c++/13/bits/stl_vector.h:386,90,90
 /usr/include/c++/13/ostream:169,90,90
-/build/emit-app//src/emit-app/src/control_socket.cpp:63,89,89
+/build/emit-app//src/emit-app/src/control_socket.cpp:65,89,89
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../utility/../base/internal/invoke.h:153,89,89
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:816,89,89
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_metric_exporter.cc:79,89,89
@@ -1188,6 +1189,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/state/temporal_metric_storage.cc:202,84,84
 /src/opentelemetry-cpp/sdk/src/metrics/state/temporal_metric_storage.cc:94,84,84
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:109,84,84
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:189,84,84
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:921,84,84
 /usr/include/c++/13/bits/charconv.h:105,84,84
 /usr/include/c++/13/bits/chrono.h:573,84,84
@@ -1265,6 +1267,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1666,79,79
 /usr/include/c++/13/bits/shared_ptr_base.h:974,79,79
 /usr/include/c++/13/bits/stl_tree.h:2385,79,79
+/build/emit-app//src/emit-app/src/control_socket.cpp:200,78,78
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1581,78,78
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:361,78,78
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:320,78,78
@@ -1292,7 +1295,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:160,77,77
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:45,77,77
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:46,77,77
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:189,77,77
 /usr/include/c++/13/bits/stl_tree.h:717,77,77
 /usr/include/c++/13/bits/vector.tcc:522,77,77
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1332,76,76
@@ -1365,6 +1367,8 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/view/view_registry.cc:143,70,70
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:105,70,70
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:120,70,70
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:0,70,70
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:123,70,70
 /usr/include/c++/13/bits/basic_string.h:262,70,70
 /usr/include/c++/13/bits/std_function.h:152,70,70
 /usr/include/c++/13/bits/stl_tree.h:894,70,70
@@ -1386,6 +1390,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc:89,69,69
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:487,69,69
 /src/opentelemetry-cpp/sdk/src/metrics/meter.cc:576,69,69
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2208,69,69
 /usr/include/c++/13/bits/hashtable_policy.h:825,69,69
 /usr/include/c++/13/bits/stl_map.h:331,69,69
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1326,68,68
@@ -1411,7 +1416,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/histogram_aggregation.cc:106,67,67
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/histogram_aggregation.cc:186,67,67
 /src/opentelemetry-cpp/sdk/src/metrics/meter_provider.cc:114,67,67
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:0,67,67
 /usr/include/c++/13/bits/basic_string.h:1565,67,67
 /usr/include/c++/13/bits/stl_bvector.h:100,67,67
 /usr/include/c++/13/bits/stl_tree.h:1903,67,67
@@ -1428,7 +1432,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/sum_aggregation.cc:73,66,66
 /src/opentelemetry-cpp/sdk/src/metrics/view/view_registry.cc:109,66,66
 /src/opentelemetry-cpp/sdk/src/resource/resource.cc:75,66,66
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:660,66,66
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:917,66,66
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:66,66,66
 /usr/include/c++/13/bits/hashtable.h:405,66,66
@@ -1450,7 +1453,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc:325,65,65
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:55,65,65
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:65,65,65
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2208,65,65
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:82,65,65
 /usr/include/c++/13/bits/hashtable.h:1366,65,65
 /usr/include/c++/13/bits/shared_ptr_base.h:1091,65,65
@@ -1484,7 +1486,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:1921,64,64
 /usr/include/c++/13/streambuf:351,64,64
 [ELF Header],64,64
-[LOAD #5 [RW]],64,40
 [section .tbss],64,0
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:372,63,63
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc:220,63,63
@@ -1510,6 +1511,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/aggregation/histogram_aggregation.h:99,62,62
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader.cc:199,62,62
 /src/opentelemetry-cpp/sdk/src/trace/tracer.cc:53,62,62
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:660,62,62
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:94,62,62
 /usr/include/c++/13/bits/stl_tree.h:500,62,62
 /usr/include/c++/13/bits/stl_tree.h:940,62,62
@@ -1525,11 +1527,13 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/meter_provider.cc:235,61,61
 /src/opentelemetry-cpp/sdk/src/metrics/view/view_registry.cc:139,61,61
 /src/opentelemetry-cpp/sdk/src/trace/tracer.cc:46,61,61
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:0,61,61
 /usr/include/c++/13/bits/atomic_base.h:577,61,61
 /usr/include/c++/13/bits/charconv.h:102,61,61
 /usr/include/c++/13/bits/hashtable.h:2260,61,61
 /usr/include/c++/13/bits/std_function.h:411,61,61
 /usr/include/c++/13/bits/stl_vector.h:1693,61,61
+/build/emit-app//src/emit-app/src/control_socket.cpp:162,60,60
 /opt/otelcpp/include/opentelemetry/sdk/instrumentationscope/scope_configurator.h:0,60,60
 /src/opentelemetry-cpp/api/include/opentelemetry/context/runtime_context.h:324,60,60
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/function_ref.h:43,60,60
@@ -1624,7 +1628,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:638,57,57
 /usr/include/c++/13/bits/hashtable_policy.h:1741,57,57
 /usr/include/c++/13/bits/stl_tree.h:303,57,57
-/build/emit-app//src/emit-app/src/control_socket.cpp:209,56,56
+/build/emit-app//src/emit-app/src/control_socket.cpp:168,56,56
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:201,56,56
 /src/opentelemetry-cpp/api/include/opentelemetry/logs/logger.h:439,56,56
 /src/opentelemetry-cpp/api/include/opentelemetry/logs/logger.h:447,56,56
@@ -1659,8 +1663,6 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1522,56,56
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1535,56,56
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1670,56,56
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:0,56,56
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:123,56,56
 /usr/include/c++/13/bits/hashtable.h:1994,56,56
 /usr/include/c++/13/bits/std_function.h:267,56,56
 /usr/include/c++/13/bits/stl_bvector.h:206,56,56
@@ -1733,6 +1735,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:230,53,53
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:399,53,53
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:0,53,53
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:36,52,52
 /opt/otelcpp/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1316,52,52
 /src/opentelemetry-cpp/api/include/opentelemetry/logs/logger.h:455,52,52
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1340,52,52
@@ -1925,7 +1928,8 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/std_function.h:410,48,48
 /usr/include/c++/13/bits/std_thread.h:185,48,48
 /usr/include/c++/13/bits/stl_tree.h:607,48,48
-/build/emit-app//src/emit-app/src/control_socket.cpp:177,47,47
+/build/emit-app//src/emit-app/src/control_socket.cpp:151,47,47
+/build/emit-app//src/emit-app/src/control_socket.cpp:153,47,47
 /src/opentelemetry-cpp/api/include/opentelemetry/trace/span_context.h:34,47,47
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:219,47,47
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:151,47,47
@@ -2061,6 +2065,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/condition_variable:206,45,45
 /usr/include/google/protobuf/arena.h:175,45,45
 /opt/otelcpp/include/opentelemetry/context/context.h:39,44,44
+/src/emit-app/include/thread_cpu.hpp:23,44,44
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1453,44,44
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:185,44,44
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:43,44,44
@@ -2145,7 +2150,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/hashtable.h:2571,43,43
 /usr/include/c++/13/bits/vector.tcc:72,43,43
 /usr/include/c++/13/bits/vector.tcc:96,43,43
-/build/emit-app//src/emit-app/src/control_socket.cpp:185,42,42
 /opt/otelcpp/include/opentelemetry/sdk/instrumentationscope/scope_configurator.h:29,42,42
 /src/opentelemetry-cpp/api/include/opentelemetry/logs/noop.h:58,42,42
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:148,42,42
@@ -2281,9 +2285,10 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_map.h:989,40,40
 /usr/include/c++/13/bits/stl_tree.h:1897,40,40
 /usr/include/c++/13/bits/stl_tree.h:1910,40,40
-/build/emit-app//src/emit-app/src/control_socket.cpp:175,39,39
+[LOAD #5 [RW]],40,16
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/logs/v1/logs_service.pb.h:240,39,39
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/trace/v1/trace_service.pb.h:240,39,39
+/src/emit-app/include/pacer.hpp:74,39,39
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1393,39,39
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1213,39,39
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:776,39,39
@@ -2329,6 +2334,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/hashtable.h:2054,39,39
 /usr/include/c++/13/bits/invoke.h:61,39,39
 /usr/include/c++/13/bits/stl_tree.h:2119,39,39
+/build/emit-app//src/emit-app/src/control_socket.cpp:202,38,38
 /src/opentelemetry-cpp/api/include/opentelemetry/logs/logger.h:460,38,38
 /src/opentelemetry-cpp/exporters/otlp/include/opentelemetry/exporters/otlp/otlp_grpc_log_record_exporter_options.h:30,38,38
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1110,38,38
@@ -2428,6 +2434,7 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/main.cpp:86,37,37
 /opt/otelcpp/include/opentelemetry/common/key_value_iterable_view.h:0,37,37
 /opt/otelcpp/include/opentelemetry/context/context.h:38,37,37
+/src/emit-app/include/thread_cpu.hpp:18,37,37
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:363,37,37
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/shared_ptr.h:149,37,37
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1241,37,37
@@ -2443,7 +2450,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader.cc:162,37,37
 /src/opentelemetry-cpp/sdk/src/metrics/state/temporal_metric_storage.cc:50,37,37
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:160,37,37
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:636,37,37
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:268,37,37
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:120,37,37
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:381,37,37
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:572,37,37
@@ -2452,6 +2459,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/basic_string.h:619,37,37
 /usr/include/c++/13/bits/stl_bvector.h:229,37,37
 /usr/include/c++/13/bits/stl_iterator.h:1148,37,37
+/build/emit-app//src/emit-app/src/control_socket.cpp:124,36,36
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:2055,36,36
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:2105,36,36
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:320,36,36
@@ -2514,8 +2522,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:82,36,36
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:92,36,36
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:540,36,36
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:268,36,36
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61,36,36
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:183,36,36
 /usr/include/c++/13/bits/hashtable_policy.h:1200,36,36
 /usr/include/c++/13/bits/shared_ptr_base.h:1255,36,36
@@ -2528,10 +2534,11 @@ inlines,vmsize,filesize
 /usr/include/c++/13/ext/atomicity.h:86,36,36
 /usr/include/c++/13/streambuf:492,36,36
 [section .note.gnu.build-id],36,36
-/build/emit-app//src/emit-app/src/control_socket.cpp:112,35,35
-/build/emit-app//src/emit-app/src/control_socket.cpp:297,35,35
+/build/emit-app//src/emit-app/src/control_socket.cpp:114,35,35
+/build/emit-app//src/emit-app/src/control_socket.cpp:295,35,35
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:203,35,35
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:215,35,35
+/src/emit-app/include/pacer.hpp:38,35,35
 /src/opentelemetry-cpp/api/include/opentelemetry/common/key_value_iterable_view.h:62,35,35
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/variant.h:597,35,35
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1109,35,35
@@ -2591,7 +2598,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:110,35,35
 /src/opentelemetry-cpp/sdk/src/trace/random_id_generator.cc:25,35,35
 /src/opentelemetry-cpp/sdk/src/trace/tracer.cc:104,35,35
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:80,35,35
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unordered_map.h:109,35,35
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:0,35,35
 /usr/include/c++/13/bits/basic_string.h:2885,35,35
@@ -2603,7 +2609,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/hashtable_policy.h:1808,35,35
 /usr/include/c++/13/bits/stl_list.h:121,35,35
 /usr/include/c++/13/bits/stl_tree.h:2261,35,35
-/build/emit-app//src/emit-app/src/control_socket.cpp:211,34,34
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1504,34,34
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:368,34,34
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:394,34,34
@@ -2644,11 +2649,13 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:148,34,34
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:72,34,34
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3533,34,34
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3731,34,34
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:684,34,34
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:636,34,34
 /usr/include/c++/13/bits/stl_bvector.h:228,34,34
 /usr/include/c++/13/bits/stl_tree.h:1953,34,34
 /usr/include/c++/13/bits/stl_tree.h:1967,34,34
-/build/emit-app//src/emit-app/src/control_socket.cpp:264,33,33
+/build/emit-app//src/emit-app/src/control_socket.cpp:259,33,33
 /opt/otelcpp/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:1353,33,33
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:148,33,33
 /opt/otelcpp/include/opentelemetry/trace/scope.h:34,33,33
@@ -2699,8 +2706,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/streambuf:472,33,33
 /usr/include/google/protobuf/arena.h:177,33,33
 /usr/include/google/protobuf/arena.h:179,33,33
-/build/emit-app//src/emit-app/src/control_socket.cpp:158,32,32
-/build/emit-app//src/emit-app/src/control_socket.cpp:181,32,32
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1424,32,32
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1425,32,32
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1500,32,32
@@ -2765,10 +2770,12 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc:70,32,32
 /src/opentelemetry-cpp/sdk/src/trace/exporter.cc:14,32,32
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1608,32,32
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:423,32,32
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:175,32,32
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:234,32,32
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1899,32,32
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/atomicity.h:71,32,32
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:201,32,32
 /usr/include/c++/13/bits/atomic_base.h:873,32,32
 /usr/include/c++/13/bits/basic_string.h:900,32,32
 /usr/include/c++/13/bits/basic_string.h:913,32,32
@@ -2860,7 +2867,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/std_function.h:142,31,31
 /usr/include/c++/13/bits/std_function.h:247,31,31
 /usr/include/c++/13/bits/stl_bvector.h:107,31,31
-/build/emit-app//src/emit-app/src/control_socket.cpp:125,30,30
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1990,30,30
 /opt/otelcpp/include/opentelemetry/common/key_value_iterable.h:45,30,30
 /opt/otelcpp/include/opentelemetry/context/context.h:65,30,30
@@ -2919,7 +2925,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:33,30,30
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:35,30,30
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:128,30,30
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3731,30,30
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:328,30,30
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:71,30,30
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:601,30,30
@@ -2934,7 +2939,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/condition_variable:178,30,30
 /usr/include/c++/13/condition_variable:205,30,30
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:222,29,29
-/build/emit-app//src/emit-app/src/control_socket.cpp:156,29,29
 /build/emit-app//src/emit-app/src/histogram.cpp:85,29,29
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/trace/v1/trace.pb.h:3092,29,29
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:351,29,29
@@ -2981,6 +2985,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/resource/resource.cc:38,29,29
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:101,29,29
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:96,29,29
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244,29,29
 /usr/include/c++/13/bits/char_traits.h:411,29,29
 /usr/include/c++/13/bits/charconv.h:67,29,29
 /usr/include/c++/13/bits/hashtable.h:2546,29,29
@@ -2991,6 +2996,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/ostream:572,29,29
 /usr/include/grpcpp/client_context.h:274,29,29
 /usr/include/grpcpp/security/credentials.h:150,29,29
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:21,28,28
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1409,28,28
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1485,28,28
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1988,28,28
@@ -3060,6 +3066,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc:65,28,28
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:81,28,28
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:86,28,28
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:410,28,28
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:387,28,28
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:115,28,28
 /usr/include/c++/13/bits/basic_string.h:3665,28,28
@@ -3138,6 +3145,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:69,27,27
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:389,27,27
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:176,27,27
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:194,27,27
 /usr/include/c++/13/bits/hashtable.h:2336,27,27
 /usr/include/c++/13/bits/shared_ptr_base.h:1178,27,27
 /usr/include/c++/13/bits/stl_tree.h:1255,27,27
@@ -3152,7 +3160,7 @@ inlines,vmsize,filesize
 /usr/include/google/protobuf/arena.h:704,27,27
 [section .init],27,27
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:86,26,26
-/build/emit-app//src/emit-app/src/control_socket.cpp:294,26,26
+/build/emit-app//src/emit-app/src/control_socket.cpp:292,26,26
 /build/emit-app//src/emit-app/src/main.cpp:38,26,26
 /build/emit-app//src/emit-app/src/main.cpp:39,26,26
 /build/emit-app//src/emit-app/src/main.cpp:40,26,26
@@ -3215,10 +3223,10 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:206,26,26
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:391,26,26
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:393,26,26
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:164,26,26
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:80,26,26
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:574,26,26
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:237,26,26
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:201,26,26
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:0,26,26
 /usr/include/c++/13/bits/atomic_base.h:418,26,26
 /usr/include/c++/13/bits/atomic_base.h:645,26,26
 /usr/include/c++/13/bits/basic_string.tcc:179,26,26
@@ -3279,8 +3287,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:94,25,25
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:99,25,25
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_wait.h:126,25,25
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:410,25,25
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:625,25,25
 /usr/include/c++/13/bits/basic_string.h:2698,25,25
 /usr/include/c++/13/bits/basic_string.tcc:181,25,25
 /usr/include/c++/13/bits/charconv.h:61,25,25
@@ -3295,6 +3301,7 @@ inlines,vmsize,filesize
 /usr/include/c++/13/sstream:617,25,25
 /usr/include/c++/13/sstream:627,25,25
 /usr/include/google/protobuf/arenastring.h:393,25,25
+/build/emit-app//src/emit-app/src/control_socket.cpp:142,24,24
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1353,24,24
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:5503,24,24
 /opt/otelcpp/include/opentelemetry/sdk/instrumentationscope/scope_configurator.h:86,24,24
@@ -3405,7 +3412,7 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:112,23,23
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:188,23,23
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:99,23,23
-/build/emit-app//src/emit-app/src/control_socket.cpp:47,23,23
+/build/emit-app//src/emit-app/src/control_socket.cpp:49,23,23
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1685,23,23
 /opt/otelcpp/include/opentelemetry/context/context.h:133,23,23
 /opt/otelcpp/include/opentelemetry/context/context.h:134,23,23
@@ -3464,10 +3471,8 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:227,23,23
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:75,23,23
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:142,23,23
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:423,23,23
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:99,23,23
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61,23,23
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1564,23,23
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:76,23,23
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/string_view:619,23,23
 /usr/include/c++/13/bits/basic_string.h:528,23,23
 /usr/include/c++/13/bits/hashtable.h:2107,23,23
@@ -3482,9 +3487,12 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_uninitialized.h:163,23,23
 /usr/include/c++/13/bits/stl_vector.h:601,23,23
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:101,22,22
-/build/emit-app//src/emit-app/src/control_socket.cpp:317,22,22
+/build/emit-app//src/emit-app/src/control_socket.cpp:315,22,22
+/build/emit-app//src/emit-app/src/control_socket.cpp:77,22,22
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:22,22,22
 /opt/otelcpp/include/opentelemetry/sdk/common/attribute_utils.h:392,22,22
 /opt/otelcpp/include/opentelemetry/sdk/logs/batch_log_record_processor_options.h:81,22,22
+/src/emit-app/include/pacer.hpp:49,22,22
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:440,22,22
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:174,22,22
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:199,22,22
@@ -3550,8 +3558,8 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:102,22,22
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:388,22,22
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:390,22,22
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:164,22,22
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:125,22,22
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1902,22,22
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:0,22,22
 /usr/include/c++/13/bits/hashtable.h:2070,22,22
 /usr/include/c++/13/bits/hashtable_policy.h:993,22,22
@@ -3571,8 +3579,10 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:201,21,21
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:236,21,21
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:273,21,21
-/build/emit-app//src/emit-app/src/control_socket.cpp:54,21,21
-/build/emit-app//src/emit-app/src/control_socket.cpp:60,21,21
+/build/emit-app//src/emit-app/src/control_socket.cpp:165,21,21
+/build/emit-app//src/emit-app/src/control_socket.cpp:184,21,21
+/build/emit-app//src/emit-app/src/control_socket.cpp:56,21,21
+/build/emit-app//src/emit-app/src/control_socket.cpp:62,21,21
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/logs/v1/logs_service.pb.h:610,21,21
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/metrics/v1/metrics_service.pb.h:610,21,21
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/trace/v1/trace_service.pb.h:610,21,21
@@ -3580,6 +3590,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:291,21,21
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:335,21,21
 /opt/otelcpp/include/opentelemetry/trace/span_context_kv_iterable_view.h:78,21,21
+/src/emit-app/include/thread_cpu.hpp:25,21,21
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:67,21,21
 /src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../utility/utility.h:230,21,21
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_client.cc:411,21,21
@@ -3643,6 +3654,7 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc:42,21,21
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor.cc:347,21,21
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:69,21,21
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:99,21,21
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable_policy.h:0,21,21
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:738,21,21
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:217,21,21
@@ -3664,7 +3676,8 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:138,20,20
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:167,20,20
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:180,20,20
-/build/emit-app//src/emit-app/src/control_socket.cpp:98,20,20
+/build/emit-app//src/emit-app/src/control_socket.cpp:100,20,20
+/build/emit-app//src/emit-app/src/control_socket.cpp:127,20,20
 /build/emit-app//src/emit-app/src/histogram.cpp:18,20,20
 /build/emit-app//src/emit-app/src/main.cpp:20,20,20
 /build/emit-app//src/emit-app/src/main.cpp:28,20,20
@@ -3823,7 +3836,6 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:105,19,19
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:98,19,19
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:161,19,19
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:194,19,19
 /usr/include/c++/13/bits/charconv.h:100,19,19
 /usr/include/c++/13/bits/hashtable.h:1382,19,19
 /usr/include/c++/13/bits/hashtable.h:1984,19,19
@@ -3836,11 +3848,10 @@ inlines,vmsize,filesize
 /usr/include/grpcpp/support/time.h:79,19,19
 /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29,19,19
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:96,18,18
-/build/emit-app//src/emit-app/src/control_socket.cpp:117,18,18
-/build/emit-app//src/emit-app/src/control_socket.cpp:194,18,18
-/build/emit-app//src/emit-app/src/control_socket.cpp:195,18,18
-/build/emit-app//src/emit-app/src/control_socket.cpp:238,18,18
-/build/emit-app//src/emit-app/src/control_socket.cpp:336,18,18
+/build/emit-app//src/emit-app/src/control_socket.cpp:119,18,18
+/build/emit-app//src/emit-app/src/control_socket.cpp:183,18,18
+/build/emit-app//src/emit-app/src/control_socket.cpp:233,18,18
+/build/emit-app//src/emit-app/src/control_socket.cpp:334,18,18
 /build/emit-app//src/emit-app/src/main.cpp:23,18,18
 /build/emit-app//src/emit-app/src/main.cpp:76,18,18
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1889,18,18
@@ -3932,6 +3943,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:874,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:541,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:551,18,18
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:625,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:647,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:68,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:1598,18,18
@@ -3941,6 +3953,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:152,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:590,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1898,18,18
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1902,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:218,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:513,18,18
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:448,18,18
@@ -3965,10 +3978,9 @@ inlines,vmsize,filesize
 /usr/include/google/protobuf/arena.h:601,18,18
 /usr/include/google/protobuf/repeated_field.h:688,18,18
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:127,17,17
-/build/emit-app//src/emit-app/src/control_socket.cpp:101,17,17
-/build/emit-app//src/emit-app/src/control_socket.cpp:183,17,17
-/build/emit-app//src/emit-app/src/control_socket.cpp:253,17,17
-/build/emit-app//src/emit-app/src/control_socket.cpp:40,17,17
+/build/emit-app//src/emit-app/src/control_socket.cpp:103,17,17
+/build/emit-app//src/emit-app/src/control_socket.cpp:164,17,17
+/build/emit-app//src/emit-app/src/control_socket.cpp:42,17,17
 /build/emit-app//src/emit-app/src/main.cpp:78,17,17
 /build/emit-app//src/emit-app/src/main.cpp:82,17,17
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1671,17,17
@@ -4053,13 +4065,14 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:2246,17,17
 /usr/include/c++/13/bits/stl_tree.h:2250,17,17
 /usr/include/c++/13/bits/vector.tcc:210,17,17
+[LOAD #2 [R]],17,17
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:107,16,16
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:119,16,16
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:121,16,16
-/build/emit-app//src/emit-app/src/control_socket.cpp:142,16,16
-/build/emit-app//src/emit-app/src/control_socket.cpp:214,16,16
-/build/emit-app//src/emit-app/src/control_socket.cpp:215,16,16
-/build/emit-app//src/emit-app/src/control_socket.cpp:216,16,16
+/build/emit-app//src/emit-app/src/control_socket.cpp:205,16,16
+/build/emit-app//src/emit-app/src/control_socket.cpp:206,16,16
+/build/emit-app//src/emit-app/src/control_socket.cpp:207,16,16
+/build/emit-app//src/emit-app/src/control_socket.cpp:240,16,16
 /build/emit-app//src/emit-app/src/histogram.cpp:122,16,16
 /build/emit-app//src/emit-app/src/histogram.cpp:45,16,16
 /build/emit-app//src/emit-app/src/histogram.cpp:80,16,16
@@ -4312,13 +4325,13 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1469,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:523,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:928,16,16
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:0,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:119,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:122,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1129,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:605,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/atomicity.h:108,16,16
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:440,16,16
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:0,16,16
 /usr/include/c++/13/bits/atomic_base.h:540,16,16
 /usr/include/c++/13/bits/basic_string.h:257,16,16
 /usr/include/c++/13/bits/basic_string.h:3183,16,16
@@ -4341,11 +4354,11 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/unordered_map.h:188,16,16
 /usr/include/c++/13/streambuf:505,16,16
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:264,15,15
-/build/emit-app//src/emit-app/src/control_socket.cpp:169,15,15
-/build/emit-app//src/emit-app/src/control_socket.cpp:197,15,15
-/build/emit-app//src/emit-app/src/control_socket.cpp:219,15,15
-/build/emit-app//src/emit-app/src/control_socket.cpp:245,15,15
+/build/emit-app//src/emit-app/src/control_socket.cpp:186,15,15
+/build/emit-app//src/emit-app/src/control_socket.cpp:210,15,15
 /build/emit-app//src/emit-app/src/main.cpp:89,15,15
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:28,15,15
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:43,15,15
 /opt/otelcpp/include/opentelemetry/common/key_value_iterable_view.h:67,15,15
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:242,15,15
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:376,15,15
@@ -4488,7 +4501,10 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_function.h:1182,15,15
 /usr/include/c++/13/sstream:618,15,15
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:186,14,14
+/build/emit-app//src/emit-app/src/control_socket.cpp:248,14,14
 /build/emit-app//src/emit-app/src/main.cpp:35,14,14
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:31,14,14
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:37,14,14
 /build/emit-app//src/emit-app/src/workload.cpp:0,14,14
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4996,14,14
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:5034,14,14
@@ -4501,6 +4517,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/nostd/unique_ptr.h:124,14,14
 /opt/otelcpp/include/opentelemetry/sdk/trace/random_id_generator.h:20,14,14
 /opt/otelcpp/include/opentelemetry/trace/trace_state.h:40,14,14
+/src/emit-app/include/thread_cpu.hpp:34,14,14
 /src/opentelemetry-cpp/api/include/opentelemetry/common/detail/ascii.h:37,14,14
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:53,14,14
 /src/opentelemetry-cpp/api/include/opentelemetry/common/timestamp.h:34,14,14
@@ -4619,6 +4636,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1337,14,14
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:106,14,14
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:398,14,14
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:114,14,14
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:277,14,14
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/typeinfo:0,14,14
 /usr/include/c++/13/atomic:297,14,14
@@ -4635,8 +4653,9 @@ inlines,vmsize,filesize
 /usr/include/c++/13/sstream:149,14,14
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:103,13,13
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:226,13,13
-/build/emit-app//src/emit-app/src/control_socket.cpp:205,13,13
-/build/emit-app//src/emit-app/src/control_socket.cpp:304,13,13
+/build/emit-app//src/emit-app/src/control_socket.cpp:131,13,13
+/build/emit-app//src/emit-app/src/control_socket.cpp:141,13,13
+/build/emit-app//src/emit-app/src/control_socket.cpp:302,13,13
 /build/emit-app//src/emit-app/src/histogram.cpp:116,13,13
 /build/emit-app//src/emit-app/src/histogram.cpp:78,13,13
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/logs/v1/logs.pb.h:1101,13,13
@@ -4763,7 +4782,6 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc:24,13,13
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc:59,13,13
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:260,13,13
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:716,13,13
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:1610,13,13
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:401,13,13
 /usr/include/c++/13/bits/basic_string.h:217,13,13
@@ -4779,7 +4797,6 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/stl_tree.h:2247,13,13
 /usr/include/c++/13/ostream:223,13,13
 /usr/include/c++/13/ostream:574,13,13
-[LOAD #2 [R]],13,13
 [LOAD #3 [RX]],13,13
 [section .fini],13,13
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:117,12,12
@@ -4788,10 +4805,12 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:220,12,12
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:88,12,12
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:92,12,12
-/build/emit-app//src/emit-app/src/control_socket.cpp:196,12,12
+/build/emit-app//src/emit-app/src/control_socket.cpp:133,12,12
+/build/emit-app//src/emit-app/src/control_socket.cpp:185,12,12
 /build/emit-app//src/emit-app/src/main.cpp:34,12,12
 /build/emit-app//src/emit-app/src/main.cpp:55,12,12
 /build/emit-app//src/emit-app/src/main.cpp:91,12,12
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:34,12,12
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/logs/v1/logs_service.pb.h:83,12,12
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/metrics/v1/metrics_service.pb.h:83,12,12
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/collector/trace/v1/trace_service.pb.h:83,12,12
@@ -4807,6 +4826,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/sdk/trace/batch_span_processor_options.h:70,12,12
 /opt/otelcpp/include/opentelemetry/sdk/trace/samplers/always_on.h:44,12,12
 /opt/otelcpp/include/opentelemetry/trace/trace_state.h:42,12,12
+/src/emit-app/include/pacer.hpp:44,12,12
 /src/opentelemetry-cpp/api/include/opentelemetry/common/key_value_iterable_view.h:78,12,12
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:27,12,12
 /src/opentelemetry-cpp/api/include/opentelemetry/common/timestamp.h:155,12,12
@@ -4988,10 +5008,14 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:421,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:639,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:664,12,12
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:716,12,12
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/refwrap.h:347,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:612,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:619,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:148,12,12
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:71,12,12
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1111,12,12
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1910,12,12
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:76,12,12
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:518,12,12
 /usr/include/c++/13/bits/basic_ios.h:322,12,12
 /usr/include/c++/13/bits/basic_string.h:409,12,12
@@ -5020,8 +5044,9 @@ inlines,vmsize,filesize
 /usr/include/google/protobuf/arenastring.h:414,12,12
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:100,11,11
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:113,11,11
-/build/emit-app//src/emit-app/src/control_socket.cpp:46,11,11
-/build/emit-app//src/emit-app/src/control_socket.cpp:49,11,11
+/build/emit-app//src/emit-app/src/control_socket.cpp:139,11,11
+/build/emit-app//src/emit-app/src/control_socket.cpp:48,11,11
+/build/emit-app//src/emit-app/src/control_socket.cpp:51,11,11
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1475,11,11
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/logs/v1/logs.pb.h:1366,11,11
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/trace/v1/trace.pb.h:2124,11,11
@@ -5143,7 +5168,6 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:643,11,11
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:545,11,11
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:646,11,11
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:0,11,11
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:523,11,11
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:706,11,11
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:302,11,11
@@ -5176,10 +5200,10 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:227,10,10
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:291,10,10
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:76,10,10
-/build/emit-app//src/emit-app/src/control_socket.cpp:228,10,10
-/build/emit-app//src/emit-app/src/control_socket.cpp:246,10,10
-/build/emit-app//src/emit-app/src/control_socket.cpp:51,10,10
-/build/emit-app//src/emit-app/src/control_socket.cpp:75,10,10
+/build/emit-app//src/emit-app/src/control_socket.cpp:196,10,10
+/build/emit-app//src/emit-app/src/control_socket.cpp:223,10,10
+/build/emit-app//src/emit-app/src/control_socket.cpp:241,10,10
+/build/emit-app//src/emit-app/src/control_socket.cpp:53,10,10
 /build/emit-app//src/emit-app/src/histogram.cpp:117,10,10
 /build/emit-app//src/emit-app/src/histogram.cpp:58,10,10
 /build/emit-app//src/emit-app/src/histogram.cpp:62,10,10
@@ -5386,7 +5410,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:0,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:901,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:537,10,10
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:630,10,10
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:0,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:2525,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable_policy.h:2029,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:517,10,10
@@ -5402,7 +5426,6 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:734,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:199,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:406,10,10
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:114,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:707,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:389,10,10
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:157,10,10
@@ -5427,11 +5450,11 @@ inlines,vmsize,filesize
 /usr/include/c++/13/sstream:338,10,10
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:134,9,9
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:254,9,9
-/build/emit-app//src/emit-app/src/control_socket.cpp:284,9,9
-/build/emit-app//src/emit-app/src/control_socket.cpp:290,9,9
-/build/emit-app//src/emit-app/src/control_socket.cpp:306,9,9
-/build/emit-app//src/emit-app/src/control_socket.cpp:318,9,9
-/build/emit-app//src/emit-app/src/control_socket.cpp:50,9,9
+/build/emit-app//src/emit-app/src/control_socket.cpp:279,9,9
+/build/emit-app//src/emit-app/src/control_socket.cpp:285,9,9
+/build/emit-app//src/emit-app/src/control_socket.cpp:304,9,9
+/build/emit-app//src/emit-app/src/control_socket.cpp:316,9,9
+/build/emit-app//src/emit-app/src/control_socket.cpp:52,9,9
 /build/emit-app//src/emit-app/src/histogram.cpp:50,9,9
 /build/emit-app//src/emit-app/src/main.cpp:87,9,9
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1690,9,9
@@ -5469,6 +5492,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/sdk/trace/batch_span_processor_options.h:74,9,9
 /opt/otelcpp/include/opentelemetry/sdk/trace/batch_span_processor_options.h:82,9,9
 /opt/otelcpp/include/opentelemetry/trace/trace_id.h:68,9,9
+/src/emit-app/include/pacer.hpp:43,9,9
 /src/opentelemetry-cpp/api/include/opentelemetry/common/detail/ascii.h:91,9,9
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:51,9,9
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:39,9,9
@@ -5639,14 +5663,14 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:280,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:518,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:524,9,9
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:96,9,9
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:630,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1040,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:632,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:330,9,9
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1909,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:487,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:637,9,9
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:646,9,9
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:70,9,9
 /usr/include/c++/13/bits/functional_hash.h:128,9,9
 /usr/include/c++/13/bits/hashtable.h:1409,9,9
 /usr/include/c++/13/bits/hashtable.h:1410,9,9
@@ -5681,20 +5705,22 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:169,8,8
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:173,8,8
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:259,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:146,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:162,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:167,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:203,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:210,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:217,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:218,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:266,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:307,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:322,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:41,8,8
-/build/emit-app//src/emit-app/src/control_socket.cpp:56,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:134,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:135,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:158,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:190,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:194,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:201,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:208,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:209,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:261,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:305,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:320,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:43,8,8
+/build/emit-app//src/emit-app/src/control_socket.cpp:58,8,8
 /build/emit-app//src/emit-app/src/main.cpp:21,8,8
 /build/emit-app//src/emit-app/src/main.cpp:44,8,8
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:30,8,8
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/common/v1/common.pb.h:1891,8,8
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4238,8,8
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4312,8,8
@@ -5705,6 +5731,8 @@ inlines,vmsize,filesize
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/trace/v1/trace.pb.h:2177,8,8
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/trace/v1/trace.pb.h:2538,8,8
 /opt/otelcpp/include/opentelemetry/context/runtime_context.h:370,8,8
+/src/emit-app/include/pacer.hpp:26,8,8
+/src/emit-app/include/thread_cpu.hpp:36,8,8
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:94,8,8
 /src/opentelemetry-cpp/api/include/opentelemetry/metrics/noop.h:100,8,8
 /src/opentelemetry-cpp/api/include/opentelemetry/metrics/noop.h:46,8,8
@@ -5909,17 +5937,17 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:62,8,8
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:91,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/alloc_traits.h:0,8,8
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:4209,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:548,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:405,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:109,8,8
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:96,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:574,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:2526,8,8
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/refwrap.h:347,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/semaphore_base.h:251,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1085,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:269,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_bvector.h:695,8,8
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1111,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1015,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:107,8,8
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:399,8,8
@@ -5974,7 +6002,11 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:250,7,7
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:253,7,7
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:272,7,7
-/build/emit-app//src/emit-app/src/control_socket.cpp:52,7,7
+/build/emit-app//src/emit-app/src/control_socket.cpp:287,7,7
+/build/emit-app//src/emit-app/src/control_socket.cpp:288,7,7
+/build/emit-app//src/emit-app/src/control_socket.cpp:289,7,7
+/build/emit-app//src/emit-app/src/control_socket.cpp:290,7,7
+/build/emit-app//src/emit-app/src/control_socket.cpp:54,7,7
 /build/emit-app//src/emit-app/src/histogram.cpp:91,7,7
 /build/emit-app//src/emit-app/src/histogram.cpp:92,7,7
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4184,7,7
@@ -5991,6 +6023,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/sdk/trace/samplers/always_on.h:0,7,7
 /opt/otelcpp/include/opentelemetry/sdk/trace/samplers/always_on.h:45,7,7
 /opt/otelcpp/include/opentelemetry/sdk/trace/samplers/always_on.h:51,7,7
+/src/emit-app/include/pacer.hpp:53,7,7
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:63,7,7
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:70,7,7
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:47,7,7
@@ -6116,13 +6149,13 @@ inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:234,7,7
 /src/opentelemetry-cpp/sdk/src/trace/span.cc:253,7,7
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc:66,7,7
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:4209,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:892,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:153,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:539,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:540,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:633,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:225,7,7
+/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:702,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:2528,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:417,7,7
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1072,7,7
@@ -6159,11 +6192,11 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:209,6,6
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:244,6,6
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:281,6,6
-/build/emit-app//src/emit-app/src/control_socket.cpp:235,6,6
-/build/emit-app//src/emit-app/src/control_socket.cpp:242,6,6
-/build/emit-app//src/emit-app/src/control_socket.cpp:249,6,6
-/build/emit-app//src/emit-app/src/control_socket.cpp:251,6,6
-/build/emit-app//src/emit-app/src/control_socket.cpp:94,6,6
+/build/emit-app//src/emit-app/src/control_socket.cpp:230,6,6
+/build/emit-app//src/emit-app/src/control_socket.cpp:237,6,6
+/build/emit-app//src/emit-app/src/control_socket.cpp:244,6,6
+/build/emit-app//src/emit-app/src/control_socket.cpp:246,6,6
+/build/emit-app//src/emit-app/src/control_socket.cpp:96,6,6
 /build/emit-app//src/emit-app/src/workload.cpp:36,6,6
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4237,6,6
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4311,6,6
@@ -6288,14 +6321,12 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:271,5,5
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:274,5,5
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:287,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:141,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:163,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:164,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:188,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:201,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:332,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:335,5,5
-/build/emit-app//src/emit-app/src/control_socket.cpp:62,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:128,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:136,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:170,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:330,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:333,5,5
+/build/emit-app//src/emit-app/src/control_socket.cpp:64,5,5
 /build/emit-app//src/emit-app/src/histogram.cpp:101,5,5
 /build/emit-app//src/emit-app/src/histogram.cpp:106,5,5
 /build/emit-app//src/emit-app/src/histogram.cpp:111,5,5
@@ -6304,6 +6335,7 @@ inlines,vmsize,filesize
 /opt/otelcpp/include/opentelemetry/context/context.h:131,5,5
 /opt/otelcpp/include/opentelemetry/nostd/shared_ptr.h:93,5,5
 /opt/otelcpp/include/opentelemetry/sdk/logs/batch_log_record_processor_options.h:82,5,5
+/src/emit-app/include/pacer.hpp:69,5,5
 /src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:57,5,5
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:23,5,5
 /src/opentelemetry-cpp/api/include/opentelemetry/common/string_util.h:57,5,5
@@ -6531,28 +6563,31 @@ inlines,vmsize,filesize
 /usr/include/c++/13/ostream:575,5,5
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:221,4,4
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:314,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:212,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:231,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:154,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:203,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:226,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:264,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:265,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:266,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:267,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:268,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:269,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:270,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:271,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:272,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:273,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:274,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:275,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:276,4,4
 /build/emit-app//src/emit-app/src/control_socket.cpp:277,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:278,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:279,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:280,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:281,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:282,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:89,4,4
+/build/emit-app//src/emit-app/src/control_socket.cpp:91,4,4
 /build/emit-app//src/emit-app/src/histogram.cpp:100,4,4
 /build/emit-app//src/emit-app/src/histogram.cpp:105,4,4
 /build/emit-app//src/emit-app/src/histogram.cpp:110,4,4
 /build/emit-app//src/emit-app/src/histogram.cpp:29,4,4
 /build/emit-app//src/emit-app/src/histogram.cpp:31,4,4
 /build/emit-app//src/emit-app/src/main.cpp:56,4,4
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:39,4,4
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:40,4,4
 /build/emit-app//src/emit-app/src/workload.cpp:14,4,4
 /build/emit-app//src/emit-app/src/workload.cpp:35,4,4
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/logs/v1/logs.pb.h:1419,4,4
@@ -6947,9 +6982,7 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:389,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:407,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_function.h:589,4,4
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:0,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:143,4,4
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_pair.h:187,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1939,4,4
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:208,4,4
@@ -6992,11 +7025,12 @@ inlines,vmsize,filesize
 /usr/include/c++/13/bits/unordered_map.h:191,4,4
 /usr/include/c++/13/bits/unordered_map.h:396,4,4
 /usr/include/c++/13/bits/vector.tcc:283,4,4
-/build/emit-app//src/emit-app/src/control_socket.cpp:105,3,3
-/build/emit-app//src/emit-app/src/control_socket.cpp:174,3,3
-/build/emit-app//src/emit-app/src/control_socket.cpp:267,3,3
-/build/emit-app//src/emit-app/src/control_socket.cpp:79,3,3
-/build/emit-app//src/emit-app/src/control_socket.cpp:84,3,3
+/build/emit-app//src/emit-app/src/control_socket.cpp:107,3,3
+/build/emit-app//src/emit-app/src/control_socket.cpp:150,3,3
+/build/emit-app//src/emit-app/src/control_socket.cpp:262,3,3
+/build/emit-app//src/emit-app/src/control_socket.cpp:81,3,3
+/build/emit-app//src/emit-app/src/control_socket.cpp:86,3,3
+/build/emit-app//src/emit-app/src/thread_cpu.cpp:33,3,3
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/logs/v1/logs.pb.h:1459,3,3
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4693,3,3
 /build/otelcpp/generated/third_party/opentelemetry-proto/opentelemetry/proto/metrics/v1/metrics.pb.h:4777,3,3
@@ -7079,7 +7113,6 @@ inlines,vmsize,filesize
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:316,3,3
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:331,3,3
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:358,3,3
-/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:702,3,3
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable.h:456,3,3
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/hashtable_policy.h:381,3,3
 /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr_base.h:1091,3,3
@@ -7112,7 +7145,6 @@ inlines,vmsize,filesize
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:157,2,2
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:170,2,2
 /build/emit-app//src/emit-app/src/backend_otelcpp.cpp:175,2,2
-/build/emit-app//src/emit-app/src/control_socket.cpp:137,2,2
 /opt/otelcpp/include/opentelemetry/logs/logger.h:113,2,2
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1014,2,2
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc:1032,2,2
