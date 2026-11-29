@@ -8,11 +8,13 @@
 | Physical cores | 6 |
 | Threads | 12 |
 | CPU governor | performance |
+| CPU idle states | acpi_idle: POLL, C1, C2, C3 |
+| Kernel idle options | none |
 | Hyperthreading | True |
 | Kernel | 7.2.9-201.fc44.x86_64 |
 | Container engine | podman podman version 5.8.9 |
-| Load avg (1m) | 0.3828125 |
-| Started | 2026-11-22T15:29:52.371333+00:00 |
+| Load avg (1m) | 0.03271484375 |
+| Started | 2026-11-29T06:39:55.627373+00:00 |
 
 ## Warnings
 
@@ -32,15 +34,28 @@
 
 | Metric | microtel | microtel-grpc | otelcpp-grpc | otelcpp-http |
 |--------|--------|--------|--------|--------|
-| StartSpan p50 (ns) | 215 [210–224] | 210 [210–211] | 588 [512–662] | 634 [581–689] |
-| StartSpan p95 (ns) | 474 [460–484] | 447 [387–468] | 3380 [3350–3426] | 3356 [3315–3382] |
-| StartSpan p99 (ns) | 755 [667–816] | 718 [510–848] | 4024 [3995–4082] | 4005 [3986–4026] |
-| Flush latency p50 (ns) | 3124800 [2933020–3385471] | 6000302 [5438903–6527184] | 2127705 [1953756–2467211] | 2200417 [1903931–2505768] |
-| Spans/sec | 1,439,519 [1,382,860–1,479,179] | 1,038,099 [966,757–1,105,871] | 688,475 [638,546–732,000] | 718,739 [691,512–745,571] |
-| Throughput (Mbps) | 1745.1 [1610.7–1859.2] | 908.9 [835.6–1002.8] | 2312.6 [1949.3–2475.5] | 2170.7 [1907.4–2515.9] |
-| Delivery rate (sink/emitted) | 100.00% | 100.00% | 88.14% | 87.73% |
-| Wire bytes/span | 68.2 [68.2–68.2] | 68.2 [68.2–68.2] | 68.4 [68.3–68.4] | 68.3 [68.3–68.3] |
+| StartSpan p50 (ns) | 214 [208–221] | 211 [210–218] | 564 [504–627] | 716 [692–740] |
+| StartSpan p95 (ns) | 472 [450–480] | 470 [442–482] | 3444 [3378–3507] | 3269 [3180–3322] |
+| StartSpan p99 (ns) | 585 [510–687] | 770 [560–868] | 4009 [3994–4268] | 3996 [3973–4024] |
+| Flush latency p50 (ns) | 3307912 [3078535–3531690] | 1913358 [1577974–2413310] | 2278429 [2095834–2575710] | 2232497 [2119441–2348260] |
+| Emit + flush p50 (ns) | 6787280 [6640876–7062741] | 5519902 [5122952–6050676] | 11671630 [11258178–11999452] | 11537763 [11273041–11880691] |
+| Spans/sec | 1,473,349 [1,415,882–1,505,831] | 1,811,637 [1,652,709–1,952,002] | 744,304 [710,147–772,052] | 775,492 [740,877–795,580] |
+| Throughput (Mbps) | 1648.5 [1544.0–1771.3] | 2850.4 [2259.9–3456.3] | 2039.0 [1820.5–2251.2] | 2181.2 [2071.4–2310.3] |
+| Delivery rate (sink/emitted) | 100.00% | 100.00% | 86.53% | 89.36% |
+| Wire bytes/span | 68.2 [68.2–68.2] | 68.2 [68.2–68.2] | 68.3 [68.3–68.4] | 68.3 [68.3–68.3] |
 | Spans dropped (total) | 0 | 0 | 0 | 0 |
+| CPU source | cgroup, 5 runs | cgroup, 5 runs | cgroup, 5 runs | cgroup, 5 runs |
+| CPU per span basis | delivered (500,000) | delivered (500,000) | delivered (432,675) | delivered (446,824) |
+| CPU ns/span, total (÷ microtel) | 790 (1.00×) | 757 (0.96×) | 1,744 (2.21×) | 1,739 (2.20×) |
+| CPU ns/span, user | 537 (1.00×) | 544 (1.01×) | 1,494 (2.78×) | 1,497 (2.79×) |
+| CPU ns/span, system | 254 (1.00×) | 213 (0.84×) | 250 (0.98×) | 243 (0.96×) |
+| CPU ns/span, emitting threads, by subtraction | 317 (1.00×) | 317 (1.00×) | 1,057 (3.33×) | 1,040 (3.28×) |
+| CPU ns/span, emitting threads, self-reported | 312 (1.00×) | 311 (1.00×) | 1,051 (3.37×) | 1,035 (3.31×) |
+| CPU ns/span, emitting threads, self-reported user / system | 308 / 4 | 304 / 6 | 929 / 122 | 946 / 89 |
+| CPU ns/span, other threads | 473 (1.00×) | 440 (0.93×) | 686 (1.45×) | 699 (1.48×) |
+| CPU cores used | 0.016 (1.00×) | 0.015 (0.96×) | 0.029 (1.89×) | 0.030 (1.95×) |
+
+CPU: the SUT container's cgroup v2 `cpu.stat` ("cgroup"), or the process's `/proc/<pid>/stat` when that is unreadable ("proc"), over one window per SUT in each of the five runs, summed (25.4, 25.5, 25.7 s in all): from the end of warm-up to after the last sample's flush. Per span delivered at the sink (emitted, for the no-op baseline). Emitting threads "by subtraction" are the process total minus the other threads' `/proc/<pid>/task/*/schedstat`; "self-reported" is the workload threads' own `CLOCK_THREAD_CPUTIME_ID` (user / system from `getrusage(RUSAGE_THREAD)`). Summed over the five runs, so no spread is shown. See `bench/docs/methodology.md`.
 
 ---
 

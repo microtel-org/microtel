@@ -3,7 +3,7 @@ compileunits,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/sync_instruments.cc,69232,69232
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc,56251,56163
 [section .rela.dyn],47136,47136
-[section .rodata],44304,44304
+[section .rodata],44528,44528
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc,42728,42728
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_aggregation.cc,34420,34420
 /src/opentelemetry-cpp/sdk/src/metrics/state/temporal_metric_storage.cc,32167,32167
@@ -18,7 +18,7 @@ compileunits,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/instrumentationscope/instrumentation_scope.cc,22096,22096
 /src/opentelemetry-cpp/sdk/src/trace/tracer_context.cc,20486,20486
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,20274,20146
-[section .gcc_except_table],20226,20226
+[section .gcc_except_table],20234,20234
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,19568,19568
 /src/opentelemetry-cpp/sdk/src/logs/logger_provider.cc,18206,18206
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/histogram_aggregation.cc,17647,17623
@@ -28,14 +28,14 @@ compileunits,vmsize,filesize
 [section .data.rel.ro],15752,15784
 /src/opentelemetry-cpp/sdk/src/common/env_variables.cc,15066,15066
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,14542,14542
-[section .dynstr],14165,14165
+[section .dynstr],14291,14291
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_metric_utils.cc,13960,13960
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,13528,13512
+/src/emit-app/src/control_socket.cpp,13486,13486
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,13072,13072
 /src/opentelemetry-cpp/sdk/src/logs/multi_recordable.cc,12730,12722
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,11956,11956
-/src/emit-app/src/control_socket.cpp,11838,11838
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,11137,11137
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,11123,11123
 /src/opentelemetry-cpp/sdk/src/logs/logger.cc,10254,10254
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader.cc,10232,10232
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor.cc,10056,10056
@@ -48,21 +48,21 @@ compileunits,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_metric_exporter_options.cc,6380,6380
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_log_record_exporter_options.cc,6364,6364
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc,6052,6052
-[Unmapped],0,5438
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,5400,5400
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,5368,5368
-[section .rela.plt],4920,4920
+[section .rela.plt],4992,4992
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,4841,4841
 /src/opentelemetry-cpp/sdk/src/common/global_log_handler.cc,4387,4346
 /src/opentelemetry-cpp/sdk/src/trace/span.cc,4240,4240
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,4182,4182
-[section .plt],3296,3296
+[section .plt],3344,3344
 /src/emit-app/src/main.cpp,3264,3264
+[Unmapped],0,3030
 /src/opentelemetry-cpp/sdk/src/common/random.cc,2358,2357
 [section .data],2264,2264
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc,2214,1710
 [ELF Section Headers],0,2048
-[section .got.plt],1664,1664
+[section .got.plt],1688,1688
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,1656,1656
 [section .dynamic],1472,1472
 /src/emit-app/src/histogram.cpp,1357,1357
@@ -79,27 +79,28 @@ compileunits,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,634,602
 /src/opentelemetry-cpp/sdk/src/logs/batch_log_record_processor_options.cc,624,624
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,624,624
-[section .gnu.version],536,536
-[section .gnu.version_r],528,528
+[section .gnu.version_r],544,544
+[section .gnu.version],542,542
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,505,505
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,489,489
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,405,405
-/src/emit-app/src/workload.cpp,404,404
+/src/emit-app/src/workload.cpp,401,401
 /src/opentelemetry-cpp/sdk/src/common/empty_attributes.cc,396,380
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/drop_aggregation.cc,360,360
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_grpc_utils.cc,336,336
 /src/opentelemetry-cpp/sdk/src/trace/random_id_generator.cc,328,328
 [section .shstrtab],0,303
 [section .text],293,293
+/src/emit-app/src/thread_cpu.cpp,273,273
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,245,245
 [section .eh_frame],196,196
 /src/opentelemetry-cpp/sdk/src/logs/exporter.cc,176,176
 /src/opentelemetry-cpp/sdk/src/trace/exporter.cc,176,176
 [section .got],112,112
 [section .comment],0,84
-[LOAD #5 [RW]],64,40
 [section .tbss],64,0
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,49,49
+[LOAD #5 [RW]],40,16
 [section .eh_frame_hdr],28,28
 [section .init],27,27
 [section .init_array],0,24
@@ -107,4 +108,4 @@ compileunits,vmsize,filesize
 [section .fini],13,13
 [section .fini_array],0,8
 [section .plt.got],8,8
-[LOAD #2 [R]],1,1
+[LOAD #2 [R]],5,5

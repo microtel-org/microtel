@@ -1,14 +1,40 @@
 # Library sizes: otelcpp-grpc vs microtel (stripped emit_app + loaded shared libraries)
 
-> Re-measured 2026-11-27 for **v1.3.0**: the microtel image was rebuilt from the release branch head and every microtel figure below is new. The otelcpp-grpc rows were not rebuilt: they are the 2026-11-22 measurement of opentelemetry-cpp v1.30.0, whose code has not changed, and the rebuilt microtel image has the same runtime package versions and library sizes as on 2026-11-22, so the shared base below still compares like with like. Both measurements ran on the same host, after its repair (the faulty DIMM was replaced, and a stress-ng screen passed).
+> Re-measured 2026-11-29 for **v1.4.0**: both images are the [benchmark snapshot](../README.md)'s, built from `master` at `19f9d39`, and every figure below is new. The v1.4.0 release literals change nothing measured here: a `--no-cache` rebuild of the microtel image at `ad2031f` produced a byte-identical `/emit_app`. Runtime package versions are unchanged from 2026-11-22 ([below](#versions)), so the shared base still compares like with like. Same host as v1.3.0.
 
 | | |
 |---|---|
-| **Build** | microtel: built 2026-11-27 from the `release/v1.3.0` head (`90cf7ec`, version literals 1.3.0), twice (the second with `--no-cache`); the two builds' `/emit_app`, stripped and unstripped, match section by section (sizes and contents of `.text`, `.rodata`, `.data`, `.data.rel.ro` and every other section), and their bloaty CSVs are identical. Measured 2026-11-27. otelcpp-grpc: not rebuilt for v1.3.0; built 2026-11-22 from the v1.2.6 tag (`59e5415`) with the opentelemetry-cpp v1.30.0 change to `bench/sut/otelcpp-*/Dockerfile` and `bench/emit-app/CMakeLists.txt` applied, twice (the second with `--no-cache`), and compared section by section. The otelcpp-grpc image is the [benchmark snapshot](../README.md)'s; the microtel one is not, because the snapshot measured v1.2.6 and was not re-run for v1.3.0. |
+| **Build** | Both images built 2026-11-29 from `master` at `19f9d39` (`src/` identical to `ad2031f`, the v1.4.0 release PR's base; version literals 1.3.0, the same length as 1.4.0), the [benchmark snapshot](../README.md)'s images. microtel was rebuilt at `ad2031f` with `--no-cache`, and the two `/emit_app` files, stripped and unstripped, are byte-identical. otelcpp-grpc builds opentelemetry-cpp v1.30.0, unchanged since 2026-11-22; only its emit-app changed (#537). The v1.3.0 tag (`74f8497`) was also built, with the same Dockerfile, for the comparison below. Measured 2026-11-29. |
 | **Packages** | Ubuntu 24.04 (`ubuntu:24.04`) runtime packages in each image; versions [below](#versions). opentelemetry-cpp v1.30.0, built from source. |
 | **Method** | Each `/emit_app`, stripped (GNU strip 2.42), split by compile unit with [bloaty](https://github.com/google/bloaty) (upstream `f1a83e6`), using the unstripped binary as `--debug-file`. Plus every shared library `ldd` resolves in the image, sized from the file on disk; two that ship unstripped are counted stripped. [Commands](#commands). |
 
-**v1.3.0 against v1.2.6:** the stripped microtel `/emit_app` grew by 12,320 B
+**v1.4.0 against v1.3.0:** the stripped microtel `/emit_app` is the same size,
+1,127,672 B in both, and the telemetry stack is 1,298,024 B, 1.3 MB, in both. The
+v1.3.0 figure published on 2026-11-27 was 1,103,096 B, which is 24,576 B short:
+it measured the `release/v1.3.0` head (`90cf7ec`), and the per-signal OTLP
+endpoints (#576, `2c6caef`) merged into `master` after that and shipped in the
+v1.3.0 tag. #576 is `config_validator.cpp` +12,792, `sdk_builder.cpp` +4,864 and
+`env_resolver.cpp` +4,352, with 3,200 B more read-only data, exception tables
+and dynamic-link tables (`toml_loader.cpp` −632, three changes of under 20 B).
+Built from the tag, v1.3.0 is 1,127,672 B, and the telemetry-stack ratio it
+shipped with was 10.4×, not 10.6×.
+
+Between the v1.3.0 tag and v1.4.0 the microtel compile units shrank by 2,752 B
+and unattributed sections grew by 2,752 B. The largest changes: the three OTLP exporters now share
+`OtlpExporterBase` (phase 1.3): `otlp_metric_exporter.cpp` −11,832,
+`otlp_log_exporter.cpp` −5,736, `otlp_exporter.cpp` −4,880. Growing are the gRPC
+send fan-out and deadline saturation (phase 2.2 and #572, `grpc_wire_codec.cpp` +4,408), the metric storages'
+shared `SeriesTable` (phase 1.2, gauge +4,116, histogram +2,952, exponential
+histogram +2,880, sum +448), the batch processors' ring queue and shared worker
+(phase 2.3, `batch_span_processor.cpp` +3,728) and saturated deadlines (#572,
+`export_transport_codec.cpp` +2,664); `otlp_encoder.cpp` −1,648 and `sdk_meter.cpp`
+−1,560 are the encoder and metric cleanups (phases 1.1 and 2.1). upb header code
+inlined into microtel's compile units fell by 1,489 B, so the microtel row is
+1,263 B smaller and the upb row 1,489 B smaller. The telemetry-stack ratio is
+**10.4×**.
+
+**v1.3.0 against v1.2.6** (as published for v1.3.0, measured at `90cf7ec`, so
+without #576): the stripped microtel `/emit_app` grew by 12,320 B
 (1,090,776 → 1,103,096). The microtel compile units grew by 11,021 B. The
 metrics pipeline is 9,785 B of it: `sdk_meter.cpp` +2,603,
 `metric_histogram_storage.cpp` +2,080, `otlp_metric_exporter.cpp` +1,736,
@@ -65,15 +91,15 @@ loader (`ld-linux-x86-64.so.2`) and `linux-vdso.so.1` are excluded.
 | C/C++ runtime (libstdc++, libgcc_s, libc, libm) | shared library | 5,857,288 | 5.9 | 23.0% |
 | protobuf | shared library | 3,056,272 | 3.1 | 12.0% |
 | Abseil (45 libabsl_*.so files) | shared library | 1,378,840 | 1.4 | 5.4% |
-| opentelemetry-cpp (static) | in binary | 911,022 | 0.9 | 3.6% |
+| opentelemetry-cpp (static) | in binary | 911,008 | 0.9 | 3.6% |
 | libopentelemetry_proto*.so (2 files, stripped copy; 9,275,688 B as shipped) | shared library | 638,712 | 0.6 | 2.5% |
 | re2 | shared library | 400,480 | 0.4 | 1.6% |
 | c-ares | shared library | 157,792 | 0.2 | 0.6% |
 | zlib | shared library | 113,000 | 0.1 | 0.4% |
-| emit-app | in binary | 48,682 | 0.0 | 0.2% |
+| emit-app | in binary | 50,600 | 0.1 | 0.2% |
 | libaddress_sorting.so.29 (gRPC package, not in the listed gRPC set) | shared library | 14,648 | 0.0 | 0.1% |
 | header-inlined third-party (protobuf/gRPC headers) | in binary | 8,149 | 0.0 | 0.0% |
-| unattributed (bloaty [section]/[Unmapped]/ELF rows, see below) | in binary | 164,931 | 0.2 | 0.6% |
+| unattributed (bloaty [section]/[Unmapped]/ELF rows, see below) | in binary | 163,027 | 0.2 | 0.6% |
 | **Total, incl. C/C++ runtime** | | **25,439,408** | **25.4** | 100.0% |
 | **Total, excl. C/C++ runtime** | | **19,582,120** | **19.6** | |
 
@@ -88,17 +114,17 @@ sections, so both footprints are now debug-free and comparable.
 
 | Library | Where | Bytes | MB | % of total |
 |---|---|---:|---:|---:|
-| OpenSSL (libssl + libcrypto) | shared library | 6,005,912 | 6.0 | 45.3% |
-| C/C++ runtime (libstdc++, libgcc_s, libc, libm) | shared library | 5,857,288 | 5.9 | 44.2% |
-| microtel (static) | in binary | 794,014 | 0.8 | 6.0% |
+| OpenSSL (libssl + libcrypto) | shared library | 6,005,912 | 6.0 | 45.2% |
+| C/C++ runtime (libstdc++, libgcc_s, libc, libm) | shared library | 5,857,288 | 5.9 | 44.1% |
+| microtel (static) | in binary | 814,127 | 0.8 | 6.1% |
 | nghttp2 | shared library | 170,352 | 0.2 | 1.3% |
 | zlib | shared library | 113,000 | 0.1 | 0.9% |
 | toml++ (header-only) | in binary | 55,949 | 0.1 | 0.4% |
-| emit-app | in binary | 33,137 | 0.0 | 0.3% |
-| upb (vendored, incl. utf8_range) | in binary | 32,683 | 0.0 | 0.2% |
-| unattributed (bloaty [section]/[Unmapped]/ELF rows, see below) | in binary | 187,313 | 0.2 | 1.4% |
-| **Total, incl. C/C++ runtime** | | **13,249,648** | **13.2** | 100.0% |
-| **Total, excl. C/C++ runtime** | | **7,392,360** | **7.4** | |
+| emit-app | in binary | 33,137 | 0.0 | 0.2% |
+| upb (vendored, incl. utf8_range) | in binary | 31,194 | 0.0 | 0.2% |
+| unattributed (bloaty [section]/[Unmapped]/ELF rows, see below) | in binary | 193,265 | 0.2 | 1.5% |
+| **Total, incl. C/C++ runtime** | | **13,274,224** | **13.3** | 100.0% |
+| **Total, excl. C/C++ runtime** | | **7,416,936** | **7.4** | |
 
 ## Subtotals
 
@@ -108,10 +134,10 @@ files in both images, byte for byte, from the same package versions (see [Versio
 | Subtotal | otelcpp-grpc bytes | MB | microtel bytes | MB |
 |---|---:|---:|---:|---:|
 | Shared base (OpenSSL + zlib + C/C++ runtime) | 11,976,200 | 12.0 | 11,976,200 | 12.0 |
-| Telemetry stack (everything else) | 13,463,208 | 13.5 | 1,273,448 | 1.3 |
-| **Total** | 25,439,408 | 25.4 | 13,249,648 | 13.2 |
+| Telemetry stack (everything else) | 13,463,208 | 13.5 | 1,298,024 | 1.3 |
+| **Total** | 25,439,408 | 25.4 | 13,274,224 | 13.3 |
 
-Telemetry-stack ratio, otelcpp-grpc / microtel: 13,463,208 / 1,273,448 = **10.6×** (unrounded 10.5722).
+Telemetry-stack ratio, otelcpp-grpc / microtel: 13,463,208 / 1,298,024 = **10.4×** (unrounded 10.3721).
 
 ## Inside the stripped /emit_app
 
@@ -124,10 +150,10 @@ shows how much of each bucket it is.
 
 | Bucket | Bytes | % of stripped binary | of which inlined libstdc++ template code |
 |---|---:|---:|---:|
-| opentelemetry-cpp (static) | 911,022 | 80.4% | 536,925 |
-| emit-app | 48,682 | 4.3% | 25,095 |
+| opentelemetry-cpp (static) | 911,008 | 80.4% | 536,925 |
+| emit-app | 50,600 | 4.5% | 25,654 |
 | header-inlined third-party (protobuf/gRPC headers) | 8,149 | 0.7% | 0 |
-| unattributed | 164,931 | 14.6% | 0 |
+| unattributed | 163,027 | 14.4% | 0 |
 | **Total = stripped /emit_app** | **1,132,784** | 100.0% | |
 
 bloaty `[section]` / `[Unmapped]` / ELF rows (bytes no compile unit claims), all in "unattributed":
@@ -135,60 +161,60 @@ bloaty `[section]` / `[Unmapped]` / ELF rows (bytes no compile unit claims), all
 | bloaty row | Bytes |
 |---|---:|
 | `[section .rela.dyn]` | 47,136 |
-| `[section .rodata]` | 44,304 |
-| `[section .gcc_except_table]` | 20,226 |
+| `[section .rodata]` | 44,528 |
+| `[section .gcc_except_table]` | 20,234 |
 | `[section .data.rel.ro]` | 15,784 |
-| `[section .dynstr]` | 14,165 |
-| `[Unmapped]` | 5,438 |
-| `[section .rela.plt]` | 4,920 |
-| `[section .plt]` | 3,296 |
+| `[section .dynstr]` | 14,291 |
+| `[section .rela.plt]` | 4,992 |
+| `[section .plt]` | 3,344 |
+| `[Unmapped]` | 3,030 |
 | `[section .data]` | 2,264 |
 | `[ELF Section Headers]` | 2,048 |
-| `[section .got.plt]` | 1,664 |
+| `[section .got.plt]` | 1,688 |
 | `[section .dynamic]` | 1,472 |
-| `[section .gnu.version]` | 536 |
-| `[section .gnu.version_r]` | 528 |
+| `[section .gnu.version_r]` | 544 |
+| `[section .gnu.version]` | 542 |
 | `[section .shstrtab]` | 303 |
 | `[section .text]` | 293 |
 | `[section .eh_frame]` | 196 |
 | `[section .got]` | 112 |
 | `[section .comment]` | 84 |
-| `[LOAD #5 [RW]]` | 40 |
 | `[section .eh_frame_hdr]` | 28 |
 | `[section .init]` | 27 |
 | `[section .init_array]` | 24 |
+| `[LOAD #5 [RW]]` | 16 |
 | `[LOAD #3 [RX]]` | 13 |
 | `[section .fini]` | 13 |
 | `[section .fini_array]` | 8 |
 | `[section .plt.got]` | 8 |
-| `[LOAD #2 [R]]` | 1 |
-| **Sum (= unattributed)** | **164,931** |
+| `[LOAD #2 [R]]` | 5 |
+| **Sum (= unattributed)** | **163,027** |
 
-### microtel (1,103,096 B stripped)
+### microtel (1,127,672 B stripped)
 
 | Bucket | Bytes | % of stripped binary | of which inlined libstdc++ template code |
 |---|---:|---:|---:|
-| microtel (static) | 794,014 | 72.0% | 559,060 |
-| toml++ (header-only) | 55,949 | 5.1% | 0 |
-| emit-app | 33,137 | 3.0% | 22,285 |
-| upb (vendored, incl. utf8_range) | 32,683 | 3.0% | 0 |
-| unattributed | 187,313 | 17.0% | 0 |
-| **Total = stripped /emit_app** | **1,103,096** | 100.0% | |
+| microtel (static) | 814,127 | 72.2% | 562,248 |
+| toml++ (header-only) | 55,949 | 5.0% | 0 |
+| emit-app | 33,137 | 2.9% | 22,285 |
+| upb (vendored, incl. utf8_range) | 31,194 | 2.8% | 0 |
+| unattributed | 193,265 | 17.1% | 0 |
+| **Total = stripped /emit_app** | **1,127,672** | 100.0% | |
 
 bloaty `[section]` / `[Unmapped]` / ELF rows, all in "unattributed". These are net of the
 20,374 B of upb/utf8_range symbols recovered from them (see "upb" below):
 
 | bloaty row | Bytes |
 |---|---:|
-| `[section .rela.dyn]` | 47,928 |
-| `[section .rodata]` | 40,838 |
-| `[section .gcc_except_table]` | 36,208 |
-| `[section .data.rel.ro]` | 17,808 |
+| `[section .rela.dyn]` | 49,632 |
+| `[section .rodata]` | 41,350 |
+| `[section .gcc_except_table]` | 37,480 |
+| `[section .data.rel.ro]` | 18,608 |
 | `[section .dynstr]` | 7,606 |
 | `[section .text]` | 7,255 |
 | `[section .dynsym]` | 6,287 |
+| `[Unmapped]` | 6,100 |
 | `[section .rela.plt]` | 5,808 |
-| `[Unmapped]` | 4,436 |
 | `[section .plt]` | 3,888 |
 | `[ELF Section Headers]` | 2,048 |
 | `[section .got.plt]` | 1,960 |
@@ -216,11 +242,11 @@ bloaty `[section]` / `[Unmapped]` / ELF rows, all in "unattributed". These are n
 | `[LOAD #5 [RW]]` | 8 |
 | `[section .fini_array]` | 8 |
 | `[LOAD #4 [R]]` | 4 |
-| **Sum (= unattributed)** | **187,313** |
+| **Sum (= unattributed)** | **193,265** |
 
 ## Reconciliation
 
-- Bucket sums equal the stripped file size exactly for both SUTs (1,103,096 and 1,132,784 B);
+- Bucket sums equal the stripped file size exactly for both SUTs (1,127,672 and 1,132,784 B);
   bloaty's own `compileunits` total equals the file size too. Gap: 0 B.
 - These totals do **not** reconcile with the withdrawn 43.1 / 17.5 MB, and are not meant to:
   those were unstripped `/emit_app` file sizes with no shared libraries. Of the withdrawn
@@ -231,11 +257,11 @@ bloaty `[section]` / `[Unmapped]` / ELF rows, all in "unattributed". These are n
 
 - **upb has no DWARF.** Vendored upb/utf8_range are C sources; the bench passes `-g` only via
   `CMAKE_CXX_FLAGS`, so they are compiled without debug info and bloaty files their code under
-  `[section .text]` etc. They are recovered from the unstripped symbol table: 108 symbols
+  `[section .text]` etc. They are recovered from the unstripped symbol table: 110 symbols
   matching `upb|utf8_range`, 20,374 B across sections (15,472 in `.text`). The other
-  12,309 B of the upb row is upb header code inlined into microtel's C++ compile units
+  10,820 B of the upb row is upb header code inlined into microtel's C++ compile units
   (`/src/third_party/upb/...`). upb-generated accessors in `/src/gen/opentelemetry/proto`
-  (2,587 B inlined) are left in **microtel**, per ICP 0020's "not upb runtime symbols".
+  (2,095 B inlined) are left in **microtel**, per ICP 0020's "not upb runtime symbols".
 - **toml++** is header-only; all 55,949 B are code inlined from
   `_deps/tomlplusplus-src/include/toml++/impl/*` into `src/common/config/toml_loader.cpp`.
 - **"absl" in otelcpp-grpc is not Abseil.** The 31,757 B of inlined code under `.../absl/` paths
@@ -244,7 +270,7 @@ bloaty `[section]` / `[Unmapped]` / ELF rows, all in "unattributed". These are n
   header-inlined row is 8,037 B from `/usr/include/google/protobuf` plus 112 B from
   `/usr/include/grpcpp`.
 - **Other third-party headers left inside their compile unit's bucket** (no bucket was asked
-  for): libstdc++ (last column above), tl-expected in microtel (5,581 B),
+  for): libstdc++ (last column above), tl-expected in microtel (5,997 B),
   opentelemetry-cpp's generated `.pb.h` code in otelcpp-grpc (`/build/otelcpp/generated`,
   3,562 B), `/usr/include/x86_64-linux-gnu/c++` in otelcpp-grpc (2,116 B).
 - **emit-app** rows include microtel / opentelemetry-cpp API header code inlined into the
@@ -428,10 +454,10 @@ soname, ldd path, real path, bytes as on disk, package), `otelcpp-grpc-stripped.
 
 | Group | File (real path basename) | Bytes |
 |---|---|---:|
+| zlib | `libz.so.1.3` | 113,000 |
 | OpenSSL | `libssl.so.3` | 696,512 |
 | OpenSSL | `libcrypto.so.3` | 5,309,400 |
 | nghttp2 | `libnghttp2.so.14.26.0` | 170,352 |
-| zlib | `libz.so.1.3` | 113,000 |
 | C/C++ runtime | `libstdc++.so.6.0.33` | 2,592,224 |
 | C/C++ runtime | `libm.so.6` | 952,616 |
 | C/C++ runtime | `libgcc_s.so.1` | 183,024 |

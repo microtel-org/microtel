@@ -2030,7 +2030,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc,/src/opentelemetry-cpp/api/include/opentelemetry/common/kv_properties.h:140,2,2
 /src/opentelemetry-cpp/sdk/src/trace/tracer_provider.cc,/usr/include/c++/13/bits/shared_ptr_base.h:363,1,1
 [section .rela.dyn],,47136,47136
-[section .rodata],,44304,44304
+[section .rodata],,44528,44528
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc,/usr/include/c++/13/bits/char_traits.h:435,8219,8219
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc,[section .eh_frame],4632,4632
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_environment.cc,/usr/include/c++/13/bits/allocator.h:184,1758,1758
@@ -6984,7 +6984,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,/usr/include/c++/13/bits/stl_tree.h:1911,4,4
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,/usr/include/c++/13/bits/stl_tree.h:1904,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/state/sync_metric_storage.cc,/usr/include/c++/13/bits/shared_ptr_base.h:908,2,2
-[section .gcc_except_table],,20226,20226
+[section .gcc_except_table],,20234,20234
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,[section .eh_frame],1424,1424
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,/src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/state/metric_collector.h:69,690,690
 /src/opentelemetry-cpp/sdk/src/metrics/meter_context.cc,/usr/include/c++/13/istream:106,620,620
@@ -9011,7 +9011,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,/usr/include/c++/13/bits/hashtable.h:2393,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,/usr/include/c++/13/bits/unique_ptr.h:100,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/state/observable_registry.cc,/usr/include/c++/13/ext/atomicity.h:99,2,2
-[section .dynstr],,14165,14165
+[section .dynstr],,14291,14291
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_metric_utils.cc,[section .eh_frame],1024,1024
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_metric_utils.cc,/usr/include/c++/13/bits/new_allocator.h:139,512,512
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_metric_utils.cc,/usr/include/c++/13/bits/stl_vector.h:100,421,421
@@ -9522,6 +9522,402 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,/usr/include/c++/13/bits/stl_tree.h:1987,3,3
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,/usr/include/c++/13/bits/stl_tree.h:2016,3,3
 /src/opentelemetry-cpp/sdk/src/trace/multi_recordable.cc,/usr/include/c++/13/bits/stl_tree.h:2017,3,3
+/src/emit-app/src/control_socket.cpp,[section .eh_frame],1432,1432
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:223,472,472
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:0,466,466
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:264,460,460
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:667,437,437
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:0,402,402
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:358,321,321
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:435,305,305
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:0,284,284
+/src/emit-app/src/control_socket.cpp,[section .dynstr],278,278
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:0,249,249
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:218,235,235
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:172,235,235
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:97,189,189
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:424,178,178
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:399,161,161
+/src/emit-app/src/control_socket.cpp,[section .eh_frame_hdr],160,160
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:173,151,151
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:241,136,136
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1072,126,126
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:0,124,124
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:411,110,110
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:45,104,104
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:172,101,101
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:427,96,96
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:250,93,93
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:151,92,92
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:59,91,91
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:400,90,90
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:65,89,89
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:144,86,86
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:193,81,81
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:213,79,79
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:200,78,78
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:123,70,70
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:389,69,69
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:134,64,64
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:660,62,62
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:162,60,60
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:151,59,59
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:665,58,58
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3576,57,57
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:168,56,56
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:189,53,53
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:0,53,53
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1079,51,51
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:149,51,51
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:143,50,50
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:1104,49,49
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:151,47,47
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:153,47,47
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:0,45,45
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:851,45,45
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/thread_cpu.hpp:23,44,44
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:362,44,44
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3690,41,41
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2208,40,40
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:418,40,40
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:88,40,40
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:74,39,39
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:202,38,38
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:230,37,37
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:124,36,36
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:114,35,35
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:295,35,35
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:38,35,35
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3533,34,34
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:636,34,34
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:162,34,34
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:259,33,33
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:423,32,32
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:234,32,32
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:266,30,30
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:689,30,30
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:328,30,30
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:140,30,30
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:205,30,30
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244,29,29
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:410,28,28
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1901,28,28
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:0,28,28
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:0,28,28
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:201,28,28
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:389,27,27
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:993,27,27
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:194,27,27
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:292,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:645,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3731,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:80,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:237,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:0,26,26
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_wait.h:126,25,25
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:684,25,25
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:142,24,24
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1171,24,24
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:94,24,24
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:212,24,24
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:242,24,24
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:49,23,23
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:97,23,23
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61,23,23
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:0,23,23
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:315,22,22
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:77,22,22
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:49,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:437,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:227,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:164,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:389,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:572,22,22
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:573,22,22
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:165,21,21
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:184,21,21
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:56,21,21
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:62,21,21
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/thread_cpu.hpp:25,21,21
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:67,21,21
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:0,21,21
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:738,21,21
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:65,21,21
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:100,20,20
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:127,20,20
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/thread_cpu.hpp:18,20,20
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:420,20,20
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:399,20,20
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:71,20,20
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:453,20,20
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:0,19,19
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:161,19,19
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:119,18,18
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:183,18,18
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:233,18,18
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:334,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3541,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:541,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:551,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:625,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:647,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/move.h:198,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/sstream.tcc:291,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:403,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:513,18,18
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:448,18,18
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:103,17,17
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:164,17,17
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:42,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:279,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:306,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:514,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:100,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:119,17,17
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:442,17,17
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:205,16,16
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:206,16,16
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:207,16,16
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:240,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:230,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:416,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:645,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/move.h:199,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:0,16,16
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:440,16,16
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:186,15,15
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:210,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:268,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:299,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:320,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:334,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:345,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:97,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:735,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:524,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:190,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:412,15,15
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:414,15,15
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:248,14,14
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/thread_cpu.hpp:34,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:540,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:336,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:627,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:640,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1337,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:114,14,14
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:277,14,14
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:131,13,13
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:141,13,13
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:302,13,13
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:447,13,13
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:82,13,13
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:574,13,13
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:401,13,13
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:133,12,12
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:185,12,12
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:44,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:421,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:639,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:664,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:102,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/refwrap.h:347,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:148,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1899,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1910,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:76,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:99,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:66,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:85,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:87,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:88,12,12
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:518,12,12
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:139,11,11
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:48,11,11
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:51,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:1116,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:545,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:646,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:105,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:69,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1902,11,11
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:523,11,11
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:196,10,10
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:223,10,10
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:241,10,10
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:53,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:537,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:98,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:99,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:0,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:241,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:734,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:389,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:157,10,10
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13/bits/gthr-default.h:693,10,10
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:279,9,9
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:285,9,9
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:304,9,9
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:316,9,9
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:52,9,9
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:43,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3537,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:388,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:280,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:518,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:524,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:630,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:68,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:70,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:716,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:330,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1898,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1909,9,9
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:381,9,9
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:134,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:135,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:158,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:190,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:194,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:201,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:208,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:209,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:261,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:305,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:320,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:43,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:58,8,8
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:26,8,8
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/thread_cpu.hpp:36,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1608,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:4209,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:548,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:405,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/semaphore_base.h:251,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:503,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:522,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:241,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:244,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:261,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:382,8,8
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:191,8,8
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:287,7,7
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:288,7,7
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:289,7,7
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:290,7,7
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:54,7,7
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:53,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:153,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:539,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:540,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:633,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:225,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:702,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:369,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:469,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:98,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:0,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:251,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:252,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:536,7,7
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:539,7,7
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:230,6,6
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:237,6,6
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:244,6,6
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:246,6,6
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:96,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:0,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:505,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2072,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:84,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:149,6,6
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:259,6,6
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:128,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:136,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:170,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:330,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:333,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:64,5,5
+/src/emit-app/src/control_socket.cpp,/src/emit-app/include/pacer.hpp:69,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:260,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:285,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:294,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:312,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:338,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:520,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:106,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:109,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:355,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:95,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:0,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:506,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:512,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/atomicity.h:52,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:538,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:163,5,5
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13/bits/c++config.h:322,5,5
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:154,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:203,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:226,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:264,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:265,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:266,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:267,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:268,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:269,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:271,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:272,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:273,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:274,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:275,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:276,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:277,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:91,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3730,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:159,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:337,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:356,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:522,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:143,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1111,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:176,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:483,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:96,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:97,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:106,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:189,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:235,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:253,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:254,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:265,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:515,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:516,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:149,4,4
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:0,4,4
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:107,3,3
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:150,3,3
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:262,3,3
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:81,3,3
+/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:86,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2406,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:257,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:409,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:316,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:331,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:358,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:96,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_function.h:457,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:521,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/compare:293,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/compare:298,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:86,3,3
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:355,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:172,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:70,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:98,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:264,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:537,2,2
+/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:158,2,2
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,/src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc:104,1654,1654
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,/src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc:102,1592,1592
 /src/opentelemetry-cpp/sdk/src/metrics/data/circular_buffer.cc,/src/opentelemetry-cpp/api/include/opentelemetry/nostd/internal/absl/types/../types/internal/variant.h:359,1185,1185
@@ -9987,384 +10383,9 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,/usr/include/c++/13/bits/std_mutex.h:113,4,4
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,/usr/include/c++/13/bits/stl_tree.h:782,4,4
 /src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc,/src/opentelemetry-cpp/sdk/src/metrics/metric_reader.cc:86,3,3
-/src/emit-app/src/control_socket.cpp,[section .eh_frame],912,912
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:223,405,405
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:0,402,402
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:264,396,396
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:667,357,357
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:0,326,326
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:0,299,299
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:358,298,298
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:435,295,295
-/src/emit-app/src/control_socket.cpp,[section .dynstr],278,278
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:218,235,235
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:0,233,233
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:172,207,207
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:424,174,174
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:399,161,161
-/src/emit-app/src/control_socket.cpp,[section .eh_frame_hdr],152,152
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:97,136,136
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1072,126,126
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:0,124,124
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:173,122,122
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:411,113,113
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:400,97,97
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:427,96,96
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:43,94,94
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:241,94,94
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:250,93,93
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:57,91,91
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:63,89,89
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:144,86,86
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:193,81,81
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:213,79,79
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:389,69,69
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:151,69,69
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:660,66,66
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:134,64,64
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:151,59,59
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:665,58,58
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3576,57,57
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:209,56,56
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:123,56,56
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:0,53,53
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1079,51,51
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:149,51,51
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:0,51,51
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:143,50,50
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:1104,49,49
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:177,47,47
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:189,46,46
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:851,45,45
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:362,44,44
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:185,42,42
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3690,41,41
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:418,40,40
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:88,40,40
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:175,39,39
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:636,37,37
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:230,37,37
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2208,36,36
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61,36,36
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:112,35,35
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:297,35,35
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:80,35,35
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:211,34,34
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3533,34,34
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:264,33,33
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:162,33,33
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:158,32,32
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:181,32,32
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:234,32,32
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:125,30,30
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:266,30,30
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:689,30,30
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:328,30,30
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/new_allocator.h:140,30,30
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:205,30,30
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:156,29,29
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1901,28,28
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:0,28,28
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:389,27,27
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:0,27,27
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:993,27,27
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:294,26,26
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:645,26,26
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:164,26,26
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:0,26,26
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:237,26,26
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_wait.h:126,25,25
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:410,25,25
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:684,25,25
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:625,25,25
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1171,24,24
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:94,24,24
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:212,24,24
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:242,24,24
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:47,23,23
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:423,23,23
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:97,23,23
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:76,23,23
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:317,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3731,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:437,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:227,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:572,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:573,22,22
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:201,22,22
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:54,21,21
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:60,21,21
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:67,21,21
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:738,21,21
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:65,21,21
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:98,20,20
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:420,20,20
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:399,20,20
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:71,20,20
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:453,20,20
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:161,19,19
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:194,19,19
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:117,18,18
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:194,18,18
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:195,18,18
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:238,18,18
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:336,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3541,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:541,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:551,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:647,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/move.h:198,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/sstream.tcc:291,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:403,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:513,18,18
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:448,18,18
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:101,17,17
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:183,17,17
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:253,17,17
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:40,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:279,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:306,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:514,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:389,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:119,17,17
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:442,17,17
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:142,16,16
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:214,16,16
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:215,16,16
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:216,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:230,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:416,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:645,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/move.h:199,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_uninitialized.h:0,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:440,16,16
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:0,16,16
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:169,15,15
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:197,15,15
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:219,15,15
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:245,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:299,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:320,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:334,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:345,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:97,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:100,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1902,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:735,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:524,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:190,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:412,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:414,15,15
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:540,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:268,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:336,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:627,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:640,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_iterator.h:1337,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:0,14,14
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:277,14,14
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:205,13,13
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:304,13,13
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:447,13,13
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:82,13,13
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:574,13,13
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:401,13,13
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:196,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:421,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:639,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:664,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:102,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:99,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:148,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1899,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:99,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:71,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:66,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:85,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:87,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:88,12,12
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:518,12,12
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:46,11,11
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:49,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:1116,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:545,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:646,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:105,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:69,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:0,11,11
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:523,11,11
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:228,10,10
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:246,10,10
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:51,10,10
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:75,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:537,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:630,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:98,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:716,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:241,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:734,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:114,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:389,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:157,10,10
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13/bits/gthr-default.h:693,10,10
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:284,9,9
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:290,9,9
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:306,9,9
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:318,9,9
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:50,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3537,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:388,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:280,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:518,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:524,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:68,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:70,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:330,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:1898,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:381,9,9
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:70,9,9
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:146,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:162,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:167,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:203,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:210,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:217,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:218,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:266,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:307,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:322,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:41,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:56,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1608,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:548,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:405,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/refwrap.h:347,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/semaphore_base.h:251,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:503,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:522,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:241,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:244,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:261,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:382,8,8
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:191,8,8
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:52,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:4209,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:153,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:539,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:540,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:633,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:225,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:369,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:469,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:98,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:0,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:251,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/sstream:252,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:536,7,7
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/streambuf:539,7,7
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:235,6,6
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:242,6,6
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:249,6,6
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:251,6,6
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:94,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:0,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:505,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2072,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:84,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:149,6,6
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:259,6,6
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:141,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:163,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:164,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:188,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:201,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:332,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:335,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:62,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:260,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:285,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:294,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:312,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:338,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:520,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:106,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:109,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:355,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:95,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:0,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:506,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:512,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/atomicity.h:52,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:538,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:163,5,5
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13/bits/c++config.h:322,5,5
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:212,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:231,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:269,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:270,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:271,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:272,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:273,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:274,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:276,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:277,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:278,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:279,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:280,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:281,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:282,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:89,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:3730,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:159,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:337,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:356,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:522,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/charconv.h:96,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:0,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:143,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:176,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:483,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:96,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:97,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:106,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:189,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:235,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:253,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:254,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:265,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:515,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:516,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:149,4,4
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/tuple:0,4,4
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:105,3,3
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:174,3,3
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:267,3,3
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:79,3,3
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:84,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:2406,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:257,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:409,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:316,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:331,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:358,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/chrono.h:702,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_function.h:457,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/vector.tcc:521,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/compare:293,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/compare:298,3,3
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ext/string_conversions.h:86,3,3
-/src/emit-app/src/control_socket.cpp,/build/emit-app//src/emit-app/src/control_socket.cpp:137,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.tcc:355,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:172,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:70,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/this_thread_sleep.h:98,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:264,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/stop_token:537,2,2
-/src/emit-app/src/control_socket.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/thread:158,2,2
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynsym],2330,2330
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynsym],2645,2645
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,/usr/include/c++/13/bits/char_traits.h:435,1701,1701
-/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynstr],1092,1092
+/src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .dynstr],763,763
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,/usr/include/c++/13/bits/basic_string.h:264,528,528
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,/usr/include/c++/13/bits/basic_string.h:223,330,330
 /src/opentelemetry-cpp/sdk/src/resource/resource_detector.cc,[section .eh_frame],256,256
@@ -12593,7 +12614,6 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc,/usr/include/c++/13/bits/hashtable_policy.h:2013,4,4
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc,/src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc:104,3,3
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc,/src/opentelemetry-cpp/exporters/otlp/src/otlp_recordable_utils.cc:169,3,3
-[Unmapped],,0,5438
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,[section .eh_frame],464,464
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,/usr/include/c++/13/bits/new_allocator.h:139,158,158
 /src/opentelemetry-cpp/sdk/src/logs/logger_context.cc,/usr/include/c++/13/bits/new_allocator.h:134,133,133
@@ -12888,7 +12908,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,/src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc:43,3,3
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,/usr/include/c++/13/bits/char_traits.h:359,3,3
 /src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc,/src/opentelemetry-cpp/exporters/otlp/src/otlp_log_recordable.cc:263,1,1
-[section .rela.plt],,4920,4920
+[section .rela.plt],,4992,4992
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,[section .eh_frame],600,600
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,/usr/include/c++/13/bits/this_thread_sleep.h:80,216,216
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/lastvalue_aggregation.cc,/usr/include/c++/13/bits/atomic_base.h:523,144,144
@@ -13417,7 +13437,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,/src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:164,2,2
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,/src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:204,2,2
 /src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc,/src/opentelemetry-cpp/sdk/src/logs/multi_log_record_processor.cc:86,2,2
-[section .plt],,3296,3296
+[section .plt],,3344,3344
 /src/emit-app/src/main.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:223,223,223
 /src/emit-app/src/main.cpp,[section .eh_frame],188,188
 /src/emit-app/src/main.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:264,186,186
@@ -13503,6 +13523,7 @@ compileunits,inlines,vmsize,filesize
 /src/emit-app/src/main.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:645,5,5
 /src/emit-app/src/main.cpp,/build/emit-app//src/emit-app/src/main.cpp:56,4,4
 /src/emit-app/src/main.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:0,4,4
+[Unmapped],,0,3030
 /src/opentelemetry-cpp/sdk/src/common/random.cc,[section .eh_frame],264,264
 /src/opentelemetry-cpp/sdk/src/common/random.cc,/src/opentelemetry-cpp/sdk/src/common/random.cc:59,103,103
 /src/opentelemetry-cpp/sdk/src/common/random.cc,[section .dynstr],90,90
@@ -13644,7 +13665,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc,/src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc:25,4,4
 /src/opentelemetry-cpp/sdk/src/logs/readable_log_record.cc,/usr/include/c++/13/bits/unordered_map.h:109,4,4
 [ELF Section Headers],,0,2048
-[section .got.plt],,1664,1664
+[section .got.plt],,1688,1688
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,/usr/include/c++/13/bits/char_traits.h:435,608,608
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,[section .eh_frame],240,240
 /src/opentelemetry-cpp/sdk/src/metrics/async_instruments.cc,[section .eh_frame_hdr],56,56
@@ -13915,7 +13936,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_factory.cc,/src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_factory.cc:26,2,2
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,[section .eh_frame],160,160
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc:25,76,76
-/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,[section .dynsym],59,59
+/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,[section .dynstr],59,59
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc:16,54,54
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc:21,54,54
 /src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc,/src/opentelemetry-cpp/sdk/src/trace/tracer_config.cc:27,54,54
@@ -13939,7 +13960,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc:36,54,54
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,[section .eh_frame_hdr],40,40
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc:23,38,38
-/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,[section .dynsym],34,34
+/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,[section .dynstr],34,34
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,[section .bss],32,0
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,/src/opentelemetry-cpp/sdk/include/opentelemetry/sdk/metrics/meter_config.h:52,21,21
 /src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc,/src/opentelemetry-cpp/sdk/src/metrics/meter_config.cc:22,13,13
@@ -13993,8 +14014,8 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,/src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc:64,7,7
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,/src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc:37,3,3
 /src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc,/src/opentelemetry-cpp/sdk/src/trace/batch_span_processor_options.cc:69,3,3
-[section .gnu.version],,536,536
-[section .gnu.version_r],,528,528
+[section .gnu.version_r],,544,544
+[section .gnu.version],,542,542
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,[section .eh_frame],88,88
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,/usr/include/c++/13/bits/basic_string.h:1565,42,42
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,/src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc:18,31,31
@@ -14020,7 +14041,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,/src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc:32,4,4
 /src/opentelemetry-cpp/sdk/src/resource/detail/percent_decode.cc,/usr/include/c++/13/bits/basic_string.h:193,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:27,103,103
-/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,[section .dynsym],81,81
+/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,[section .dynstr],81,81
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,[section .eh_frame],72,72
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:76,32,32
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:55,28,28
@@ -14040,7 +14061,7 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:43,5,5
 /src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc,/src/opentelemetry-cpp/sdk/src/metrics/aggregation/base2_exponential_histogram_indexer.cc:75,4,4
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,[section .eh_frame],80,80
-/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,[section .dynsym],53,53
+/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,[section .dynstr],53,53
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc:44,48,48
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,[section .eh_frame_hdr],32,32
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc:60,26,26
@@ -14063,9 +14084,10 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,/src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc:71,4,4
 /src/opentelemetry-cpp/sdk/src/metrics/instrument_metadata_validator.cc,/src/opentelemetry-cpp/api/include/opentelemetry/nostd/string_view.h:66,3,3
 /src/emit-app/src/workload.cpp,[section .eh_frame],104,104
-/src/emit-app/src/workload.cpp,[section .dynsym],76,76
 /src/emit-app/src/workload.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/char_traits.h:389,66,66
 /src/emit-app/src/workload.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/string_view:347,43,43
+/src/emit-app/src/workload.cpp,[section .dynsym],43,43
+/src/emit-app/src/workload.cpp,[section .dynstr],30,30
 /src/emit-app/src/workload.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/string_view:619,23,23
 /src/emit-app/src/workload.cpp,/build/emit-app//src/emit-app/src/workload.cpp:32,20,20
 /src/emit-app/src/workload.cpp,/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/string_view:0,18,18
@@ -14137,6 +14159,22 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/random_id_generator.cc,/src/opentelemetry-cpp/sdk/src/trace/random_id_generator.cc:24,4,4
 [section .shstrtab],,0,303
 [section .text],,293,293
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:36,52,52
+/src/emit-app/src/thread_cpu.cpp,[section .eh_frame],40,40
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:21,28,28
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:22,22,22
+/src/emit-app/src/thread_cpu.cpp,/src/emit-app/include/thread_cpu.hpp:18,17,17
+/src/emit-app/src/thread_cpu.cpp,[section .dynsym],17,17
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:28,15,15
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:43,15,15
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:31,14,14
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:37,14,14
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:34,12,12
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:30,8,8
+/src/emit-app/src/thread_cpu.cpp,[section .eh_frame_hdr],8,8
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:39,4,4
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:40,4,4
+/src/emit-app/src/thread_cpu.cpp,/build/emit-app//src/emit-app/src/thread_cpu.cpp:33,3,3
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,/usr/include/c++/13/bits/chrono.h:212,56,56
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,/src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc:21,47,47
 /src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc,/src/opentelemetry-cpp/sdk/src/metrics/export/periodic_exporting_metric_reader_options.cc:31,44,44
@@ -14162,12 +14200,12 @@ compileunits,inlines,vmsize,filesize
 /src/opentelemetry-cpp/sdk/src/trace/exporter.cc,/src/opentelemetry-cpp/sdk/src/trace/exporter.cc:17,4,4
 [section .got],,112,112
 [section .comment],,0,84
-[LOAD #5 [RW]],,64,40
 [section .tbss],,64,0
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,[section .eh_frame],24,24
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,[section .eh_frame_hdr],16,16
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,/src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc:18,5,5
 /src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc,/src/opentelemetry-cpp/sdk/src/common/platform/fork_unix.cc:17,4,4
+[LOAD #5 [RW]],,40,16
 [section .eh_frame_hdr],,28,28
 [section .init],,27,27
 [section .init_array],,0,24
@@ -14175,4 +14213,4 @@ compileunits,inlines,vmsize,filesize
 [section .fini],,13,13
 [section .fini_array],,0,8
 [section .plt.got],,8,8
-[LOAD #2 [R]],,1,1
+[LOAD #2 [R]],,5,5

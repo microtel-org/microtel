@@ -6,7 +6,8 @@
 // PROJECT_VERSION, but nothing compiled checked the two against each other, so
 // a hand edit could leave the public API reporting two different versions.
 // It also holds the README, CONTRIBUTING.md, SECURITY.md, the benchmark snapshot
-// docs and the FetchContent/CPM consumer projects to the same version.
+// docs, the FetchContent/CPM consumer projects and the project site's install
+// snippet to the same version.
 
 #include "microtel/version.hpp"
 
@@ -138,6 +139,18 @@ TEST(VersionTest, ConsumerProjectsPinTheCurrentRelease)
     ASSERT_FALSE(cpm.empty()) << "cannot read " << MICROTEL_CONSUMER_CPM_PATH;
     EXPECT_NE(cpm.find("\"gh:microtel-org/microtel@" + version + "\""), std::string::npos)
         << "tests/consumer_cpm does not pin " << version;
+}
+
+// docs/releasing.md §1: the project site's FetchContent snippet is the one a
+// visitor copies. v1.3.0 shipped with it still pinning v1.2.6, because nothing
+// held it to the release the way the README's snippets are held above.
+TEST(VersionTest, SiteInstallSnippetPinsTheCurrentRelease)
+{
+    const std::string site = ReadSourceFile(MICROTEL_SITE_PATH);
+    ASSERT_FALSE(site.empty()) << "cannot read " << MICROTEL_SITE_PATH;
+    const std::string version{microtel::kVersionString};
+    EXPECT_NE(site.find("GIT_TAG        v" + version + ")"), std::string::npos)
+        << "site/index.html FetchContent snippet does not pin v" << version;
 }
 
 }  // namespace
