@@ -1,20 +1,33 @@
 # microtel Leaf Metrics and Logs Design
 
-**Status:** Draft — 2026-11-27, for review. No code until it is signed off.
-**Note, 2026-11-28:** [ICP 0051](icps/0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb. This design now plans on the leaf's two backends, `wire` (the default, for microcontrollers) and `upb`. The footprint estimates and budgets of §5 were made for nanopb and need re-estimating for `wire`; the figures below are left as they were until then.
-**Issues:** #542 (metrics), #543 (logs). Milestone "v1.5 — Adoption" (was "Leaf: metrics and logs (after v1.3)"; [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
+**Status:** Accepted — signed off 2026-11-29 (first draft 2026-11-27), with ICPs 0049 and 0050.
+**Issues:** #542 (metrics), #543 (logs); implementation #565–#570. Milestone "v1.5 — Adoption" (was "Leaf: metrics and logs (after v1.3)"; [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
 **ICPs:** [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md) (order, milestone, compile-time selection), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md) (wire contract, concentrator ingest).
-**Extends:** [`leaf-concentrator-design.md`](leaf-concentrator-design.md), the signed-off trace design. Section references below without a file name (§1.4, §3.8, §4.5, §5, §6.4) are to that document.
+**Extends:** [`leaf-concentrator-design.md`](leaf-concentrator-design.md), the signed-off trace design. Section references below without a file name (§1.4, §1.7, §2.2, §3.4, §3.7, §3.8, §4.5, §5, §6.4, §7.2) are to that document.
 
-This is the one design pass for both new leaf signals. It decides *what* and *why*; signatures are concrete enough to implement against, and the headers written in the first packet must match them. Every figure in §5 is an **estimate until measured**.
+This is the one design pass for both new leaf signals. It decides *what* and *why*; signatures are concrete enough to implement against, and the headers written in the first packet must match them. Every flash, RAM and stack figure in §5 is an **estimate until measured**.
+
+**What the 2026-11-29 revision changed**, after a review against the v1.4.0 code on `master`:
+- **The leaf.** It plans on `wire` and `upb`; nanopb was retired by [ICP 0051](icps/0051-leaf-wire-encoder-backend.md). §5's budgets are re-estimated for `wire`.
+- **The backend contract.** Each signal gets its own internal batch type, so the trace encode's stack and bytes don't change (§1.4).
+- **Leaf buffers.**
+  - Metrics and logs use append-only buffers, not the trace chunk arena, read and written through `memcpy` (§1.2).
+  - Attribute matching, duplicate keys and lifetimes are specified (§2.1).
+- **The concentrator owns every start time** (§4.3).
+- **Reboots and reordered payloads are told apart** (§4.3).
+- **Leaf logs carry their own Resource** through an internal `ILogRecordProcessor` overload, with a fast path that leaves SDK logging untouched (§4.1).
+- **Leaf metrics reach the reader** through a composite producer and a coalescing queue (§4.2).
+- **The open questions are decided** (§8).
 
 ## Decisions already made
 
-Recorded in ICP 0049, not re-decided here:
+Recorded in ICP 0049 and ICP 0053, not re-decided here:
 
-- One design pass; **metrics are implemented and released first, then logs** (reverses §1.3).
-- A new unnumbered milestone, worked on straight after v1.3 and released as the next minor once done. (v1.4 shipped first, as the refactor and performance release; [ICP 0052](icps/0052-v1.4-is-the-refactor-release.md) moved the numbered themes after it back by one.)
-- Every signal, and every metric instrument kind, is selected at compile time by plain C defines; a disabled one has no API and is not linked; selecting nothing is a compile error; trace-only users see no change in API, bytes or footprint.
+- One design pass; **metrics are implemented first, then logs** (reverses §1.3). Both ship in **v1.5** ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
+- Every signal, and every metric instrument kind, is selected at compile time by plain C defines.
+  - A disabled one has no API and is not linked.
+  - Selecting nothing is a compile error.
+  - Trace-only users see no change in API, bytes or footprint.
 
 ---
 
@@ -22,7 +35,7 @@ Recorded in ICP 0049, not re-decided here:
 
 ### 1.1 What is shared and what is per signal
 
-Today `leaf_core.c` (1,859 lines) holds everything. It splits along what a signal-free leaf still needs:
+Today `leaf_core.c` (1,879 lines) holds everything. It splits along what a signal-free leaf still needs:
 
 | Part | File | Compiled when |
 |---|---|---|
@@ -31,36 +44,56 @@ Today `leaf_core.c` (1,859 lines) holds everything. It splits along what a signa
 | clocks: `now_ns`, `clock_sync`, the three time modes, encode time `E` | `leaf_time.c` | always |
 | reserved attributes and the payload header (Resource, reserved keys, scope) shared by every request type | `leaf_payload.c` | always |
 | encode driver: buffer and streaming sinks, size bounds | `leaf_payload.c` | always |
-| chunk arena: slot table, chunk heap, compaction (§1.4 "Record buffer layout") | `leaf_arena.c` | traces or metrics |
+| append-only region: bump allocation, `memcpy` field access (§1.2) | `leaf_region.c` | metrics or logs |
+| chunk arena: slot table, chunk heap, compaction (§1.4 "Record buffer layout") | `leaf_arena.c` | traces |
 | span API, events, status, id derivation (§1.6.1), trace batch cursors | `leaf_trace.c` | `MICROTEL_LEAF_TRACES` |
 | instrument table, series table, aggregation, metrics cursors | `leaf_metrics.c` | `MICROTEL_LEAF_METRICS` |
 | histogram buckets | `leaf_metrics_histogram.c` | `MICROTEL_LEAF_METRIC_HISTOGRAM` |
-| log ring, log cursors | `leaf_logs.c` | `MICROTEL_LEAF_LOGS` |
+| log buffer, log cursors | `leaf_logs.c` | `MICROTEL_LEAF_LOGS` |
 | per backend: `KeyValue` / `AnyValue` / Resource / scope writers | `backend_<b>.c` | always |
 | per backend, per signal | `backend_<b>_{trace,metrics,logs}.c` | that signal |
 
 Notes:
 
-- **Id derivation is trace-only.** With traces off, `random_bytes` is not required and the device key is not computed. `boot_id` stays in the core: it is mixed into ids when traces are on, and sent on metrics and logs payloads (§2.3).
-- **Struct layouts do not depend on a switch.** `microtel_leaf_t` (`MICROTEL_LEAF_STATE_WORDS`, 32 words), `microtel_leaf_config_t` and `microtel_leaf_counters_t` keep every field in every build. Per-signal state lives at the head of that signal's own buffer (§1.2), so the 256-byte state does not grow.
-- **The rule of §1.1** ("only one source file per backend includes that encoder's headers") widens to "only the backend's own files" (ICP 0049 Decision 4).
-- **Static archives already select by object file.** A firmware that links `libmicrotel_leaf.a` pulls only the object files it references. The guarded source files make the same true for a firmware that compiles the sources directly. For the upb backend, the generated mini-tables come from the shared `microtel_upb_gen` archive (§2.1): unreferenced signals' tables are not pulled from the archive, and a source build needs `--gc-sections` or the per-signal file list in `leaf/README.md`.
+- **Resource and scope storage.** With traces off they are stored in the init record buffer by the append-only region, not the chunk arena. They are written once and never freed. The chunk arena (about 1 KB of flash on Cortex-M0+) is then not linked.
+- **Id derivation is trace-only.** With traces off, `random_bytes` is not required and the device key is not computed. `config` validation changes to match: `random_bytes` may be NULL when traces are compiled out.
+  - `boot_id` stays in the core. It is mixed into ids when traces are on, and sent on metrics and logs payloads (§2.3).
+- **Struct layouts do not depend on a switch.** `microtel_leaf_t` (`MICROTEL_LEAF_STATE_WORDS`, 32 words), `microtel_leaf_config_t` and `microtel_leaf_counters_t` keep every field in every build.
+  - Per-signal state lives at the head of that signal's own buffer (§1.2), so the 256-byte state does not grow.
+  - `microtel_leaf_counters_t` gains fields only by appending (§2.1).
+- **The rule of §1.1 widens.** "Only one source file per backend includes that encoder's headers" becomes "only the backend's own files" (ICP 0049 Decision 4).
+- **Static archives already select by object file.** A firmware that links `libmicrotel_leaf.a` pulls only the object files it references, and the guarded source files make the same true for a firmware that compiles the sources directly.
+  - The upb backend is the exception: its generated mini-tables come from the shared `microtel_upb_gen` archive. Unreferenced signals' tables are not pulled from the archive, and a source build needs `--gc-sections` or the per-signal file list in `leaf/README.md` (§8, Q9).
 
 ### 1.2 Memory: one buffer per signal
 
 Each signal gets its own caller-owned buffer, attached after init:
 
-| Signal | Buffer | Attached by |
-|---|---|---|
-| traces | the record buffer of `microtel_leaf_init` (unchanged); also holds Resource and scope | `microtel_leaf_init` |
-| metrics | the series table | `microtel_leaf_metrics_attach` |
-| logs | the log ring | `microtel_leaf_logs_attach` |
+| Signal | Buffer | Layout | Freed |
+|---|---|---|---|
+| traces | the record buffer of `microtel_leaf_init` (unchanged); also holds Resource and scope | chunk arena with compaction | per span, at encode |
+| metrics | the series table | append-only region | never during a boot (series are cumulative, §2.2) |
+| logs | the log buffer | append-only region | whole, at each successful logs encode |
 
 With traces off, `microtel_leaf_init` still takes a record buffer, sized for the Resource and scope only.
 
-Why separate buffers: a burst of logs or spans cannot evict metric series (whose state must persist, §2.2); each signal is sized on its own; and a disabled signal's attach function does not exist, so its memory cannot be passed by mistake.
+Why separate buffers:
+- a burst of logs or spans cannot evict metric series, whose state must persist (§2.2);
+- each signal is sized on its own;
+- a disabled signal's attach function does not exist, so its memory cannot be passed by mistake.
 
 *Alternative considered:* one shared record buffer with a record-type tag. One sizing knob, but signals compete for space, and metrics series that must live for the whole boot would fragment the span arena.
+
+**Why append-only.** Neither metrics nor logs need compaction:
+- a series is never freed during a boot;
+- the log buffer empties all at once.
+
+A bump allocator is smaller than the chunk arena and has a shallower call path, which matters for flash and record-call stack on Cortex-M0+ (§5).
+
+**Alignment.**
+- **Every multi-byte field is read and written with `memcpy`**: the per-signal header at the start of each buffer, series values (`int64_t`, `double`), bucket counts, lengths and offsets. No field is accessed through a cast pointer.
+- **Caller buffers need no alignment.** This matches the existing record buffer (`leaf/README.md`), and it removes ARMv6-M's unaligned-access HardFault: Cortex-M0 and M0+ have no unaligned word access and no `LDRD`.
+- The QEMU runner (`leaf_target_test.c`) already places buffers at offsets 1 to 3. It gains attribute keys and string values of odd lengths (1, 3, 5, 7 bytes), so a packed field after them is misaligned on every target.
 
 ### 1.3 The configuration header
 
@@ -70,8 +103,10 @@ Why separate buffers: a burst of logs or spans cannot evict metric series (whose
 2. applies the defaults in ICP 0049 Decision 3 to each switch not yet defined;
 3. fails with `#error` on an invalid selection:
    - `#error "microtel-leaf: no signal selected: set MICROTEL_LEAF_TRACES, MICROTEL_LEAF_METRICS or MICROTEL_LEAF_LOGS to 1"`
-   - metrics on and every kind off; a kind defined to `1` with metrics off (checked before defaults are applied); any switch not `0` or `1`;
-4. defines `MICROTEL_LEAF_FEATURES`, a bit mask of what was selected, and `leaf.h` declares `uint32_t microtel_leaf_features(void)`, which returns the mask the library was built with, so firmware can check a header against a prebuilt archive at boot.
+   - metrics on and every kind off;
+   - a kind defined to `1` with metrics off, checked before defaults are applied;
+   - any switch not `0` or `1`.
+4. defines `MICROTEL_LEAF_FEATURES`, a bit mask of what was selected. `leaf.h` declares `uint32_t microtel_leaf_features(void)`, which returns the mask the library was built with, so firmware can check a header against a prebuilt archive at boot.
 
 For a disabled function, `leaf.h` defines a function-like macro of the same name that expands to an undeclared identifier naming the switch:
 
@@ -83,6 +118,25 @@ For a disabled function, `leaf.h` defines a function-like macro of the same name
 ```
 
 A use of an undeclared identifier is an error in every C compiler (unlike an implicit function declaration, which GCC before 14 only warns about), and the message names the switch to set.
+
+### 1.4 The backend contract, per signal
+
+§2.2's contract is trace-shaped: one `microtel_leaf_internal_batch` with a span count, span cursors and a reserved-attribute array of `MICROTEL_LEAF_INTERNAL_MAX_RESERVED` (7) entries. A metrics payload needs 8 reserved keys and a logs payload 9 (§2.3).
+
+**Each signal gets its own batch type and entry point:**
+
+| Signal | Batch | Reserved capacity | Entry points (per backend `b`) |
+|---|---|---:|---|
+| traces | `microtel_leaf_internal_batch` (unchanged) | 7 | `microtel_leaf_internal_encode_<b>` (unchanged) |
+| metrics | `microtel_leaf_internal_metrics_batch` | 8 | `microtel_leaf_internal_encode_<b>_metrics` |
+| logs | `microtel_leaf_internal_logs_batch` | 9 | `microtel_leaf_internal_encode_<b>_logs` |
+
+- **The new batch types share the header part:** the Resource cursor, the scope, and the reserved-attribute writer, which takes a capacity.
+- **Each has its own item cursors:**
+  - metrics: `next_metric`, `next_point`, `next_point_attr`, `next_bucket`;
+  - logs: `next_log`, `next_log_attr`.
+- **Why not raise the shared capacity?** The batch lives on the encode caller's stack, and one more `microtel_leaf_kv_t` is 24 bytes on a 32-bit target. Raising the shared capacity to 9 would add 48 bytes to the trace encode's stack, which ICP 0049 promises not to change.
+- **The test-only `dual` backend** gets the same two entry points, for byte identity (§6).
 
 ---
 
@@ -99,8 +153,8 @@ typedef enum microtel_leaf_metric_kind
     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM = 3
 } microtel_leaf_metric_kind_t;
 
-/* One instrument. The table is caller-owned, static storage, and borrowed for
- * the leaf's lifetime (see §2.2 question 1). */
+/* One instrument. The table and everything it points to (name, unit,
+ * bounds) are borrowed for the leaf's lifetime: declare them static const. */
 typedef struct microtel_leaf_instrument_desc
 {
     const char *name;
@@ -109,8 +163,8 @@ typedef struct microtel_leaf_instrument_desc
     size_t unit_len;
     microtel_leaf_metric_kind_t kind;
     microtel_leaf_value_type_t value_type; /* INT64, or DOUBLE for a gauge */
-    const int64_t *bounds;         /* histogram: ascending explicit bounds */
-    size_t bound_count;            /* histogram: at most 15 */
+    const int64_t *bounds;         /* histogram: strictly ascending explicit bounds */
+    size_t bound_count;            /* histogram: 1 to 15 */
 } microtel_leaf_instrument_desc_t;
 
 typedef uint16_t microtel_leaf_instrument_t; /* index into the table */
@@ -157,30 +211,78 @@ microtel_leaf_status_t microtel_leaf_metrics_encode_to(microtel_leaf_t *leaf,
 size_t microtel_leaf_metrics_encoded_size(const microtel_leaf_t *leaf);
 ```
 
-The hot-path rule of §1.7 holds: a failed record call drops the measurement, counts it and returns an error the caller may ignore. `attach` rejects a descriptor whose kind is compiled out, a histogram with unsorted or too many bounds, and a `DOUBLE` value type on anything but a gauge (`MICROTEL_LEAF_ERR_ARG`).
+The hot-path rule of §1.7 holds: a failed record call drops the measurement, counts it and returns an error the caller may ignore. `attach` rejects with `MICROTEL_LEAF_ERR_ARG`:
+- a descriptor whose kind is compiled out;
+- a histogram with bounds unsorted, repeated, or more than 15;
+- a `DOUBLE` value type on anything but a gauge.
+
+**Attribute lifetime.**
+- **Borrowed:** the instrument table, including its names, units and bounds, is configuration. It is borrowed, by the exception to §1.4's copy rule that §2.2 question 1 records.
+- **Copied:** the attributes passed to a record call are copied, keys and string values, into the series buffer when they create a series. A caller may pass stack strings.
+- **Read only for the call:** a call that updates an existing series reads its attributes only to find the series.
+
+**Series identity.** A series is (instrument, attribute set). The set is unordered: `{a=1, b=2}` and `{b=2, a=1}` are one series.
+- **Duplicate keys** in one call keep the last value, as the OTel SDK does. They are removed before matching or storing, so a stored set never holds one twice. This runs in place, without copying the array.
+- **Matching** is then one-directional and exact: equal counts, and every incoming key present in the stored set with an equal type and value. Because both sides are free of duplicates, `{a, a}` cannot match `{a, b}`.
+- **Bounds:** with `max_attributes_per_point` at most 4 by default, the comparison is at most 16 key compares, and it reads the stored attributes through `memcpy` with no stack copy (§1.2).
+- **Too many attributes:** a call whose set, after duplicates are removed, exceeds `max_attributes_per_point` is dropped and counted (`dropped_measurements`).
+
+**Counters.** `microtel_leaf_counters_t` gains fields by appending only, so a caller built against an older header still gets the fields it knows (`microtel_leaf_get_counters` copies at most `out_size` bytes):
+
+```c
+typedef struct microtel_leaf_counters
+{
+    uint32_t dropped_spans;
+    uint32_t dropped_attributes;
+    uint32_t dropped_events;
+    uint32_t dropped_measurements; /* metrics: new series refused, or a bad value */
+    uint32_t dropped_logs;         /* logs: records refused for space or limits */
+    uint32_t truncated_bodies;     /* logs: bodies cut to max_body_bytes */
+} microtel_leaf_counters_t;
+```
+
+**Each signal's successful encode resets only that signal's counters:**
+- traces: the first three;
+- metrics: `dropped_measurements`;
+- logs: `dropped_logs` and `truncated_bodies`.
+
+A failed encode resets none.
 
 ### 2.2 #542's nine questions
 
-**1. Aggregation on the leaf, or raw measurements?** *Answer: aggregate on the leaf*, in a series table in the metrics buffer. A series is (instrument, attribute set) and holds its aggregate: 8 bytes for a sum or gauge (plus a type byte for a gauge), `4 × (bounds + 1) + 4 + 8 + 16` for a histogram (bucket counts, count, sum, min, max), plus its packed attributes. Raw measurements are too heavy for slow links. **When the table is full**, a measurement for a new series is dropped and counted (`dropped_measurements`), exactly as a span is at start; existing series keep aggregating. There is no overflow series: an `otel.metric.overflow` series per instrument would cost a reserved slot per instrument on a leaf that is sized for a known set of series.
-   - The instrument table is **borrowed, not copied**, a deliberate exception to §1.4's copy rule: it is configuration, written once as a `static const` array, and copying names into RAM would cost the scarcest resource for no safety gain. The header says so.
+**1. Aggregation on the leaf, or raw measurements?** *Answer: aggregate on the leaf*, in a series table in the metrics buffer. Raw measurements are too heavy for slow links.
+- **A series record holds:** its instrument index, its attribute count, its packed attributes, and its aggregate.
+  - A sum or gauge: 8 bytes (plus a type byte for a gauge).
+  - A histogram: `4 × (bounds + 1) + 4 + 8 + 16` bytes (bucket counts, count, sum, min, max).
+- **When the table is full,** a measurement for a new series is dropped and counted (`dropped_measurements`), exactly as a span is at start. Existing series keep aggregating.
+- **There is no overflow series.** An `otel.metric.overflow` series per instrument would cost a reserved slot per instrument on a leaf that is sized for a known set of series.
+- **The instrument table is borrowed, not copied** (§2.1), a deliberate exception to §1.4's copy rule. It is configuration, written once as a `static const` array, and copying names into RAM would cost the scarcest resource for no safety gain. The header says so.
 
-**2. Histograms.** *Answer: in scope as an optional kind* (`MICROTEL_LEAF_METRIC_HISTOGRAM`, default off). **Bucket boundaries are a build-time table per instrument**, an `int64_t` array in the descriptor, in flash, at most 15 bounds (16 buckets), checked at attach. Values and bounds are integers so a Cortex-M0+ (no FPU) does no soft-float arithmetic on the hot path: bucket search is integer comparison, and sum, min and max are `int64_t`, converted to `double` once per point at encode. Negative values are dropped and counted, as ICP 0047 does for the SDK. **Exponential histograms are excluded** from the leaf: they need `log2` and scale arithmetic in floating point and a downscale path, which is flash and soft-float the leaf cannot afford; a leaf that wants distribution data uses explicit buckets.
+**2. Histograms.** *Answer: in scope as an optional kind* (`MICROTEL_LEAF_METRIC_HISTOGRAM`, default off).
+- **Bounds:** bucket boundaries are a build-time table per instrument, an `int64_t` array in the descriptor, in flash, at most 15 bounds (16 buckets), checked at attach.
+- **Integers only.** Values and bounds are integers, so a Cortex-M0+ (no FPU) does no soft-float arithmetic on the hot path:
+  - bucket search is a linear integer comparison;
+  - sum, min and max are `int64_t`, converted to `double` once per point at encode.
+- **The conversion costs flash.** On Cortex-M0+ it links `__aeabi_l2d`, estimated at 300–500 bytes (§5). PR 3 measures it with and without histograms.
+- **Negative values** are dropped and counted, as ICP 0047 does for the SDK.
+- **Exponential histograms are excluded** from the leaf. They need `log2` and scale arithmetic in floating point and a downscale path, which is flash and soft-float the leaf cannot afford. A leaf that wants distribution data uses explicit buckets.
 
-**3. Start time across restarts.** *Answer:* a point's `start_time_unix_nano` is the leaf's metrics attach time, on the leaf's clock, for every series. The concentrator maps it to Unix time once per (leaf, boot) and caches it (ICP 0050 Decision 2), per mode:
-   - *concentrator-stamped:* the first payload of a boot fixes the mapping (its arrival time minus the leaf's encode-to-attach interval, or the arrival time if the leaf has no clock);
-   - *sync-relative:* the leaf converts the attach time with the first `clock_sync` it gets and then **freezes** that Unix value, so a later re-sync cannot move it;
-   - *boot-relative:* the anchor (§5.4) at first sight fixes it, and later anchor refinement does not move it.
-   A new boot is a changed `microtel.leaf.boot_id`, or a sequence number lower than the last one seen (question 9). `boot_id` is therefore sent on metrics and logs payloads in every mode when it is non-zero, not only in boot-relative mode. Evicting a leaf-table entry (§4.5) loses the cached start; the next payload re-maps it, which a backend may read as a reset, so evictions are counted and `max_leaves` should exceed the fleet.
+**3. Start time across restarts.** *Answer: the concentrator owns it* (ICP 0050 Decision 2, §4.3 here).
+- **The leaf sends,** for every point, `start_time_unix_nano` = its metrics attach time and `time_unix_nano` = the encode time `E`. Both are on the leaf's clock, in the same frame as its other timestamps.
+- **The concentrator computes the series start once per (leaf, boot)** from the interval `E − attach`, which does not depend on the leaf's clock offset, and caches it.
+- **The leaf keeps no frozen Unix start.** It needs no 8 bytes for one, and a re-sync cannot move the start.
 
 **4. Concentrator: forward or re-aggregate?** *Answer: forward as received* (ICP 0050 Decision 6). Re-aggregating across leaves loses device identity and needs per-series state.
 
-**5. Cardinality.** *Answer:* on the leaf, cardinality is the series table, sized by the caller's buffer, with `max_attributes_per_point` (default 4) bounding each series. Overflow is `dropped_measurements`, reported on the next payload (§2.3) and summed into `LeafReceiverStats::leaf_reported_drops`. At the concentrator, `max_metric_points_per_payload` (default 512) bounds a payload, and over it the payload is `TooLarge`. There is no per-series limit at the concentrator because it holds no per-series state; the backend's own limits apply downstream.
+**5. Cardinality.** *Answer:*
+- **On the leaf,** cardinality is the series table, sized by the caller's buffer, with `max_attributes_per_point` (default 4) bounding each series. Overflow is `dropped_measurements`, reported on the next payload (§2.3) and summed into `LeafReceiverStats::leaf_reported_drops`.
+- **At the concentrator,** `max_metric_points_per_payload` (default 512) bounds a payload; over it, the payload is `TooLarge`. There is no per-series limit because the concentrator holds no per-series state, and the backend's own limits apply downstream.
 
-**6. Footprint budget.** *Answer:* `MICROTEL_LEAF_METRICS`, off by default (ICP 0049), with the per-profile budgets in §5. Each implementation issue measures before it merges; the budgets are revisited once, after the metrics prototype is measured.
+**6. Footprint budget.** *Answer:* `MICROTEL_LEAF_METRICS`, off by default (ICP 0049), with the per-profile budgets in §5. Each implementation PR measures before it merges.
 
-**7. Ordering with leaf logs.** *Decided: metrics first* (ICP 0049 Decision 1).
+**7. Ordering with leaf logs.** *Decided: metrics first* (ICP 0049 Decision 1). Both ship in v1.5 (§8 Q1).
 
-**8. Release.** The design starts now; code starts after v1.3, since it builds on #455 (ICP 0045) and the v1.3 wire fixes. The milestone ships as the next minor after v1.3 (see question Q1 in §8 on whether logs ship in the same minor).
+**8. Release.** v1.5 ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)). Code starts once this design and ICPs 0049 and 0050 are signed off.
 
 **9. Loss on unreliable links.** Two candidates:
 
@@ -194,25 +296,59 @@ The hot-path rule of §1.7 holds: a failed record call drops the measurement, co
 | Start-time stability | windows may overlap or gap by the link latency; harmless | must be cached per leaf boot (question 3) |
 | §6.4 | as decided | reversed |
 
-   *Recommendation: cumulative since boot*, plus the sequence number. Cumulative heals, which is the property that matters on UDP and BLE; its cost is that series persist, and a leaf's series are a fixed, small set sized at build time. §6.4's two objections are met without per-series state: start-time jitter by caching the start per leaf boot (question 3), and the concentrator's memory by forwarding as received. The sequence number is cheap (4 bytes of state, about 6 on the wire) and is kept because logs cannot heal and their loss should be visible. It also detects a reboot when `boot_id` is not configured.
-   - Gauges are unaffected: each payload carries the last value set, with the encode time as its timestamp, as the SDK reports a synchronous gauge.
+*Decided: cumulative since boot*, plus the sequence number.
+- **Why:** cumulative heals, which is the property that matters on UDP and BLE.
+- **Its cost:** series persist, but a leaf's series are a fixed, small set sized at build time.
+- **§6.4's two objections are met without per-series state:**
+  - start-time jitter, by caching the start per leaf boot (question 3);
+  - the concentrator's memory, by forwarding as received.
+- **The sequence number is kept** (4 bytes of state, about 6 on the wire). Logs cannot heal, so their loss should be visible, and it helps detect a reboot when `boot_id` is not configured (§4.3).
+- **Gauges are unaffected:** each payload carries the last value set, with the encode time as its timestamp, as the SDK reports a synchronous gauge.
 
 ### 2.3 Wire
 
-One `ExportMetricsServiceRequest` with one `ResourceMetrics` and one `ScopeMetrics` (the leaf's scope, as for spans), one `Metric` per instrument that has at least one series, in table order; points in series-creation order. Counters are `Sum{is_monotonic=true}`, up-down counters `Sum{is_monotonic=false}`, both cumulative; gauges `Gauge`; histograms `Histogram`, cumulative, with `explicit_bounds` converted from the table. `description` is never sent (it costs link bytes on every payload); `unit` only when set. Integer values use `as_int`.
+**The request:** one `ExportMetricsServiceRequest` with one `ResourceMetrics` and one `ScopeMetrics` (the leaf's scope, as for spans).
+- One `Metric` per instrument that has at least one series, in table order.
+- Points in series-creation order.
 
-New reserved Resource attributes (ICP 0050), on metrics and logs payloads only, so trace payloads are byte-identical to v1.2:
+**Point types:**
 
-| Key | When | Meaning |
-|---|---|---|
-| `microtel.leaf.proto` | always | `2` |
-| `microtel.leaf.signal` | always | `1` metrics, `2` logs |
-| `microtel.leaf.seq` | always | successful encodes of this signal since boot, from 1 |
-| `microtel.leaf.boot_id` | when non-zero, every mode | as §3.8 |
-| `microtel.leaf.dropped_measurements` | metrics, when non-zero | since the last successful encode |
-| `microtel.leaf.dropped_logs`, `microtel.leaf.truncated_bodies` | logs, when non-zero | since the last successful encode |
+| Instrument | Point |
+|---|---|
+| counter | `Sum{is_monotonic=true}`, cumulative |
+| up-down counter | `Sum{is_monotonic=false}`, cumulative |
+| gauge | `Gauge` |
+| histogram | `Histogram`, cumulative, with `explicit_bounds` converted from the table |
 
-The §2.3 byte-identity rules apply unchanged; packed repeated fields now occur (`bucket_counts`, `explicit_bounds`), and both backends must write them packed, which the golden vectors pin.
+**Fields:**
+- `description` is never sent: it costs link bytes on every payload. `unit` is sent only when set.
+- Integer values use `as_int`.
+- Every point's `start_time_unix_nano` is the attach time, and its `time_unix_nano` is the encode time (§2.2 question 3).
+
+**Reserved Resource attributes, per payload type.** Trace payloads are unchanged, byte for byte. The new keys appear only on metrics and logs payloads (ICP 0050):
+
+| Key | Traces (unchanged) | Metrics | Logs | Meaning |
+|---|---|---|---|---|
+| `microtel.leaf.proto` | `1` | `2` | `2` | wire contract version |
+| `microtel.leaf.signal` | — | `1` | `2` | the payload's signal |
+| `microtel.leaf.seq` | — | always | always | successful encodes of this signal since boot, from 1 |
+| `microtel.leaf.time_mode` | always | always | always | as §3.8 |
+| `microtel.leaf.encode_time` | with a clock | with a clock | with a clock | as §3.8 |
+| `microtel.leaf.sync_age` | sync-relative | sync-relative | sync-relative | as §3.8 |
+| `microtel.leaf.boot_id` | boot-relative | **when non-zero, every mode** | **when non-zero, every mode** | as §3.8 |
+| `microtel.leaf.dropped_spans`, `dropped_items` | when non-zero | — | — | as §1.7 |
+| `microtel.leaf.dropped_measurements` | — | when non-zero | — | since the last successful metrics encode |
+| `microtel.leaf.dropped_logs`, `truncated_bodies` | — | — | when non-zero | since the last successful logs encode |
+
+At most 8 keys on a metrics payload and 9 on a logs payload (§1.4). The concentrator strips every `microtel.leaf.*` key, known or not, before it exports the leaf's Resource. It already does for trace payloads (`src/sdk/leaf_resource.cpp`, `IsReserved`).
+
+**Packed repeated fields, single-pass.** `bucket_counts` (`repeated fixed64`) and `explicit_bounds` (`repeated double`) are written packed, which both backends must do and the golden vectors pin.
+- **`wire` writes each in one pass with no temporary buffer:** the tag, then `varint(n × 8)`, which is known from the bound count, then the `n` elements streamed as 8 little-endian bytes each.
+  - A bucket count widens from the series' `uint32_t` to 64 bits.
+  - A bound or sum converts from `int64_t` to `double` and is copied out bit for bit.
+- **The sizing pass** computes the same lengths without writing.
+
+The §2.3 byte-identity rules otherwise apply unchanged.
 
 ---
 
@@ -224,12 +360,25 @@ The §2.3 byte-identity rules apply unchanged; packed repeated fields now occur 
 |---|---|---|
 | timestamp | read from `now_ns` at emit | `time_unix_nano`, corrected by the time mode (§5) |
 | observed time | — | `observed_time_unix_nano`, set by the concentrator to the receipt time |
-| severity | `microtel_leaf_severity_t`, the OTel numbers 1–24 | `severity_number`; `severity_text` is not sent |
+| severity | `microtel_leaf_severity_t`: `0` (unspecified) or the OTel numbers 1–24 | `severity_number`; `severity_text` is not sent |
 | body | a string with a length | `body` as `AnyValue.string_value`; no structured bodies |
-| attributes | `microtel_leaf_kv_t`, at most `max_attributes_per_log` (default 4) | `attributes` |
+| attributes | `microtel_leaf_kv_t`, at most `max_attributes_per_log` (default 4), copied at emit | `attributes` |
 | trace correlation | only through `microtel_leaf_log_emit_in_span`, present when traces are compiled in | `trace_id`, `span_id`, copied at emit |
 
 ```c
+/* The OTel SeverityNumber values. 0 is UNSPECIFIED and is allowed; a value
+ * above 24 is MICROTEL_LEAF_ERR_ARG. */
+typedef enum microtel_leaf_severity
+{
+    MICROTEL_LEAF_SEVERITY_UNSPECIFIED = 0,
+    MICROTEL_LEAF_SEVERITY_TRACE = 1,  /* TRACE2..4 = 2..4 */
+    MICROTEL_LEAF_SEVERITY_DEBUG = 5,  /* DEBUG2..4 = 6..8 */
+    MICROTEL_LEAF_SEVERITY_INFO = 9,   /* INFO2..4  = 10..12 */
+    MICROTEL_LEAF_SEVERITY_WARN = 13,  /* WARN2..4  = 14..16 */
+    MICROTEL_LEAF_SEVERITY_ERROR = 17, /* ERROR2..4 = 18..20 */
+    MICROTEL_LEAF_SEVERITY_FATAL = 21  /* FATAL2..4 = 22..24 */
+} microtel_leaf_severity_t;
+
 typedef struct microtel_leaf_logs_config
 {
     uint32_t struct_size;
@@ -251,20 +400,31 @@ microtel_leaf_status_t microtel_leaf_log_emit_in_span(microtel_leaf_t *leaf, mic
 /* encode, encode_to, encoded_size: as for metrics, prefixed microtel_leaf_logs_ */
 ```
 
-- A separate `_in_span` function keeps `microtel_leaf_log_emit`'s signature the same whether or not traces are compiled in, so switching traces off never breaks log call sites.
-- The span's ids are **copied** at emit (24 bytes per record): the span may be encoded and released before the record is.
-- The leaf has no "current span": it has no threads and no context (§1.1), so correlation is explicit.
+- **`min_severity` compares numerically.** A non-zero `min_severity` therefore also discards `UNSPECIFIED` records, uncounted.
+- **A separate `_in_span` function** keeps `microtel_leaf_log_emit`'s signature the same whether or not traces are compiled in, so switching traces off never breaks log call sites.
+- **The span's ids are copied** at emit (24 bytes per record): the span may be encoded and released before the record is.
+- **Correlation is explicit.** The leaf has no "current span": it has no threads and no context (§1.1).
+- **Copied at emit:** the body (after truncation, §3.2) and the attributes' keys and string values, so a caller may pass stack strings.
 
 ### 3.2 Body size and the caller's buffer
 
-- A body longer than `max_body_bytes` is **truncated on a UTF-8 boundary**: the cut moves back over continuation bytes (`10xxxxxx`), at most three, so the leaf never emits invalid UTF-8 (the concentrator rejects a payload with invalid UTF-8, §2.3). This is not validation; a body that was already invalid stays invalid. Each truncation counts `truncated_bodies`.
-- `attach` rejects a buffer that cannot hold one record of the largest size the config allows, so a configuration that can never log fails at attach, not silently.
+- **A body longer than `max_body_bytes` is truncated on a UTF-8 boundary**, table-free:
+  - start with `cut = max_body_bytes`;
+  - while `cut > 0`, `body[cut]` is a continuation byte (`(b & 0xC0) == 0x80`), and fewer than three bytes have been stepped back, decrement `cut`;
+  - if the step-back stopped on a lead byte, it was the start of the character that did not fit, so the record keeps `body[0..cut)`.
+
+  The leaf therefore never splits a character, and never emits a partial one the concentrator would reject as invalid UTF-8 (§2.3).
+  - This is not validation: a body that was already invalid stays invalid.
+  - Each truncation counts `truncated_bodies`.
+- **`attach` rejects a buffer that cannot hold one record of the largest size the config allows**, so a configuration that can never log fails at attach, not silently.
 
 ### 3.3 When the buffer is full
 
-Records are immutable once emitted, so the log buffer is a simple append-only region: a record is appended, and a successful encode empties the buffer. No compaction is needed. **When a record does not fit, the new record is dropped** and counted in `dropped_logs`, as a span is refused at start. Severity filtering below `min_severity` is not a drop and is not counted.
+Records are immutable once emitted, so the log buffer is append-only (§1.2): a record is appended, and a successful logs encode empties the buffer. No compaction is needed.
 
-*Alternative considered:* evict the oldest record (a ring), on the view that the latest logs matter most. It needs ring wrap-around in both backends' cursors and makes a payload's contents depend on timing; and a crash loses an MCU's RAM buffer either way. Left as a question (§8 Q6).
+**When a record does not fit, the new record is dropped** and counted in `dropped_logs`, as a span is refused at start. Severity filtering below `min_severity` is not a drop and is not counted.
+
+*Alternative considered:* evict the oldest record (a ring), on the view that the latest logs matter most. It needs ring wrap-around in both backends' cursors and makes a payload's contents depend on timing; and a crash loses an MCU's RAM buffer either way. *Decided* against (§8 Q6).
 
 ---
 
@@ -275,41 +435,142 @@ Records are immutable once emitted, so the log buffer is a simple append-only re
 | | Metrics | Logs |
 |---|---|---|
 | decoder | `IOtlpMetricsDecoder` (new internal interface), upb, in `src/wire/encoder/` | `IOtlpLogsDecoder` (new), same |
-| validation (whole payload, as §3.4) | proto 2, signal matches, one ResourceMetrics; from a leaf: Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2, signal matches; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a non-zero `dropped_logs` |
-| Resource | §4.4, unchanged | same |
-| time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§2.2 question 3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt |
+| envelope | `IngestRequest::signal`, the payload's `microtel.leaf.signal`, and the decoded request type must all agree; any disagreement is `Malformed` | same |
+| validation (whole payload, as §3.4) | proto 2, one ResourceMetrics; from a leaf: Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a non-zero `dropped_logs` |
+| sequence and boot | §4.3 | §4.3 |
+| Resource | §4.4, unchanged; every `microtel.leaf.*` key stripped | same |
+| time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§4.3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt |
 | limits | the existing per-record attribute limits; `max_metric_points_per_payload` | the Provider's log limits (`LogAttributeLimit`); `max_log_records_per_payload` |
-| into | a bounded pass-through queue (`max_queued_leaf_metric_points`, default 8192) that `MetricProducer` drains into one `MetricBatchHandle` per leaf Resource on the reader's next collection; never re-aggregated, no temporality applied | the `BatchLogRecordProcessor` queue, shared with in-process logs |
+| into | the leaf metrics queue (§4.2), drained by a composite producer on the reader's next collection; never re-aggregated, no temporality applied | the `BatchLogRecordProcessor` queue, with the leaf's Resource (below) |
 | when the signal is not configured on the Provider | `IngestStatus::Disabled` | `IngestStatus::Disabled` |
 
-- From a sender configured `unix` (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included; `Summary` is dropped and counted.
-- The decode-arena factor (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test.
+- **From a sender configured `unix`** (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included. `Summary` is dropped and counted.
+- **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test.
 
-### 4.2 Counters
+**Leaf logs carry their own Resource.** Today `ILogRecordProcessor::OnEmit(LogRecord&&, const InstrumentationScope&)` takes no Resource, `LogRecord` has no Resource field, and `BatchLogRecordProcessor` stamps every batch with the Provider's one Resource. Leaf spans have no such problem, because a span carries its Resource. So:
+
+- **The interface is internal.** `ILogRecordProcessor` is in `include/microtel/internal/`, which no public header includes. It is installed, but outside the supported API (ICP 0020 Decision 2), so this changes no public API or ABI.
+- **It gains an overload** (ICP 0050 Decision 6):
+
+  ```cpp
+  virtual void OnEmit(LogRecord&& record, const InstrumentationScope& scope,
+                      std::shared_ptr<const Resource> resource) noexcept;
+  ```
+
+  - Its default implementation forwards to the two-argument `OnEmit`, so `SimpleLogRecordProcessor` and test fakes are unchanged.
+  - `BatchLogRecordProcessor` overrides it.
+  - Only `LeafReceiver` calls it.
+- **SDK logging keeps a zero-refcount fast path:**
+  - `BatchLogRecordProcessor`'s queued item (`QueuedLog`) gains a `std::shared_ptr<const Resource> resource` member.
+  - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work.
+  - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. The grouping already exists and keys on the Resource now.
+- **Gate:** PR 6a merges only if `hot-loop-logs` shows no regression in microtel's emit p50 against its base, on a quiet host.
+
+### 4.2 The leaf metrics queue
+
+`PeriodicExportingMetricReader` takes exactly one `IMetricProducer&`.
+- **The composite producer.** When a `LeafReceiver` is configured, `SdkBuilder` gives the reader a new `CompositeMetricProducer` instead. It implements `IMetricProducer` and, on each `Collect`, returns the SDK producer's batches followed by the leaf queue's. This is additive: no interface changes.
+- **No temporality conversion.** `CollectRequest::selector` applies to the SDK producer only. Leaf points keep the temporality they arrived with (ICP 0050 Decision 6).
+
+**The queue between collections.** Leaves typically send faster than the reader collects (default every 60 s).
+
+| Payload | Held as | Replaced by |
+|---|---|---|
+| from a leaf (`proto = 2`, cumulative) | **one snapshot per (leaf, boot epoch)**: the payload's decoded points | a newer accepted payload of the same leaf and epoch (§4.3), which supersedes it completely (cumulative values, and gauges' last value) |
+| from a full node (`unix`, ICP 0036) | **FIFO**, one entry per payload | never: its points may be delta and are kept in order |
+
+- **Why one snapshot per leaf is lossless.** A leaf's series are never released and every payload carries all of them, so a later payload of the same boot contains every series of an earlier one.
+- **A reboot keeps the old snapshot.** The previous epoch's last snapshot stays until the next collection drains it, so the increments before the reboot are not lost. That makes at most two snapshots per leaf.
+- **Cap.** `max_queued_leaf_metric_points` (default 8192) bounds the points held across all snapshots and FIFO entries. Replacing a snapshot frees its points first.
+  - A payload that still does not fit is dropped whole. Its points are counted `queue_full` (unit: points) and in `IngestResult::metric_points_dropped`.
+  - Snapshots are also bounded by `2 × max_leaves`. Evicting a leaf (§4.5) drops its undrained snapshots, counted the same way.
+- **Drain.** Every `Collect` drains the whole queue into one `MetricBatchHandle` per leaf Resource, and per full-node payload. That includes the periodic tick, the collection `ForceFlush` runs, and the final collection `Shutdown` runs, so `ForceFlush()` and `Shutdown()` export everything accepted before the call.
+  - After `Shutdown` begins, `Ingest` returns `ShutDown` and is counted in `payloads_post_shutdown` (ICP 0035), so nothing enters the queue after the final drain.
+
+### 4.3 Sequence numbers, reboots and reordering
+
+The concentrator keeps, in each leaf-table entry (§4.5):
+- a **boot epoch**: a counter that increments each time it decides the leaf rebooted;
+- the current `boot_id` and one `prev_boot_id` slot, the `boot_id` it replaced;
+- the highest uptime seen;
+- per signal (metrics, logs): the highest `seq` accepted and whether `seq = 1` has been seen this epoch;
+- for logs, a `uint64_t` bitmask over the `W` sequence numbers below the highest: bit `i` is set when `highest − 1 − i` was accepted, and the mask shifts as the highest advances. Fixed O(1) state per leaf;
+- the cached metrics start (below).
+
+The reorder window is `W = 64` payloads, a constant.
+
+**A reboot is decided, before anything else, when any of these hold:**
+
+| Trigger | When it applies |
+|---|---|
+| `microtel.leaf.boot_id` is present, non-zero, and differs from both the current one and `prev_boot_id` | always; the strongest signal, and when present the only one |
+| the payload's `seq` is 1, `seq = 1` was already accepted for this signal this epoch, and it is not an exact duplicate (same `encode_time`) | no `boot_id` |
+| `seq < highest − W` for this signal | no `boot_id`: the new boot's payload 1 was lost or late |
+| the uptime (`encode_time` in boot-relative mode, or concentrator-stamped with a clock) is more than 60 s below the highest seen | no `boot_id` |
+
+**A reboot is a property of the leaf, not of one signal.** It increments the epoch and resets every signal's sequence state and the cached start. It is counted once in `leaf_restarts`. A trace payload carrying a new `boot_id` is a reboot too. The payload that triggered it is then handled as the first of the new epoch.
+
+**A delayed payload from the previous boot is stale, not a reboot.** A payload of any signal whose `boot_id` equals `prev_boot_id` arrived after the leaf had already moved to its new boot. It does not trigger a reboot back, and it changes no state:
+- **metrics and logs** are dropped and counted in `payloads_stale`. Metrics are older cumulative values; logs can no longer be checked against the previous boot's window, which was reset, so dropping them keeps "accepted once";
+- **traces** are forwarded as before, since they carry no sequence state.
+
+Only one previous boot is remembered. A payload from two boots back looks like a new boot, the case the slot does not cover; a leaf must also never reuse its previous boot's `boot_id`.
+
+**Otherwise, the payload's `seq` against the signal's highest:**
+
+| Case | Metrics | Logs |
+|---|---|---|
+| `seq > highest` | accepted; the gap `seq − highest − 1` is added to `payloads_lost` | same |
+| `seq == highest` | duplicate: dropped, `payloads_duplicate` | same |
+| `highest − W ≤ seq < highest` | late: dropped, `payloads_stale` (its cumulative values are older than what was already accepted) | accepted unless its bit in the window is set (then a duplicate); `payloads_lost` decreases by one |
+
+Late payloads never re-anchor anything.
+
+**The start time** (ICP 0050 Decision 2) is computed from the first accepted metrics payload of each epoch, and cached until the epoch ends. The payload carries the attach time `A` and the encode time `E` on the leaf's clock, so `Δ = E − A` is the time since attach:
+
+| Mode | `start_time_unix_nano` | Survives a lost `seq = 1` | Survives a concentrator restart |
+|---|---|---|---|
+| sync-relative (synced) | `encode_time − Δ`; `encode_time` is already Unix | yes | yes, exactly |
+| boot-relative | `arrival − Δ`: the arrival time minus the leaf's uptime since attach | yes | yes, within the link latency of the first payload after the restart |
+| concentrator-stamped, with a clock | `arrival − Δ` | yes | same |
+| concentrator-stamped, no clock | `arrival` of the first accepted payload | **no** | **no** |
+
+- **Accepted limitation.** In the last row the start is only as good as the first payload the concentrator saw. If it was lost, or the concentrator restarted (its leaf table is soft state), the start moves, and a backend may read that as a counter reset. A leaf that wants stable cumulative metrics has a clock; `leaf/README.md` says so.
+- **No more `start == time` spikes.** `start_time_unix_nano` never equals `time_unix_nano` except when the payload was encoded at the attach instant. The start is reconstructed from `Δ` on any payload, not from a `seq = 1` that may be lost.
+- **Pre-sync payloads.** A sync-relative leaf that has not synced is sent as concentrator-stamped (the leaf already does this for spans, `leaf_core.c`). Its start is cached then and is not moved by a later sync.
+- **Eviction** of the leaf-table entry (§4.5) loses all of this. The next payload starts a new epoch, counted `metric_starts_remapped`, so `max_leaves` should exceed the fleet.
+
+### 4.4 Counters
 
 - Payload-level failures reuse `leaf_payload_malformed`, `leaf_payload_too_large` and `leaf_unknown`, whose unit is payloads of any signal (`error-model.md` §3 says so).
-- A full pass-through queue drops points, counted `queue_full` (unit: points); a full log queue, `queue_full` as today.
-- `IngestResult` gains `metric_points_accepted`, `metric_points_dropped`, `log_records_accepted`, `log_records_dropped`.
-- `LeafReceiverStats` gains `payloads_lost` (sequence gaps), `leaf_restarts` (boots seen), `metric_starts_remapped` (cache lost to eviction), and per-signal `payloads_accepted`.
+- A full leaf metrics queue drops points, counted `queue_full` (unit: points); a full log queue, `queue_full` as today.
+- `IngestResult` gains `metric_points_accepted`, `metric_points_dropped`, `log_records_accepted` and `log_records_dropped`.
+- `LeafReceiverStats` gains `payloads_lost` (sequence gaps), `payloads_duplicate`, `payloads_stale`, `leaf_restarts` (boots seen), `metric_starts_remapped` (cache lost to eviction), and per-signal `payloads_accepted`.
 - No new `DropReason`: payloads lost on the link were never microtel's to drop.
 
 ---
 
 ## 5. Footprint
 
-**Estimates, not measurements, and made for nanopb**: they need re-estimating for `wire`, which replaced nanopb (ICP 0051 Decision 7; `wire` is 6,629 bytes of flash for the trace-only probe on Cortex-M0+). Starting point: the v1.2 trace-only probe on a Cortex-M0+ with nanopb is 9,472 bytes of flash (core 5,074, backend 1,086, nanopb runtime 2,206, generated descriptors about 1,100; [`leaf-footprint.md`](bench-results/leaf-footprint.md)). Each profile's probe: one span with one attribute; three instruments with one series each (four with a 4-bound histogram); two log records of 32-byte bodies.
+**Re-estimated for `wire`, on Cortex-M0+, from the v1.4.0 code.**
+- **The trace-only baseline is measured:** 6,629 bytes of flash and an 808-byte worst-case encode stack ([`leaf-footprint.md`](bench-results/leaf-footprint.md)).
+- **The rest are estimates.** They come from per-function sizes of today's `leaf_core.c` and `backend_wire.c` at `-Os`. Before link-time garbage collection, those two are 6,694 and 1,411 bytes, and about 3 KB of the core is trace-only.
+- **Each profile's probe:** one span with one attribute; three instruments with one series each (four with a 4-bound histogram); two log records with 32-byte bodies.
 
-| Profile | Flash, nanopb, Cortex-M0+ (est.) | Flash, upb, Cortex-M4 (est.) | Caller RAM (est.) | Encode stack (est.) | **Proposed budget** (nanopb M0+ flash / caller RAM) |
-|---|---:|---:|---:|---:|---|
-| traces only | 9,500 | 14,400 | 512 | 2,600 | **≤ 9,700 / 512** — no more than 2 % over v1.2.6 |
-| metrics only (counter, up-down, gauge) | 8,800 | 15,500 | 512 | 2,700 | **≤ 10,000 / 640** |
-| metrics only, with histogram | 9,900 | 16,500 | 640 | 2,700 | **≤ 11,000 / 768** |
-| logs only | 7,500 | 13,500 | 512 | 2,500 | **≤ 9,000 / 640** |
-| all on, histogram included | 16,500 | 24,000 | 1,280 | 2,700 | **≤ 18,000 / 1,536** |
+| Profile | Flash, `wire`, M0+ (est.) | Caller RAM (est.) | Encode stack, M0+ (est.) | **Budget** (flash / caller RAM) |
+|---|---:|---:|---:|---|
+| traces only | 6,629 (measured) | 512 | 808 (measured) | **≤ 6,700 / 512**: a gate from PR 1 (ICP 0049 promises no change) |
+| metrics only (counter, up-down, gauge) | 4,800–5,400 | 512–640 | about 800 | **≤ 6,000 / 640** |
+| metrics only, with histogram | 5,800–6,400 (with `__aeabi_l2d`) | 640–768 | about 800 | **≤ 7,000 / 768** |
+| logs only | 4,300–4,700 | 512–640 | about 750 | **≤ 5,500 / 640** |
+| all on, histogram included | 10,400–11,500 | 1,280 | about 850 | **≤ 12,500 / 1,536** |
 
-- Caller RAM is `microtel_leaf_t` (256 bytes) plus each signal's buffer as the probe sizes it.
-- The < 15 KB nanopb target remains a **trace-only** target (roadmap §6; a gate from v2.1). "All on" is expected to exceed it, and its budget says so.
-- Budgets are checked by the `leaf-footprint` job per profile and are **targets, not gates**, until v2.1, as the trace target is today. The trace-only budget is the exception: it is a gate from the first PR (issue 1 in §7), since ICP 0049 promises no change.
+- **Caller RAM** is `microtel_leaf_t` (256 bytes) plus each signal's buffer as the probe sizes it.
+- **Record-call stack.** The append-only path (§1.2) has no compaction, so a metrics or log record call should use less stack than `span_set_attribute` (528 bytes static on M0+). Each PR measures it.
+- **`__aeabi_l2d`** (int64 to double, histograms only) is estimated at 300–500 bytes on M0+. PR 3 measures with and without histograms and records the delta.
+- **The upb backend's** budgets per profile on Cortex-M4 are set from PR 2's and PR 5's first measurements. Trace-only upb is 14,284 bytes today.
+- **The 7,500-byte target is trace-only.** ICP 0051's `wire` target on Cortex-M0+ (roadmap §6, a gate from v2.1) applies to traces only. "All on" exceeds it, and its budget says so.
+- **Targets, not gates.** Budgets are checked by the `leaf-footprint` job per profile and are targets until v2.1, as the trace target is today. The trace-only budget is the exception: it is a gate from PR 1.
 
 ---
 
@@ -326,40 +587,85 @@ Records are immutable once emitted, so the log buffer is a simple append-only re
 | Cortex-M0+ and Cortex-M4 under QEMU (`leaf-target`) | ✓ | ✓ | ✓ | ✓ |
 | footprint (`leaf-footprint`), per target and backend | ✓ | ✓ | ✓ | ✓ |
 
-**Every other combination compiles**, in a new compile-only job (`leaf-config-matrix`): every non-empty signal set, and for each set with metrics every non-empty kind subset, each kind switched off on its own included. That is 3 + 4 × 15 = 63 configurations × 2 backends, built with `-std=c11 -pedantic-errors -Werror` on the host compiler and linked against a probe that calls every enabled function. A few minutes in total.
+**The QEMU board's 16 KiB of RAM.** The Cortex-M0 board (micro:bit) has 16 KiB of RAM, and the trace runner already uses most of it. If an all-on runner does not fit, the runner is built once per profile, and each must still leave the 4,608 bytes of stack its linker script requires.
 
-**Negative compile tests** (the build must fail, with the expected message): no signal; metrics with no kind; a kind on with metrics off; a switch set to `2`; a call to a disabled function (the undeclared-identifier message names the switch).
+**A covering compile matrix, not every combination.** A new compile-only job, `leaf-config-matrix`, builds each configuration below with both backends: 16 builds, `-std=c11 -pedantic-errors -Werror` on the host compiler. Each is linked against a probe that calls every enabled function.
 
-**Trace-only invariance**, from the first PR: the v1.2 golden vectors are unchanged; the trace-only build's global symbols are exactly v1.2.6's (`symbol-scan` against a committed list); the trace-only footprint is within its budget.
+| # | Traces | Metrics kinds | Logs |
+|---|:-:|---|:-:|
+| 1 | ✓ | — | — |
+| 2 | — | counter, up-down, gauge (the default) | — |
+| 3 | — | all four, histogram included | — |
+| 4 | — | counter only | — |
+| 5 | — | histogram only | — |
+| 6 | — | — | ✓ |
+| 7 | ✓ | default | ✓ (`_in_span`) |
+| 8 | ✓ | all four | ✓ |
 
-**Concentrator tests**, per signal: decoder unit tests and the arena cap; validation (every rule in §4.1 rejects); per-boot start caching (stable across 100 payloads in each time mode, re-mapped on a new `boot_id` and on a sequence regression, counted on eviction); sequence gaps (one lost payload counts one); a lost metrics payload repaired by the next (the collector sees the right cumulative value); the pass-through queue drains once per collection and drops and counts when full; logs share the log queue and its limits; a metrics or logs payload with the wrong `signal` is `Malformed`.
+Together these switch each kind on alone and off alone, each signal off on its own, and pair each signal with every other.
+
+**Negative compile tests.** Each build must fail, with the expected message:
+- no signal selected (all off);
+- `MICROTEL_LEAF_METRIC_HISTOGRAM=1` with `MICROTEL_LEAF_METRICS=0`;
+- metrics on with every kind off;
+- a switch set to `2`;
+- a call to a disabled function (the undeclared-identifier message names the switch).
+
+**Trace-only invariance, from PR 1:**
+- the golden vectors are unchanged;
+- the trace-only build's global symbols are exactly v1.4.0's (`symbol-scan` against a committed list);
+- the trace-only footprint and static stack are within their gate.
+
+**Alignment and attributes:**
+- the M0+ QEMU runner uses odd-length keys and string values and buffers at offsets 1 to 3 (§1.2);
+- unit tests cover order-insensitive series matching, duplicate keys (last wins; `{a, a}` never matches `{a, b}`), and too many attributes after deduplication.
+
+**UTF-8 truncation:** one-, two-, three- and four-byte characters straddling `max_body_bytes`, and an already-invalid body left as it is.
+
+**Concentrator tests, per signal:**
+- decoder unit tests and the arena cap;
+- validation: every rule in §4.1 rejects;
+- **envelope mismatch:** `IngestRequest::signal`, `microtel.leaf.signal` and the decoded request type disagreeing, in every combination, each `Malformed`. The new fuzz targets in PRs 4a and 6b mutate the signal key and the request type independently;
+- per-boot start caching: stable across 100 payloads in each time mode, re-mapped on each reboot trigger of §4.3, counted on eviction;
+- sequence handling: one lost payload counts one; duplicates and late payloads within `W` are handled as §4.3 says, and never re-anchor; a late logs payload is accepted once;
+- **boot flip-flop:** after a `boot_id` change, a delayed payload of each signal carrying the previous `boot_id` is stale (metrics and logs dropped, traces forwarded), and neither `leaf_restarts` nor the cached start moves;
+- a lost metrics payload is repaired by the next: the collector sees the right cumulative value;
+- the leaf metrics queue: one snapshot per leaf replaced by newer payloads, the pre-reboot snapshot kept, FIFO for full nodes, the cap and its counts, and the drain on every collection, `ForceFlush` and `Shutdown`;
+- logs share the log queue and its limits, each leaf's records exported under that leaf's Resource;
+- **hot path:** `Logger::Emit` performs no `shared_ptr` refcount operation. A TSAN run and the `hot-loop-logs` gate cover PR 6a (§4.1).
 
 ---
 
-## 7. Implementation issues, in order
+## 7. Implementation PRs, in order
 
-Each lands as its own PR with its acceptance tests and a footprint measurement; metrics (1–4) are released before logs (5–6).
+Each lands as its own PR with its acceptance tests and a footprint measurement. Metrics (PRs 1–4b) are implemented before logs (PRs 5–6b), and both ship in v1.5.
 
-1. **Shared-core split, traces made optional** (#565). The file split of §1.1, `leaf_config.h`, the switches and their errors, the disabled-function macros, `microtel_leaf_features()`, the `leaf-config-matrix` job and the negative compile tests, the four-profile plumbing in the footprint and target jobs. *Accepts when:* trace-only golden vectors, symbols and footprint unchanged; a no-signal build fails with the message; the matrix compiles.
-2. **Metrics: counter, up-down counter, gauge** (#566). Leaf API, series table, both backends (the wire metrics encoder and upb metrics generation), golden vectors, the new reserved attributes and sequence number, unit and QEMU tests, footprint for the metrics-only profile.
-3. **Histogram** (#567). The optional kind: integer bounds, bucket search, encode in both backends, golden vectors, footprint with and without it, the kind-off compile check.
-4. **Concentrator metrics ingest** (#568). `IngestRequest::signal`, the metrics decoder and validation, per-boot start cache, sequence tracking, the pass-through queue, stats, config keys, fuzz target, collector conformance per backend and protocol (including the lost-payload repair test).
-5. **Logs** (#569). Leaf API, log buffer, UTF-8-safe truncation, `_in_span`, both backends (wire and upb), golden vectors, unit and QEMU tests, footprint for logs-only and all-on.
-6. **Concentrator logs ingest** (#570). The logs decoder and validation, observed time, the log queue, stats, fuzz target, collector conformance per backend and protocol.
+0. **This design and ICPs 0049 and 0050, signed off.** No code.
+1. **Shared-core split, traces made optional** (#565): §1.1's file split, the append-only region, `leaf_config.h`, the switches and their errors, the disabled-function macros, `microtel_leaf_features()`, the per-signal backend contract (§1.4), the `leaf-config-matrix` job and the negative compile tests, and the four-profile plumbing in the footprint and target jobs.
+   - *Accepts when:* the trace-only golden vectors, symbols, footprint and static stack are unchanged; a no-signal build fails with its message; the matrix compiles.
+2. **Metrics: counter, up-down counter, gauge** (#566): the leaf API, the series table on the append-only region, attribute matching and deduplication, both backends (the wire metrics encoder and upb metrics generation), golden vectors, the new reserved attributes and the sequence number, the appended counters, unit and QEMU tests, and the metrics-only footprint.
+3. **Histogram** (#567): integer bounds, bucket search, single-pass packed encoding in both backends, golden vectors, the `__aeabi_l2d` delta measured with and without the kind, and the kind-off compile check.
+4. **Concentrator metrics ingest** (#568), in two PRs:
+   - **4a:** `IngestRequest::signal`, the metrics decoder, envelope and payload validation, the leaf-table sequence and boot state with the start cache (§4.3), stats, config keys, and a fuzz target including envelope mismatches.
+   - **4b:** the composite producer and the leaf metrics queue (§4.2), and collector conformance per backend and protocol, including the lost-payload repair test.
+5. **Logs** (#569): the leaf API and severity enum, the log buffer on the append-only region, table-free UTF-8 truncation, `_in_span`, both backends, golden vectors, unit and QEMU tests, and the logs-only and all-on footprints.
+6. **Concentrator logs ingest** (#570), in two PRs:
+   - **6a:** the `ILogRecordProcessor` overload and `BatchLogRecordProcessor`'s per-record Resource with the empty fast path (§4.1). Gated on `hot-loop-logs` showing no regression, plus a TSAN run.
+   - **6b:** the logs decoder and validation, observed time, sequence handling for logs, stats, a fuzz target including envelope mismatches, and collector conformance per backend and protocol.
 
 ---
 
-## 8. Questions for review
+## 8. Decisions on the review questions
 
-These could not be settled in the design; each has a recommendation.
+Signed off with this design; each was a question in the first draft.
 
-- **Q1. Release split.** Do metrics and logs ship in the same minor (the milestone's), or metrics in the next minor and logs in the one after? *Recommendation:* metrics in the next minor, logs in the following one, both in this milestone; it matches "metrics released first".
-- **Q2. Reverse §6.4?** Cumulative since boot with a cached start (recommended, §2.2 question 9), or keep delta and add only the sequence number.
-- **Q3. Borrow the instrument table** instead of copying it (§2.2 question 1), an exception to §1.4's copy rule. *Recommendation:* borrow.
-- **Q4. Integer-only counters and histograms.** No `double` counter, up-down counter or histogram values, to keep soft-float off the hot path; `double` gauges only. *Recommendation:* yes for the first release; a `double` variant can be added later behind its own function.
-- **Q5. Kind defaults.** Counter, up-down counter and gauge on, histogram off, when `MICROTEL_LEAF_METRICS=1`. *Recommendation:* as proposed.
-- **Q6. Log buffer full:** drop the newest record (recommended, §3.3), or evict the oldest.
-- **Q7. Self-describing payloads.** `microtel.leaf.signal` on the wire and `IngestRequest::signal`, with a mismatch rejected (recommended), or the explicit field alone (saves about 22 bytes per payload).
-- **Q8. Budgets.** The proposed per-profile budgets in §5, including "all on" at 18 KB, over the trace-only 15 KB target.
-- **Q9. upb source builds.** For the upb backend the "not linked" guarantee relies on static-archive object selection or `--gc-sections`, not on guarded wrappers (§1.1), since the upb generated tables are shared with the main project. Acceptable, or should the leaf build its own per-signal upb generated archives?
-- **Q10. Leaf metrics stay cumulative** even when the concentrator's Provider uses `Delta` or `LowMemory` (ICP 0050 Decision 6). Acceptable, given that converting would need per-series state?
+- **Q1. Release split.** *Decided:* metrics and logs both ship in v1.5 ([ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)), metrics implemented first.
+- **Q2. Reverse §6.4?** *Decided:* yes. Cumulative since boot, with a start cached per boot and a sequence number (§2.2 question 9, ICP 0050).
+- **Q3. Borrow the instrument table** instead of copying it. *Decided:* borrow (§2.1), an exception to §1.4's copy rule. Record-call attributes are copied.
+- **Q4. Integer-only counters and histograms.** *Decided:* yes for v1.5; `double` gauges only. A `double` variant can be added later behind its own function.
+- **Q5. Kind defaults.** *Decided:* counter, up-down counter and gauge on, histogram off, when `MICROTEL_LEAF_METRICS=1`.
+- **Q6. Log buffer full.** *Decided:* drop the newest record (§3.3).
+- **Q7. Self-describing payloads.** *Decided:* `microtel.leaf.signal` on the wire and `IngestRequest::signal`, with the decoded request type, all three agreeing or `Malformed`.
+- **Q8. Budgets.** *Decided:* §5's `wire` budgets, re-baselined for v1.4.0. The trace-only gate is ≤ 6,700 bytes on Cortex-M0+, and "all on" may exceed the trace-only 7,500-byte target.
+- **Q9. upb source builds.** *Decided:* for the upb backend, the "not linked" guarantee relies on static-archive object selection or `--gc-sections`, not on per-signal generated archives.
+- **Q10. Leaf metrics stay cumulative** whatever the concentrator Provider's temporality preference. *Decided:* yes. Converting would need per-series state, which §4.5 exists to prevent.
