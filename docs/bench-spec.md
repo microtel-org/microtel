@@ -415,7 +415,7 @@ Component-separated to keep claims defensible:
 | `libmicrotel-sdk.so` (stripped, full v1 surface) | < 1.5 MB |
 | Total transitive dynamic closure | < 3 MB |
 | Python extension | measured separately |
-| Control-plane component | excluded from core size target (deferred to v1.4) |
+| Control-plane component | excluded from core size target (deferred until a deployment asks for it, [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)) |
 
 Benchmarks report both **dynamic-link** and **mostly-static** configurations. Dependency closure is measured with `lddtree` for dynamic and package artifact size for static. Realistic floors were to be set after M0 and M2; none has been set, so the table above is stretch.
 

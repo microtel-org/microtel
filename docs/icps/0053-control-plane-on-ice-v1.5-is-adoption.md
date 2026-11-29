@@ -1,6 +1,6 @@
 # ICP 0053: put the control plane on ice until deployments ask for it; v1.5 is about adoption
 
-**Status:** Draft — 2026-11-29, for review.
+**Status:** Accepted — signed off 2026-11-29.
 **Affected interfaces / docs:**
 - `docs/roadmap.md`:
   - status table
@@ -12,10 +12,11 @@
   - "v1.5 — Control Plane" becomes "Control plane (deferred until deployment feedback)", keeping #296 and #297;
   - "Leaf: metrics and logs (after v1.3)" becomes "v1.5 — Adoption", taking #542, #543 and their implementation issues;
   - new issues file the shim validation work there.
-- **Docs follow-up:** the other documents that schedule the control plane for v1.5:
-  - `docs/control-plane-design.md` (status line)
+- The other documents that schedule the control plane, updated in the same PR (#605):
+  - `docs/control-plane-design.md` (status line, history, disposition)
   - `docs/bench-spec.md`
   - `src/common/config/README.md`
+  - `docs/leaf-metrics-logs-design.md` (milestone name)
 
 No interface or header changes.
 
@@ -77,7 +78,7 @@ Two pieces of work would bring users sooner:
 - **Contributors and agents:**
   - don't start #296 or #297;
   - leaf metrics and logs, and shim validation, are the next work;
-  - a reference to "v1.5" for the control plane is stale until the docs follow-up lands.
+  - no document schedules the control plane for a release; it waits for a deployment.
 - **Users:** nothing. Runtime tuning stays the v1.1 setters, and no released behaviour changes.
 
 ## Rationale & alternatives

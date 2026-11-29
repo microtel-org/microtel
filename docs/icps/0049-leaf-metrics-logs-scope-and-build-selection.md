@@ -3,6 +3,7 @@
 **Status:** Draft — 2026-11-27. Milestone "Leaf: metrics and logs (after v1.3)"; issues #542, #543.
 **Note, 2026-11-28:** [ICP 0051](0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb, so this ICP now plans on the leaf's two backends, `wire` and `upb`. Its flash figures were set for nanopb and need re-estimating for `wire`; they are left as they are until then.
 **Note, 2026-11-29:** [ICP 0052](0052-v1.4-is-the-refactor-release.md) amends Decision 2. The refactor and performance round shipped as v1.4, and the control plane, conformance push and performance themes moved to v1.5, v1.6 and v1.7, so "v1.4 to v1.6 are not renumbered" no longer holds. This milestone still ships as the next minor once done.
+**Note, 2026-11-29 (later):** [ICP 0053](0053-control-plane-on-ice-v1.5-is-adoption.md) numbers this milestone v1.5: it is renamed "v1.5 — Adoption" and also carries the otel-cpp shim validation.
 **Affected interfaces / docs:**
 - `docs/leaf-concentrator-design.md` §1.3 (signal order reversed), §1.1 (the one-file-per-backend rule widened), Scope
 - `docs/leaf-metrics-logs-design.md` (new; the design pass this ICP and [ICP 0050](0050-leaf-metrics-logs-wire-and-ingest.md) rest on)

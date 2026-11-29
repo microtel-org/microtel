@@ -2,7 +2,7 @@
 
 **Status:** Draft — 2026-11-27, for review. No code until it is signed off.
 **Note, 2026-11-28:** [ICP 0051](icps/0051-leaf-wire-encoder-backend.md) Decision 7 retired nanopb. This design now plans on the leaf's two backends, `wire` (the default, for microcontrollers) and `upb`. The footprint estimates and budgets of §5 were made for nanopb and need re-estimating for `wire`; the figures below are left as they were until then.
-**Issues:** #542 (metrics), #543 (logs). Milestone "Leaf: metrics and logs (after v1.3)".
+**Issues:** #542 (metrics), #543 (logs). Milestone "v1.5 — Adoption" (was "Leaf: metrics and logs (after v1.3)"; [ICP 0053](icps/0053-control-plane-on-ice-v1.5-is-adoption.md)).
 **ICPs:** [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md) (order, milestone, compile-time selection), [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md) (wire contract, concentrator ingest).
 **Extends:** [`leaf-concentrator-design.md`](leaf-concentrator-design.md), the signed-off trace design. Section references below without a file name (§1.4, §3.8, §4.5, §5, §6.4) are to that document.
 
