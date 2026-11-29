@@ -81,7 +81,7 @@ constexpr const char* kDefaultEndpoint{"http://localhost:4317"};
 //
 // What it buys beyond that is a distinct type: a key cannot be passed where a
 // value is expected. What it deliberately does not buy in v1.1 is pre-encoded
-// wire bytes — see ICP 0028 §2, which schedules that for v1.5 and explains why
+// wire bytes — see ICP 0028 §2 (roadmap §4 now schedules it for v1.7), which explains why
 // shipping the plain binder now keeps the later change source-compatible.
 constexpr mt::AttrKey kOrderId{"order.id"};
 constexpr mt::AttrKey kOrderTotal{"order.total_cents"};
@@ -172,7 +172,7 @@ void ValidateCart(microtel::Tracer& tracer)
 //
 // If the callable throws, the span is ended by `ScopedSpan`'s destructor
 // during unwinding and the exception propagates **unrecorded**. That is
-// deliberate: recording it is `mt::TryCatch`, roadmap §5 v1.4, and a `Traced`
+// deliberate: recording it is `mt::TryCatch`, roadmap §5 v1.6, and a `Traced`
 // that swallowed-and-rethrew would make that helper redundant. To record an
 // exception today, catch it and call `mt::RecordException` — as ChargeCard
 // does below.

@@ -82,7 +82,7 @@ struct WireResult
 };
 ```
 
-Where `Duration` is `std::chrono::milliseconds`, and `BoundedString` is a small helper holding up to a configured byte cap (alias of `std::string` plus a length invariant in v1; can become a `pmr::string` in v1.5).
+Where `Duration` is `std::chrono::milliseconds`, and `BoundedString` is a small helper holding up to a configured byte cap (alias of `std::string` plus a length invariant in v1; can become a `pmr::string` in v1.7).
 
 `success=true` and `partial_success_rejected>0` is the partial-success case (`error-model.md` §6). The exporter must not retry. (LOCKED)
 
@@ -573,7 +573,7 @@ Created by `SdkBuilder::Build()`. Owned by the `Provider`'s trace pipeline, shar
 
 #### Allocation behavior
 
-- `OnStart`: typically zero work in v1 (no in-process span enrichment hooks until v1.5). Implementations may keep it as a no-op.
+- `OnStart`: typically zero work in v1 (no in-process span enrichment hooks until v1.6). Implementations may keep it as a no-op.
 - `OnEnd`: queue push only (`memory-model.md` §8.2), plus one `InstrumentationScope` copy taken on the caller thread so the queued record keeps its scope ([ICP 0023](icps/0023-span-processor-scope.md)).
 
 #### Mock and fake
