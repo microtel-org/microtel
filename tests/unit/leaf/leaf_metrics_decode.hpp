@@ -138,13 +138,17 @@ inline DecodedMetric DecodeMetric(const opentelemetry_proto_metrics_v1_Metric* m
         out.is_sum = true;
         out.is_monotonic = opentelemetry_proto_metrics_v1_Sum_is_monotonic(sum);
         out.temporality = opentelemetry_proto_metrics_v1_Sum_aggregation_temporality(sum);
-        out.points = DecodePoints(opentelemetry_proto_metrics_v1_Sum_data_points(sum, &n), n);
+        // The call that sets `n` first: the order in which a call's
+        // arguments are evaluated is unspecified (GCC goes right to left).
+        const auto* points = opentelemetry_proto_metrics_v1_Sum_data_points(sum, &n);
+        out.points = DecodePoints(points, n);
     }
     if (opentelemetry_proto_metrics_v1_Metric_has_gauge(m))
     {
         const auto* gauge = opentelemetry_proto_metrics_v1_Metric_gauge(m);
         out.is_gauge = true;
-        out.points = DecodePoints(opentelemetry_proto_metrics_v1_Gauge_data_points(gauge, &n), n);
+        const auto* points = opentelemetry_proto_metrics_v1_Gauge_data_points(gauge, &n);
+        out.points = DecodePoints(points, n);
     }
     return out;
 }
@@ -194,8 +198,8 @@ inline std::optional<DecodedMetricsPayload> DecodeMetrics(const std::uint8_t* by
         {
             std::size_t rn = 0;
             const auto* res = opentelemetry_proto_metrics_v1_ResourceMetrics_resource(rm);
-            out.resource =
-                DecodeKvs(opentelemetry_proto_resource_v1_Resource_attributes(res, &rn), rn);
+            const auto* kvs = opentelemetry_proto_resource_v1_Resource_attributes(res, &rn);
+            out.resource = DecodeKvs(kvs, rn);
         }
         std::size_t sn = 0;
         const auto* sms = opentelemetry_proto_metrics_v1_ResourceMetrics_scope_metrics(rm, &sn);
