@@ -189,7 +189,9 @@ typedef struct microtel_leaf_config
     uint16_t max_attributes_per_event; /**< [4] */
 
     /** A value that differs on every boot: mixed into ids, and sent as the
-     *  boot identity in boot-relative mode. 0 if unavailable. */
+     *  boot identity: on trace payloads in boot-relative mode, on metrics
+     *  payloads whenever it is non-zero, in every time mode (ICP 0050
+     *  Decision 4). 0 if unavailable. */
     uint32_t boot_id;
 
     /** upb backend only: memory for the encode arena. NULL means the heap.

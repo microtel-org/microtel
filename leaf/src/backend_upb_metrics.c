@@ -23,6 +23,9 @@
 #include <string.h>
 
 typedef opentelemetry_proto_metrics_v1_NumberDataPoint point_msg;
+
+/* A point's `as_double` arrives as its 64-bit pattern. */
+_Static_assert(sizeof(double) == sizeof(uint64_t), "as_double needs a 64-bit double");
 typedef microtel_leaf_internal_metrics_batch batch_t;
 
 static int build_point(const microtel_leaf_internal_point* p, point_msg* msg, upb_Arena* arena)
