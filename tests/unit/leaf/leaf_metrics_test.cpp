@@ -14,6 +14,10 @@
 #include "leaf/vectors/leaf_metrics_vectors.h"
 #include "leaf_metrics_decode.hpp"
 
+#ifdef MICROTEL_LEAF_TEST_BACKEND_DUAL
+#include "leaf_dual.h"
+#endif
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -661,6 +665,180 @@ TEST_F(LeafMetricsTest, AttributeCap_DefaultsToFour)
     EXPECT_EQ(Add(kCounter, 1, five), MICROTEL_LEAF_ERR_LIMIT);
     EXPECT_EQ(Counters().dropped_measurements, 1U);
 }
+
+// ---------------------------------------------------------------------------
+// Argument checks and edge values
+// ---------------------------------------------------------------------------
+
+// A key pointer that is NULL with a length: invalid, not dereferenced.
+microtel_leaf_kv_t NullKey(std::size_t key_len)
+{
+    microtel_leaf_kv_t kv{};
+    kv.key = nullptr;
+    kv.key_len = key_len;
+    kv.type = MICROTEL_LEAF_VALUE_INT64;
+    return kv;
+}
+
+TEST_F(LeafMetricsTest, Record_InvalidLaterAttribute_IsErrArg_AndNotRead)
+{
+    InitAndAttach();
+    // The valid first key has the invalid second one's length: comparing
+    // them for duplicates would read the NULL key.
+    EXPECT_EQ(Add(kCounter, 1, {IntKv("ab", 1), NullKey(2)}), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(UpDown(kUpDown, 1, {IntKv("ab", 1), NullKey(2)}), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(SetI64(kGaugeInt, 1, {IntKv("ab", 1), NullKey(2)}), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(SetF64(kGaugeDouble, 1.0, {IntKv("ab", 1), NullKey(2)}), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(Counters().dropped_measurements, 0U);
+    EXPECT_TRUE(EncodeAndDecode().metrics.empty());
+}
+
+TEST_F(LeafMetricsTest, Record_InvalidAttributeSupersededByAValidOne_IsStillErrArg)
+{
+    InitAndAttach();
+    // A string value with a length and no bytes is invalid even though a later
+    // attribute of the same key would supersede it: every attribute of a call
+    // is validated before duplicates are removed (design §2.1).
+    microtel_leaf_kv_t bad = StrKv("a", "");
+    bad.value.s.ptr = nullptr;
+    bad.value.s.len = 3;
+    EXPECT_EQ(Add(kCounter, 1, {bad, IntKv("a", 1)}), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(Counters().dropped_measurements, 0U);
+    EXPECT_TRUE(EncodeAndDecode().metrics.empty());
+}
+
+TEST_F(LeafMetricsTest, DuplicateKey_LaterValueOfAnotherType_Wins)
+{
+    InitAndAttach();
+    ASSERT_EQ(Add(kCounter, 1, {IntKv("v", 1), StrKv("v", "x")}), MICROTEL_LEAF_OK);
+    ASSERT_EQ(Add(kCounter, 2, {StrKv("v", "x")}), MICROTEL_LEAF_OK);
+    ASSERT_EQ(Add(kCounter, 4, {IntKv("v", 1)}), MICROTEL_LEAF_OK);
+    const auto p = EncodeAndDecode();
+    const auto& points = p.metrics.at(0).points;
+    ASSERT_EQ(points.size(), 2U);
+    EXPECT_EQ(points.at(0).i, 3);
+    ASSERT_EQ(points.at(0).attrs.size(), 1U);
+    EXPECT_EQ(points.at(0).attrs.at(0).type, MICROTEL_LEAF_VALUE_STRING);
+    EXPECT_EQ(points.at(0).attrs.at(0).s, "x");
+    EXPECT_EQ(points.at(1).i, 4);
+    EXPECT_EQ(points.at(1).attrs.at(0).type, MICROTEL_LEAF_VALUE_INT64);
+}
+
+TEST_F(LeafMetricsTest, Sums_WrapAcrossTheInt64Limits)
+{
+    InitAndAttach();
+    // Two's complement, with no undefined behaviour (run under UBSan).
+    ASSERT_EQ(Add(kCounter, INT64_MAX), MICROTEL_LEAF_OK);
+    ASSERT_EQ(Add(kCounter, 2), MICROTEL_LEAF_OK);
+    ASSERT_EQ(UpDown(kUpDown, INT64_MIN), MICROTEL_LEAF_OK);
+    ASSERT_EQ(UpDown(kUpDown, -1), MICROTEL_LEAF_OK);
+    const auto p = EncodeAndDecode();
+    ASSERT_EQ(p.metrics.size(), 2U);
+    EXPECT_EQ(p.metrics.at(0).points.at(0).i, INT64_MIN + 1);
+    EXPECT_EQ(p.metrics.at(1).points.at(0).i, INT64_MAX);
+}
+
+TEST_F(LeafMetricsTest, NullArguments_AreErrArg)
+{
+    InitAndAttach();
+    std::vector<std::uint8_t> out(kOutSize);
+    std::size_t written = 0;
+    Collector c;
+    EXPECT_EQ(microtel_leaf_counter_add(nullptr, kCounter, 1, nullptr, 0), MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_updown_counter_add(nullptr, kUpDown, 1, nullptr, 0),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_gauge_set_i64(nullptr, kGaugeInt, 1, nullptr, 0),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_gauge_set_f64(nullptr, kGaugeDouble, 1.0, nullptr, 0),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_updown_counter_add(&m_leaf, kUpDown, 1, nullptr, 1),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_gauge_set_i64(&m_leaf, kGaugeInt, 1, nullptr, 1),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_gauge_set_f64(&m_leaf, kGaugeDouble, 1.0, nullptr, 1),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode(nullptr, out.data(), out.size(), &written),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode(&m_leaf, nullptr, out.size(), &written),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode(&m_leaf, out.data(), out.size(), nullptr),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode_to(nullptr, &Collect, &c, &written),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode_to(&m_leaf, nullptr, &c, &written),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encode_to(&m_leaf, &Collect, &c, nullptr),
+              MICROTEL_LEAF_ERR_ARG);
+    EXPECT_EQ(microtel_leaf_metrics_encoded_size(nullptr), 0U);
+    EXPECT_TRUE(c.bytes.empty());
+    // None of these consumed anything: the first payload is still seq 1.
+    EXPECT_EQ(EncodeAndDecode().ResourceInt("microtel.leaf.seq"), 1);
+}
+
+TEST_F(LeafMetricsTest, SyncRelative_BeforeTheSync_IsSentConcentratorStamped)
+{
+    m_config.time_mode = MICROTEL_LEAF_TIME_SYNC_RELATIVE;
+    InitAndAttach();  // attach at kClockStart
+    ASSERT_EQ(Add(kCounter, 1), MICROTEL_LEAF_OK);
+    // Unsynced: mode 0, no sync age, both times on the leaf clock.
+    const auto before = EncodeAndDecode();  // E = start + 1 step
+    EXPECT_EQ(before.ResourceInt("microtel.leaf.time_mode"), 0);
+    EXPECT_FALSE(before.ResourceAttr("microtel.leaf.sync_age").has_value());
+    EXPECT_EQ(before.ResourceInt("microtel.leaf.encode_time"),
+              static_cast<std::int64_t>(kClockStart + kClockStep));
+    EXPECT_EQ(before.metrics.at(0).points.at(0).start, kClockStart);
+    EXPECT_EQ(before.metrics.at(0).points.at(0).time, kClockStart + kClockStep);
+    // Synced (the sync reads the clock once): mode 1, both times made Unix,
+    // the start from the same attach time.
+    ASSERT_EQ(microtel_leaf_clock_sync(&m_leaf, kSyncUnix, kClockStart), MICROTEL_LEAF_OK);
+    const auto after = EncodeAndDecode();  // E = start + 3 steps
+    const std::uint64_t encode = kClockStart + (3 * kClockStep);
+    EXPECT_EQ(after.ResourceInt("microtel.leaf.time_mode"), 1);
+    EXPECT_EQ(after.ResourceInt("microtel.leaf.sync_age"),
+              static_cast<std::int64_t>(encode - kClockStart));
+    EXPECT_EQ(after.metrics.at(0).points.at(0).start, kSyncUnix);
+    EXPECT_EQ(after.metrics.at(0).points.at(0).time, kSyncUnix + (encode - kClockStart));
+    EXPECT_EQ(after.ResourceInt("microtel.leaf.seq"), 2);
+}
+
+#if defined(MICROTEL_LEAF_TEST_BACKEND_UPB) || defined(MICROTEL_LEAF_TEST_BACKEND_DUAL)
+TEST_F(LeafMetricsTest, UpbScratchExhausted_IsErrEncode_AndConsumesNothing)
+{
+    constexpr std::size_t kTinyScratch = 512;
+    std::vector<std::uint64_t> scratch(kTinyScratch / sizeof(std::uint64_t));
+    m_config.scratch = scratch.data();
+    m_config.scratch_size = kTinyScratch;
+    InitAndAttach();
+    ASSERT_EQ(Add(kCounter, -1), MICROTEL_LEAF_ERR_ARG);
+    for (int i = 0; i < 8; ++i)
+    {
+        ASSERT_EQ(UpDown(kUpDown, 1, {IntKv("i", i), StrKv("s", "a string value")}),
+                  MICROTEL_LEAF_OK);
+    }
+#ifdef MICROTEL_LEAF_TEST_BACKEND_DUAL
+    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
+#endif
+    std::vector<std::uint8_t> out(kOutSize);
+    std::size_t written = 0;
+    EXPECT_EQ(microtel_leaf_metrics_encode(&m_leaf, out.data(), out.size(), &written),
+              MICROTEL_LEAF_ERR_ENCODE);
+    Collector c;
+    EXPECT_EQ(microtel_leaf_metrics_encode_to(&m_leaf, &Collect, &c, &written),
+              MICROTEL_LEAF_ERR_ENCODE);
+    EXPECT_TRUE(c.bytes.empty());
+    EXPECT_EQ(Counters().dropped_measurements, 1U);
+#ifdef MICROTEL_LEAF_TEST_BACKEND_DUAL
+    // The wire backend needs no scratch: the same leaf then encodes, as the
+    // first payload, with the drop still counted.
+    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_WIRE);
+    const auto p = EncodeAndDecode();
+    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
+    EXPECT_EQ(p.ResourceInt("microtel.leaf.seq"), 1);
+    EXPECT_EQ(p.ResourceInt("microtel.leaf.dropped_measurements"), 1);
+    EXPECT_EQ(p.metrics.at(0).points.size(), 8U);
+#endif
+}
+#endif
 
 TEST_F(LeafMetricsTest, CreatingCall_CopiesKeysAndStrings)
 {

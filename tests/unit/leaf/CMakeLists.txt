@@ -114,7 +114,8 @@ foreach(backend upb wire)
 endforeach()
 microtel_leaf_test(microtel_leaf_metrics_dual_test
     SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
-    LIBS    microtel_leaf_dual)
+    LIBS    microtel_leaf_dual
+    DEFINES MICROTEL_LEAF_TEST_BACKEND_DUAL=1)
 
 include(${MICROTEL_LEAF_TEST_REPO}/tests/leaf/target/leaf_target.cmake)
 foreach(backend upb wire)

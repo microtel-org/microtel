@@ -92,6 +92,8 @@ typedef struct series_hdr
 /* The sizes leaf/README.md gives for sizing a series buffer. */
 _Static_assert(sizeof(metrics_hdr) <= 32u, "metrics_hdr outgrew the documented 32 bytes");
 _Static_assert(sizeof(series_hdr) == 16u, "series_hdr is not the documented 16 bytes");
+/* A double gauge's value is kept as its 64-bit pattern (memcpy both ways). */
+_Static_assert(sizeof(double) == sizeof(uint64_t), "a double gauge needs a 64-bit double");
 
 /* What a record call does to a series' value. */
 typedef struct measurement
@@ -237,8 +239,9 @@ static int superseded(const microtel_leaf_kv_t* attrs, size_t count, size_t i)
     return 0;
 }
 
-/* Validates every attribute and counts the distinct keys; 0 with *valid
- * cleared when one is invalid. */
+/* Validates every attribute, then counts the distinct keys; 0 with *valid
+ * cleared when one is invalid. Every attribute is validated before any is
+ * compared: a duplicate check reads the keys of the ones after it. */
 static size_t distinct_count(const microtel_leaf_kv_t* attrs, size_t count, int* valid)
 {
     size_t n = 0;
@@ -251,6 +254,9 @@ static size_t distinct_count(const microtel_leaf_kv_t* attrs, size_t count, int*
             *valid = 0;
             return 0;
         }
+    }
+    for (i = 0; i < count; ++i)
+    {
         n += superseded(attrs, count, i) ? 0u : 1u;
     }
     return n;
