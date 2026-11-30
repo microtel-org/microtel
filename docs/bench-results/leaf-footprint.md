@@ -104,16 +104,16 @@ with the same image and toolchains as above:
 
 | Target | Backend | Flash | Leaf static RAM (.data + .bss) | Caller RAM | Encode stack (static) | Record-call stack (static) | Encode measured | Record call measured |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Cortex-M0+ | wire | **4,656** | 0 | 512 | 744 | 288 | 752 | 304 |
-| Cortex-M0+ | upb | **13,699** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
-| Cortex-M4 | wire | **4,706** | 0 | 512 | 744 | 272 | 728 | 284 |
-| Cortex-M4 | upb | **13,577** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
-| aarch64 Linux | wire | **7,828** | 0 | 512 | 1,312 | 384 | 1,300 | 372 |
-| aarch64 Linux | upb | **21,859** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
+| Cortex-M0+ | wire | **4,666** | 0 | 512 | 744 | 288 | 752 | 304 |
+| Cortex-M0+ | upb | **13,709** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
+| Cortex-M4 | wire | **4,722** | 0 | 512 | 744 | 272 | 728 | 284 |
+| Cortex-M4 | upb | **13,593** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
+| aarch64 Linux | wire | **7,848** | 0 | 512 | 1,312 | 384 | 1,300 | 372 |
+| aarch64 Linux | upb | **21,879** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
 
 - **Within the design's budget.** §5 sets the metrics-only `wire` target on
   Cortex-M0+ at ≤ 6,000 bytes of flash and ≤ 640 of caller RAM (a target,
-  not a gate): 4,656 and 512. The design estimated 4,800–5,400 and an encode
+  not a gate): 4,666 and 512. The design estimated 4,800–5,400 and an encode
   stack of about 800.
 - **Caller RAM** is `microtel_leaf_t` (256), a record buffer holding only the
   Resource and scope (48), and the series buffer (208: a header of at most
