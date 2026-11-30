@@ -11,7 +11,14 @@
 # summary, then runs symbol-scan over the installed archives with the target's
 # nm: no C++ runtime, every global prefixed, and for wire no heap allocator.
 #
-# Usage:  ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [wire|upb] [work-dir]
+# Usage:  ci/scripts/leaf-footprint.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64>
+#                                     [wire|upb] [work-dir]
+#
+#   --profile                  which signals the leaf is built with
+#                              (docs/leaf-metrics-logs-design.md §5, §6):
+#                              traces (the default) is the only one measured
+#                              yet; metrics lands with #566, logs and all
+#                              with #569.
 #
 #   cortex-m0plus, cortex-m4   arm-none-eabi-gcc with newlib-nano (apt
 #                              gcc-arm-none-eabi libnewlib-arm-none-eabi);
@@ -27,7 +34,33 @@
 # the build, the link, the stack analysis or the closure scan fails.
 set -euo pipefail
 
-TARGET="${1:?usage: leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [wire|upb] [work-dir]}"
+PROFILE=traces
+if [[ "${1:-}" == --profile=* ]]; then
+    PROFILE="${1#--profile=}"
+    shift
+elif [[ "${1:-}" == --profile ]]; then
+    PROFILE="${2:?leaf-footprint: --profile needs a profile}"
+    shift 2
+fi
+case "$PROFILE" in
+    traces)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=ON -DMICROTEL_LEAF_METRICS=OFF -DMICROTEL_LEAF_LOGS=OFF)
+        ;;
+    metrics)
+        echo "leaf-footprint: profile '$PROFILE' has no probe yet: it lands with leaf metrics (#566)" >&2
+        exit 2
+        ;;
+    logs | all)
+        echo "leaf-footprint: profile '$PROFILE' has no probe yet: it lands with leaf logs (#569)" >&2
+        exit 2
+        ;;
+    *)
+        echo "leaf-footprint: unknown profile '$PROFILE' (traces, metrics, logs or all)" >&2
+        exit 2
+        ;;
+esac
+
+TARGET="${1:?usage: leaf-footprint.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64> [wire|upb] [work-dir]}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 readonly UPB_TARGET_BYTES=$((30 * 1024))
@@ -101,7 +134,7 @@ CFLAGS="-fcallgraph-info=su" cmake -S "${REPO_ROOT}/leaf" -B "$BUILD_DIR" -G Nin
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
     -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DMICROTEL_LEAF_ENCODER="$ENCODER" \
-    "${EXTRA_CONFIG[@]}" >/dev/null
+    "${PROFILE_CONFIG[@]}" "${EXTRA_CONFIG[@]}" >/dev/null
 cmake --build "$BUILD_DIR"
 cmake --install "$BUILD_DIR" --prefix "$INSTALL_DIR" >/dev/null
 

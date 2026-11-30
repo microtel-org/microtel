@@ -20,14 +20,45 @@
 # also at odd byte offsets, and prints the stack each public entry point used
 # (stack painting). Those lines go to stdout and, in CI, the job summary.
 #
-# Usage:  ci/scripts/leaf-target.sh <cortex-m0plus|cortex-m4|aarch64|i686> [work-dir]
+# Usage:  ci/scripts/leaf-target.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64|i686>
+#                                   [work-dir]
+#
+# --profile is which signals the leaf is built with (docs/leaf-metrics-logs-
+# design.md §6): traces (the default) is the only one with a runner yet;
+# metrics lands with #566, logs and all with #569.
 #
 # Needs CMake, Ninja and, per target: gcc-arm-none-eabi libnewlib-arm-none-eabi
 # qemu-system-arm (Cortex-M); gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 # qemu-user (aarch64); gcc-i686-linux-gnu g++-i686-linux-gnu (i686).
 set -euo pipefail
 
-TARGET="${1:?usage: leaf-target.sh <cortex-m0plus|cortex-m4|aarch64|i686> [work-dir]}"
+PROFILE=traces
+if [[ "${1:-}" == --profile=* ]]; then
+    PROFILE="${1#--profile=}"
+    shift
+elif [[ "${1:-}" == --profile ]]; then
+    PROFILE="${2:?leaf-target: --profile needs a profile}"
+    shift 2
+fi
+case "$PROFILE" in
+    traces)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=ON -DMICROTEL_LEAF_METRICS=OFF -DMICROTEL_LEAF_LOGS=OFF)
+        ;;
+    metrics)
+        echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf metrics (#566)" >&2
+        exit 2
+        ;;
+    logs | all)
+        echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf logs (#569)" >&2
+        exit 2
+        ;;
+    *)
+        echo "leaf-target: unknown profile '$PROFILE' (traces, metrics, logs or all)" >&2
+        exit 2
+        ;;
+esac
+
+TARGET="${1:?usage: leaf-target.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64|i686> [work-dir]}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="$(mkdir -p "${2:-build-target-${TARGET}}" && cd "${2:-build-target-${TARGET}}" && pwd)"
 readonly QEMU_TIMEOUT_SECONDS=300
@@ -70,7 +101,7 @@ echo "leaf-target: $TARGET"
 # MinSizeRel (-Os): the build the footprint figures are for, so the measured
 # stack is the stack of the code whose size is published.
 cmake -S "${REPO_ROOT}/tests/leaf/target" -B "$BUILD_DIR" -G Ninja \
-    -DCMAKE_BUILD_TYPE=MinSizeRel "${CONFIG[@]}" >/dev/null
+    -DCMAKE_BUILD_TYPE=MinSizeRel "${PROFILE_CONFIG[@]}" "${CONFIG[@]}" >/dev/null
 cmake --build "$BUILD_DIR"
 
 LOG="${WORK_DIR}/leaf-target.log"
