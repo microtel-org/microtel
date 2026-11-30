@@ -271,7 +271,7 @@ The transport increments `connect_failure` directly. All other counters are incr
 
 #### Purpose
 
-Encodes a `BatchHandle` into OTLP protobuf bytes. Its directory, `src/wire/encoder/`, is the only runtime directory that includes upb headers (LOCKED — `memory-model.md` §3.1). Outside the runtime, the leaf's `leaf/src/backend_upb.c` ([ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md)) and the vendored and generated code under `third_party/upb/` and `gen/` include them too ([ICP 0040](icps/0040-contract-docs-match-the-code.md)).
+Encodes a `BatchHandle` into OTLP protobuf bytes. Its directory, `src/wire/encoder/`, is the only runtime directory that includes upb headers (LOCKED — `memory-model.md` §3.1). Outside the runtime, the leaf's upb backend files `leaf/src/backend_upb*` ([ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md)) and the vendored and generated code under `third_party/upb/` and `gen/` include them too ([ICP 0040](icps/0040-contract-docs-match-the-code.md)).
 
 #### Contract
 
