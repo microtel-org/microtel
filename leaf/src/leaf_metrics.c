@@ -89,6 +89,10 @@ typedef struct series_hdr
     uint16_t attr_count;
 } series_hdr;
 
+/* The sizes leaf/README.md gives for sizing a series buffer. */
+_Static_assert(sizeof(metrics_hdr) <= 32u, "metrics_hdr outgrew the documented 32 bytes");
+_Static_assert(sizeof(series_hdr) == 16u, "series_hdr is not the documented 16 bytes");
+
 /* What a record call does to a series' value. */
 typedef struct measurement
 {

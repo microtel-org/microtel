@@ -70,6 +70,18 @@ microtel_leaf_instrument_desc_t Desc(const char* name,
     return d;
 }
 
+// A descriptor whose kind is past the last one. C allows any int in the
+// enum's storage; C++ does not, so the value is copied in as bytes.
+microtel_leaf_instrument_desc_t UnknownKind()
+{
+    constexpr int kPastTheLastKind = 4;
+    static_assert(sizeof(microtel_leaf_metric_kind_t) == sizeof(int));
+    microtel_leaf_instrument_desc_t d =
+        Desc("x", nullptr, MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+    std::memcpy(&d.kind, &kPastTheLastKind, sizeof(kPastTheLastKind));
+    return d;
+}
+
 // The instrument table: borrowed by the leaf, so it lives for the program.
 const std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
     Desc("requests", "1", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
@@ -352,9 +364,9 @@ TEST_F(LeafMetricsTest, Attach_InvalidDescriptor_IsErrArg)
         Desc("u", nullptr, MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER, MICROTEL_LEAF_VALUE_DOUBLE),
         Desc("g", nullptr, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_STRING),
         Desc("g", nullptr, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_BOOL),
-        // the histogram arrives with #567; a kind past it is invalid
+        // the histogram arrives with #567
         Desc("h", nullptr, MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64),
-        Desc("x", nullptr, static_cast<microtel_leaf_metric_kind_t>(4), MICROTEL_LEAF_VALUE_INT64),
+        UnknownKind(),
     };
     for (std::size_t i = 0; i < bad.size(); ++i)
     {

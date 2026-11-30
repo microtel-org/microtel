@@ -37,9 +37,9 @@
 #define PROBE_RECORD_BUFFER_BYTES 48u
 #endif
 
-/* The series buffer the three series need: a 32-byte header (40 on a 64-bit
- * target) and, per series, 16 bytes and the packed attribute (24 plus its
- * key). */
+/* The series buffer the three series need: a header of at most 32 bytes and,
+ * per series, 16 bytes and the packed attribute (24 plus its key): at most
+ * 188 bytes. */
 #define PROBE_SERIES_BUFFER_BYTES 208u
 
 /* upb only (build with -DPROBE_WITH_SCRATCH): the encode arena for the same

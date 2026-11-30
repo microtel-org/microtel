@@ -46,7 +46,9 @@ enum
     SMALL_RECORD_BYTES = 256,
     MISALIGN_LIMIT = 4, /* byte offsets 0..3 */
     RECORD_WORDS = (RECORD_BYTES + MISALIGN_LIMIT + 7) / 8,
-    SCRATCH_BYTES = 4096,
+    /* The upb encode arena: the rich metrics payload needs a little over 4 KiB
+     * under AddressSanitizer, which pads every arena allocation. */
+    SCRATCH_BYTES = 8192,
     SERIES_BYTES = 768,
     SMALL_SERIES_BYTES = 160,
     SERIES_WORDS = (SERIES_BYTES + MISALIGN_LIMIT + 7) / 8,
