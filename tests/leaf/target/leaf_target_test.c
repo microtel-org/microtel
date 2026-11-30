@@ -3,17 +3,22 @@
  */
 
 /*
- * The leaf's target test runner (docs/leaf-concentrator-design.md §7.1): the
- * golden vectors and a representative subset of tests/unit/leaf/leaf_test.cpp,
- * in C11 with no test framework, no heap and no stdio, so it runs where the
- * gtest suite cannot: bare-metal Cortex-M0 and Cortex-M4 under
- * qemu-system-arm. The same source also runs as a process (the host build,
- * 32-bit i686, qemu-aarch64); ci/scripts/leaf-target.sh drives every form.
+ * The leaf's target test runner (docs/leaf-concentrator-design.md §7.1,
+ * docs/leaf-metrics-logs-design.md §6): the golden vectors and a
+ * representative subset of tests/unit/leaf/leaf_test.cpp and
+ * leaf_metrics_test.cpp, in C11 with no test framework, no heap and no stdio,
+ * so it runs where the gtest suite cannot: bare-metal Cortex-M0 and Cortex-M4
+ * under qemu-system-arm. The same source also runs as a process (the host
+ * build, 32-bit i686, qemu-aarch64); ci/scripts/leaf-target.sh drives every
+ * form. It tests the signals the leaf it links is built with: traces, metrics,
+ * or both.
  *
- * Every record buffer and output buffer is used at byte offsets 0 to 3 as well
- * as aligned: an ARMv6-M core (Cortex-M0 / M0+) faults on an unaligned word or
- * halfword access where x86 and ARMv7-M do not, and the leaf promises that its
- * buffers need no alignment.
+ * Every record, series and output buffer is used at byte offsets 0 to 3 as
+ * well as aligned: an ARMv6-M core (Cortex-M0 / M0+) faults on an unaligned
+ * word or halfword access where x86 and ARMv7-M do not, and the leaf promises
+ * that its buffers need no alignment. Metric attribute keys and string values
+ * have odd lengths (1, 3, 5 and 7 bytes), so a packed field after them is
+ * misaligned on every target.
  *
  * With LEAF_TARGET_MEASURE_STACK defined it also reports the stack each public
  * entry point uses, measured by painting (docs/bench-results/leaf-footprint.md).
@@ -24,6 +29,7 @@
 
 #include "microtel/leaf.h"
 
+#include "leaf_metrics_vectors.h"
 #include "leaf_target_golden.h"
 #include "leaf_target_platform.h"
 #include "leaf_vectors.h"
@@ -40,7 +46,13 @@ enum
     SMALL_RECORD_BYTES = 256,
     MISALIGN_LIMIT = 4, /* byte offsets 0..3 */
     RECORD_WORDS = (RECORD_BYTES + MISALIGN_LIMIT + 7) / 8,
-    SCRATCH_BYTES = 4096,
+    /* The upb encode arena: the rich metrics payload needs a little over 4 KiB
+     * under AddressSanitizer, which pads every arena allocation. */
+    SCRATCH_BYTES = 8192,
+    SERIES_BYTES = 768,
+    SMALL_SERIES_BYTES = 160,
+    SERIES_WORDS = (SERIES_BYTES + MISALIGN_LIMIT + 7) / 8,
+    SERIES_FLOOD_LIMIT = 64,
     DECIMAL_BUFFER = 24,
     DECIMAL_BASE = 10,
     SPAN_FLOOD_LIMIT = 64,
@@ -60,12 +72,18 @@ enum
 #define NEGATIVE_VALUE (-12345)
 #define DOUBLE_VALUE 2.5
 #define CANARY 0xa5u
+#define GAUGE_FIRST 1.5
+#define GAUGE_LAST (-2.25)
 
 static uint8_t g_out[OUT_BYTES];
 static uint64_t g_record_words[RECORD_WORDS];
 static microtel_leaf_t g_leaf;
 #ifdef LEAF_TARGET_BACKEND_UPB
 static uint64_t g_scratch[SCRATCH_BYTES / sizeof(uint64_t)];
+#endif
+
+#if MICROTEL_LEAF_METRICS
+static uint64_t g_series_words[SERIES_WORDS];
 #endif
 
 static unsigned g_checks;
@@ -180,6 +198,8 @@ static microtel_leaf_status_t fixture_init(size_t offset, size_t size)
     return microtel_leaf_init(&g_leaf, sizeof(g_leaf), &g_config, records_at(offset), size);
 }
 
+#if MICROTEL_LEAF_TRACES
+
 /* The four attribute types on `span`, a negative int64 and a double among them. */
 static microtel_leaf_status_t set_every_attribute_type(microtel_leaf_span_t span)
 {
@@ -268,6 +288,8 @@ static microtel_leaf_status_t encode_rich(size_t offset, uint8_t* out, size_t ca
     return st;
 }
 
+#endif /* MICROTEL_LEAF_TRACES */
+
 /* ------------------------------------------------------------------------ */
 /* Tests                                                                    */
 /* ------------------------------------------------------------------------ */
@@ -285,37 +307,65 @@ static const leaf_target_golden* find_golden(const char* name)
     return NULL;
 }
 
+typedef microtel_leaf_status_t (*vector_encode_fn)(size_t index,
+                                                   uint8_t* out,
+                                                   size_t out_size,
+                                                   size_t* written);
+typedef const char* (*vector_name_fn)(size_t index);
+
 /* Encodes vector `index` at `offset` bytes into g_out and compares it with
  * its committed .bin. */
-static int vector_matches(size_t index, const leaf_target_golden* golden, size_t offset)
+static int vector_matches(vector_encode_fn encode,
+                          size_t index,
+                          const leaf_target_golden* golden,
+                          size_t offset)
 {
     size_t len = 0;
-    const microtel_leaf_status_t st =
-        microtel_leaf_test_vector_encode(index, g_out + offset, OUT_BYTES - offset, &len);
+    const microtel_leaf_status_t st = encode(index, g_out + offset, OUT_BYTES - offset, &len);
     return st == MICROTEL_LEAF_OK && golden != NULL && len == golden->size &&
            memcmp(g_out + offset, golden->bytes, len) == 0;
 }
 
-/* Every golden vector, byte for byte, twice (deterministic), each time at a
- * different output offset. */
-static void test_golden_vectors(void)
+/* One signal's golden vectors, byte for byte, twice (deterministic), each
+ * time at a different output offset. */
+static void check_vectors(size_t count, vector_name_fn name_of, vector_encode_fn encode)
 {
     size_t i;
-    check(microtel_leaf_test_vector_count() == leaf_target_golden_count,
-          "golden: one .bin per vector");
-    for (i = 0; i < microtel_leaf_test_vector_count(); ++i)
+    for (i = 0; i < count; ++i)
     {
-        const char* name = microtel_leaf_test_vector_name(i);
+        const char* name = name_of(i);
         const leaf_target_golden* golden = find_golden(name);
         leaf_target_puts("# vector ");
         leaf_target_puts(name);
         leaf_target_puts("\n");
-        check(vector_matches(i, golden, i % MISALIGN_LIMIT),
+        check(vector_matches(encode, i, golden, i % MISALIGN_LIMIT),
               "golden: bytes match the committed .bin");
-        check(vector_matches(i, golden, (i + 1u) % MISALIGN_LIMIT),
+        check(vector_matches(encode, i, golden, (i + 1u) % MISALIGN_LIMIT),
               "golden: a second encode gives the same bytes");
     }
 }
+
+/* Every golden vector of the signals built in; the runner carries exactly
+ * their .bin files (leaf_target.cmake). */
+static void test_golden_vectors(void)
+{
+    size_t vectors = 0;
+#if MICROTEL_LEAF_TRACES
+    vectors += microtel_leaf_test_vector_count();
+    check_vectors(microtel_leaf_test_vector_count(),
+                  microtel_leaf_test_vector_name,
+                  microtel_leaf_test_vector_encode);
+#endif
+#if MICROTEL_LEAF_METRICS
+    vectors += microtel_leaf_test_metrics_vector_count();
+    check_vectors(microtel_leaf_test_metrics_vector_count(),
+                  microtel_leaf_test_metrics_vector_name,
+                  microtel_leaf_test_metrics_vector_encode);
+#endif
+    check(vectors == leaf_target_golden_count, "golden: one .bin per vector");
+}
+
+#if MICROTEL_LEAF_TRACES
 
 /* The same batch from a record buffer and into an output buffer at every
  * byte offset gives the same bytes. */
@@ -339,6 +389,8 @@ static void test_unaligned_buffers(void)
     }
 }
 
+#endif /* MICROTEL_LEAF_TRACES */
+
 #ifdef LEAF_TARGET_BACKEND_WIRE
 static int untouched(const uint8_t* bytes, size_t len)
 {
@@ -353,6 +405,8 @@ static int untouched(const uint8_t* bytes, size_t len)
     return 1;
 }
 #endif
+
+#if MICROTEL_LEAF_TRACES
 
 /* A short buffer reports the exact size and consumes nothing. */
 static void test_buffer_too_small(void)
@@ -385,6 +439,8 @@ static void test_buffer_too_small(void)
     microtel_leaf_free(&g_leaf);
 }
 
+#endif /* MICROTEL_LEAF_TRACES */
+
 typedef struct sink
 {
     uint8_t* out;
@@ -404,6 +460,8 @@ static int sink_write(void* ctx, const uint8_t* bytes, size_t len)
     s->len += len;
     return 0;
 }
+
+#if MICROTEL_LEAF_TRACES
 
 /* Streaming gives the buffer encode's bytes; a failing write consumes nothing. */
 static void test_encode_to(void)
@@ -513,6 +571,8 @@ static void test_handles(void)
           "handles: a freed leaf is ERR_STATE");
 }
 
+#endif /* MICROTEL_LEAF_TRACES */
+
 /* The version, and init's size guard. */
 static void test_init_guards(void)
 {
@@ -527,6 +587,306 @@ static void test_init_guards(void)
           "init: a zeroed config is ERR_ARG");
 }
 
+
+#if MICROTEL_LEAF_METRICS
+
+/* ------------------------------------------------------------------------ */
+/* Metrics                                                                  */
+/* ------------------------------------------------------------------------ */
+
+enum
+{
+    INST_COUNTER = 0,
+    INST_UPDOWN = 1,
+    INST_GAUGE_DOUBLE = 2,
+    INST_GAUGE_INT = 3
+};
+
+/* The instrument table, borrowed by the leaf: static const, as in firmware. */
+static const microtel_leaf_instrument_desc_t k_instruments[] = {
+    {"c.req", 5u, "1", 1u, MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64, NULL, 0u},
+    {"u.q",
+     3u,
+     NULL,
+     0u,
+     MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER,
+     MICROTEL_LEAF_VALUE_INT64,
+     NULL,
+     0u},
+    {"g.t", 3u, "Cel", 3u, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE, NULL, 0u},
+    {"g.r", 3u, NULL, 0u, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64, NULL, 0u}};
+
+static microtel_leaf_metrics_config_t g_metrics;
+
+/* The series buffer at `offset` bytes past an 8-byte boundary. */
+static uint8_t* series_at(size_t offset)
+{
+    return (uint8_t*)g_series_words + offset;
+}
+
+/* Sets g_metrics: the instrument table, the default attribute cap. */
+static void metrics_config(void)
+{
+    memset(&g_metrics, 0, sizeof(g_metrics));
+    g_metrics.struct_size = (uint32_t)sizeof(g_metrics);
+    g_metrics.instruments = k_instruments;
+    g_metrics.instrument_count = sizeof(k_instruments) / sizeof(k_instruments[0]);
+}
+
+/* Initialises g_leaf over the record buffer at `record_offset` and attaches
+ * metrics over `series_size` series bytes at `series_offset`. */
+static microtel_leaf_status_t metrics_init(size_t record_offset,
+                                           size_t series_offset,
+                                           size_t series_size)
+{
+    microtel_leaf_status_t st = fixture_init(record_offset, SMALL_RECORD_BYTES);
+    metrics_config();
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_metrics_attach(
+            &g_leaf, &g_metrics, series_at(series_offset), series_size);
+    }
+    return st;
+}
+
+static microtel_leaf_kv_t str_kv(const char* key, size_t key_len, const char* value, size_t len)
+{
+    microtel_leaf_kv_t kv = make_kv(key, key_len, MICROTEL_LEAF_VALUE_STRING);
+    kv.value.s.ptr = value;
+    kv.value.s.len = len;
+    return kv;
+}
+
+/* Every kind, with odd-length keys and values (1, 3, 5, 7 bytes). With
+ * `tidy` 0 the calls repeat keys and reorder attributes; with 1 they record
+ * the same series and values plainly. Both give the same payload. */
+/* The counter: a repeated attribute set reordered, and a key given twice. */
+static microtel_leaf_status_t record_rich_counter(int tidy)
+{
+    microtel_leaf_kv_t kv[2];
+    microtel_leaf_status_t st;
+    /* A negative counter increment: refused and counted in both forms. */
+    (void)microtel_leaf_counter_add(&g_leaf, INST_COUNTER, -1, NULL, 0u);
+    kv[0] = str_kv("k", 1u, "abc", 3u);
+    kv[1] = make_kv("key", 3u, MICROTEL_LEAF_VALUE_INT64);
+    kv[1].value.i = NEGATIVE_VALUE;
+    st = microtel_leaf_counter_add(&g_leaf, INST_COUNTER, tidy ? 5 : 2, kv, 2u);
+    if (!tidy && st == MICROTEL_LEAF_OK)
+    {
+        kv[0] = kv[1];
+        kv[1] = str_kv("k", 1u, "abc", 3u);
+        st = microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 3, kv, 2u);
+    }
+    kv[0] = str_kv("kkkkk", 5u, "a", 1u);
+    kv[1] = str_kv("kkkkk", 5u, "abcdefg", 7u);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st =
+            microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 1, tidy ? &kv[1] : kv, tidy ? 1u : 2u);
+    }
+    return st;
+}
+
+/* The up-down counter and the gauges: a key given twice with one value, and
+ * a gauge set twice. */
+static microtel_leaf_status_t record_rich_others(int tidy)
+{
+    microtel_leaf_kv_t kv[2];
+    microtel_leaf_status_t st;
+    kv[0] = str_kv("kkkkkkk", 7u, "abcde", 5u);
+    kv[1] = kv[0];
+    st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, tidy ? -3 : -4, kv, 1u);
+    if (!tidy && st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, 1, kv, 2u);
+    }
+    kv[0] = str_kv("k", 1u, "x", 1u);
+    if (!tidy && st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_gauge_set_f64(&g_leaf, INST_GAUGE_DOUBLE, GAUGE_FIRST, kv, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_gauge_set_f64(&g_leaf, INST_GAUGE_DOUBLE, GAUGE_LAST, kv, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_gauge_set_i64(&g_leaf, INST_GAUGE_INT, NEGATIVE_VALUE, NULL, 0u);
+    }
+    return st;
+}
+
+static microtel_leaf_status_t record_rich_metrics(int tidy)
+{
+    const microtel_leaf_status_t st = record_rich_counter(tidy);
+    return st == MICROTEL_LEAF_OK ? record_rich_others(tidy) : st;
+}
+
+/* Attaches at the offsets, records the rich set and encodes it into `out`. */
+static microtel_leaf_status_t encode_rich_metrics(
+    size_t offset, int tidy, uint8_t* out, size_t cap, size_t* written)
+{
+    microtel_leaf_status_t st = metrics_init(offset, offset, SERIES_BYTES);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = record_rich_metrics(tidy);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_metrics_encode(&g_leaf, out, cap, written);
+    }
+    return st;
+}
+
+/* Buffers at every byte offset, repeated keys and reordered attributes: the
+ * same bytes as the plain calls into aligned buffers. */
+static void test_metrics_unaligned_and_duplicates(void)
+{
+    uint8_t* reference = g_out + HALF_OUT_BYTES;
+    size_t reference_len = 0;
+    size_t offset;
+    check(encode_rich_metrics(0u, 1, reference, HALF_OUT_BYTES, &reference_len) == MICROTEL_LEAF_OK,
+          "metrics unaligned: aligned plain reference encodes");
+    microtel_leaf_free(&g_leaf);
+    for (offset = 0u; offset < MISALIGN_LIMIT; ++offset)
+    {
+        size_t len = 0;
+        const microtel_leaf_status_t st =
+            encode_rich_metrics(offset, 0, g_out + offset, HALF_OUT_BYTES - MISALIGN_LIMIT, &len);
+        check(st == MICROTEL_LEAF_OK, "metrics unaligned: encodes at every offset");
+        check(len == reference_len && memcmp(g_out + offset, reference, len) == 0,
+              "metrics unaligned: repeated and reordered keys give the plain calls' bytes");
+        microtel_leaf_free(&g_leaf);
+    }
+}
+
+/* A short buffer reports the exact size and consumes nothing. */
+static void test_metrics_buffer_too_small(void)
+{
+    microtel_leaf_counters_t counters;
+    size_t needed = 0;
+    size_t written = 0;
+    microtel_leaf_status_t st = metrics_init(1u, 3u, SERIES_BYTES);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = record_rich_metrics(0);
+    }
+    check(st == MICROTEL_LEAF_OK, "metrics short buffer: series record");
+    check(microtel_leaf_metrics_encode(&g_leaf, g_out, 0u, &needed) ==
+              MICROTEL_LEAF_ERR_BUFFER_SMALL,
+          "metrics short buffer: empty buffer is ERR_BUFFER_SMALL");
+    check(needed > 0u && needed <= microtel_leaf_metrics_encoded_size(&g_leaf) &&
+              needed <= HALF_OUT_BYTES,
+          "metrics short buffer: reports a size within the bound");
+#ifdef LEAF_TARGET_BACKEND_WIRE
+    memset(g_out, CANARY, needed);
+#endif
+    check(microtel_leaf_metrics_encode(&g_leaf, g_out, needed - 1u, &written) ==
+                  MICROTEL_LEAF_ERR_BUFFER_SMALL &&
+              written == needed,
+          "metrics short buffer: one byte short reports the exact size");
+#ifdef LEAF_TARGET_BACKEND_WIRE
+    check(untouched(g_out, needed), "metrics short buffer: wire writes nothing to the buffer");
+#endif
+    microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
+    check(counters.dropped_measurements == 1u, "metrics short buffer: counters kept");
+    check(microtel_leaf_metrics_encode(&g_leaf, g_out, needed, &written) == MICROTEL_LEAF_OK &&
+              written == needed,
+          "metrics short buffer: nothing was consumed");
+    microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
+    check(counters.dropped_measurements == 0u, "metrics short buffer: the encode resets them");
+    microtel_leaf_free(&g_leaf);
+}
+
+/* Streaming gives the buffer encode's bytes; a failing write consumes
+ * nothing, so the retry carries the same sequence number. */
+static void test_metrics_encode_to(void)
+{
+    uint8_t* reference = g_out + HALF_OUT_BYTES;
+    size_t reference_len = 0;
+    size_t written = 0;
+    uint64_t clock_before;
+    sink s = {g_out + 1, 0u, HALF_OUT_BYTES - 1u, 1};
+    microtel_leaf_status_t st =
+        encode_rich_metrics(2u, 0, reference, HALF_OUT_BYTES, &reference_len);
+    microtel_leaf_free(&g_leaf);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = metrics_init(2u, 2u, SERIES_BYTES);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = record_rich_metrics(0);
+    }
+    check(st == MICROTEL_LEAF_OK, "metrics encode_to: series record");
+    clock_before = g_clock;
+    check(microtel_leaf_metrics_encode_to(&g_leaf, sink_write, &s, &written) ==
+              MICROTEL_LEAF_ERR_ENCODE,
+          "metrics encode_to: a failing write is ERR_ENCODE");
+    g_clock = clock_before;
+    s.fail = 0;
+    s.len = 0;
+    check(microtel_leaf_metrics_encode_to(&g_leaf, sink_write, &s, &written) == MICROTEL_LEAF_OK,
+          "metrics encode_to: succeeds after the failed attempt");
+    check(written == reference_len && s.len == reference_len &&
+              memcmp(s.out, reference, reference_len) == 0,
+          "metrics encode_to: same bytes as the buffer encode, nothing consumed by the failure");
+    microtel_leaf_free(&g_leaf);
+}
+
+/* A full series table drops new series and counts them; existing series keep
+ * aggregating, and the encode resets the counter but frees nothing. */
+static void test_metrics_table_full(void)
+{
+    microtel_leaf_counters_t counters;
+    microtel_leaf_kv_t kv = make_kv("n", 1u, MICROTEL_LEAF_VALUE_INT64);
+    microtel_leaf_status_t st = MICROTEL_LEAF_OK;
+    size_t written = 0;
+    int created = 0;
+    check(metrics_init(3u, 1u, SMALL_SERIES_BYTES) == MICROTEL_LEAF_OK, "table full: attach");
+    while (st == MICROTEL_LEAF_OK && created < SERIES_FLOOD_LIMIT)
+    {
+        kv.value.i = created;
+        st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, 1, &kv, 1u);
+        created += st == MICROTEL_LEAF_OK ? 1 : 0;
+    }
+    check(st == MICROTEL_LEAF_ERR_NO_SPACE && created > 0, "table full: fills, then NO_SPACE");
+    kv.value.i = 0;
+    check(microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, 1, &kv, 1u) == MICROTEL_LEAF_OK,
+          "table full: an existing series still aggregates");
+    microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
+    check(counters.dropped_measurements == 1u, "table full: the drop is counted");
+    check(microtel_leaf_metrics_encode(&g_leaf, g_out, HALF_OUT_BYTES, &written) ==
+              MICROTEL_LEAF_OK,
+          "table full: encodes");
+    microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
+    check(counters.dropped_measurements == 0u, "table full: the encode resets the counter");
+    kv.value.i = -1;
+    check(microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, 1, &kv, 1u) ==
+              MICROTEL_LEAF_ERR_NO_SPACE,
+          "table full: series are cumulative, so the table stays full");
+    microtel_leaf_free(&g_leaf);
+}
+
+/* A second attach, a call of the wrong kind, a gauge of the wrong value type. */
+static void test_metrics_guards(void)
+{
+    check(metrics_init(0u, 0u, SERIES_BYTES) == MICROTEL_LEAF_OK, "metrics guards: attach");
+    check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(0u), SERIES_BYTES) ==
+              MICROTEL_LEAF_ERR_STATE,
+          "metrics guards: a second attach is ERR_STATE");
+    check(microtel_leaf_counter_add(&g_leaf, INST_UPDOWN, 1, NULL, 0u) == MICROTEL_LEAF_ERR_ARG,
+          "metrics guards: a call of the wrong kind is ERR_ARG");
+    check(microtel_leaf_gauge_set_i64(&g_leaf, INST_GAUGE_DOUBLE, 1, NULL, 0u) ==
+              MICROTEL_LEAF_ERR_ARG,
+          "metrics guards: a gauge of the wrong value type is ERR_ARG");
+    microtel_leaf_free(&g_leaf);
+    check(microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 1, NULL, 0u) == MICROTEL_LEAF_ERR_STATE,
+          "metrics guards: a freed leaf is ERR_STATE");
+}
+
+#endif /* MICROTEL_LEAF_METRICS */
+
 /* ------------------------------------------------------------------------ */
 /* Stack measurement                                                        */
 /* ------------------------------------------------------------------------ */
@@ -536,7 +896,9 @@ static void test_init_guards(void)
 typedef void (*step_fn)(void);
 
 static microtel_leaf_status_t g_step_status;
+#if MICROTEL_LEAF_TRACES
 static microtel_leaf_span_t g_step_span;
+#endif
 static size_t g_step_written;
 static volatile uint8_t g_link_register;
 
@@ -625,7 +987,8 @@ __attribute__((noinline)) static void check_run_stack(void)
           "stack: the tests reached the bottom of the stack region (give the board more stack)");
 }
 
-/* The size probe (examples/leaf/size_probe.c): one span, one int64 attribute. */
+/* The size probe (examples/leaf/size_probe.c): one span, one int64 attribute;
+ * with metrics, one series of each kind with that attribute. */
 static microtel_leaf_kv_t g_probe_attribute;
 
 static void step_probe_init(void)
@@ -633,6 +996,24 @@ static void step_probe_init(void)
     g_step_status =
         microtel_leaf_init(&g_leaf, sizeof(g_leaf), &g_config, records_at(0u), SMALL_RECORD_BYTES);
 }
+
+static void step_nothing(void)
+{
+    g_step_status = MICROTEL_LEAF_OK;
+}
+
+static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
+{
+    size_t i;
+    (void)ctx;
+    for (i = 0; i < len; ++i)
+    {
+        g_link_register = bytes[i];
+    }
+    return 0;
+}
+
+#if MICROTEL_LEAF_TRACES
 
 static void step_probe_start(void)
 {
@@ -650,17 +1031,6 @@ static void step_probe_end(void)
     g_step_status = microtel_leaf_span_end(&g_leaf, g_step_span);
 }
 
-static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
-{
-    size_t i;
-    (void)ctx;
-    for (i = 0; i < len; ++i)
-    {
-        g_link_register = bytes[i];
-    }
-    return 0;
-}
-
 static void step_encode_to(void)
 {
     g_step_status = microtel_leaf_encode_to(&g_leaf, probe_write, NULL, &g_step_written);
@@ -671,10 +1041,46 @@ static void step_encode(void)
     g_step_status = microtel_leaf_encode(&g_leaf, g_out, HALF_OUT_BYTES, &g_step_written);
 }
 
-static void step_nothing(void)
+#endif /* MICROTEL_LEAF_TRACES */
+
+#if MICROTEL_LEAF_METRICS
+static void step_metrics_attach(void)
 {
-    g_step_status = MICROTEL_LEAF_OK;
+    g_step_status = microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(0u), SERIES_BYTES);
 }
+
+static void step_counter_add(void)
+{
+    g_step_status = microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 1, &g_probe_attribute, 1u);
+}
+
+static void step_updown_counter_add(void)
+{
+    g_step_status =
+        microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, -1, &g_probe_attribute, 1u);
+}
+
+static void step_gauge_set_f64(void)
+{
+    g_step_status = microtel_leaf_gauge_set_f64(
+        &g_leaf, INST_GAUGE_DOUBLE, GAUGE_FIRST, &g_probe_attribute, 1u);
+}
+
+static void step_gauge_set_i64(void)
+{
+    g_step_status = microtel_leaf_gauge_set_i64(&g_leaf, INST_GAUGE_INT, 1, &g_probe_attribute, 1u);
+}
+
+static void step_metrics_encode_to(void)
+{
+    g_step_status = microtel_leaf_metrics_encode_to(&g_leaf, probe_write, NULL, &g_step_written);
+}
+
+static void step_metrics_encode(void)
+{
+    g_step_status = microtel_leaf_metrics_encode(&g_leaf, g_out, HALF_OUT_BYTES, &g_step_written);
+}
+#endif /* MICROTEL_LEAF_METRICS */
 
 static size_t measure(const char* entry, step_fn step)
 {
@@ -692,6 +1098,7 @@ static size_t measure(const char* entry, step_fn step)
     return used;
 }
 
+#if MICROTEL_LEAF_TRACES
 static void rebuild_probe_span(void)
 {
     step_probe_start();
@@ -699,13 +1106,8 @@ static void rebuild_probe_span(void)
     step_probe_end();
 }
 
-static void measure_stack(void)
+static void measure_trace_stack(void)
 {
-    fixture_config();
-    g_probe_attribute = make_kv("sensor.value", 12u, MICROTEL_LEAF_VALUE_INT64);
-    g_probe_attribute.value.i = 42;
-    (void)measure("baseline", step_nothing);
-    (void)measure("init", step_probe_init);
     (void)measure("span_start", step_probe_start);
     (void)measure("span_set_attribute", step_probe_attribute);
     (void)measure("span_end", step_probe_end);
@@ -722,6 +1124,50 @@ static void measure_stack(void)
     check(g_step_status == MICROTEL_LEAF_OK, "stack: rich batch builds");
     (void)measure("encode_to_nested", step_encode_to);
     microtel_leaf_free(&g_leaf);
+}
+#endif /* MICROTEL_LEAF_TRACES */
+
+#if MICROTEL_LEAF_METRICS
+/* The record calls each create their series here, the deeper path. */
+static void measure_metrics_stack(void)
+{
+    microtel_leaf_free(&g_leaf);
+    fixture_config();
+    metrics_config();
+    step_probe_init();
+    (void)measure("metrics_attach", step_metrics_attach);
+    (void)measure("counter_add", step_counter_add);
+    (void)measure("updown_counter_add", step_updown_counter_add);
+    (void)measure("gauge_set_f64", step_gauge_set_f64);
+    (void)measure("gauge_set_i64", step_gauge_set_i64);
+    (void)measure("metrics_encode_to", step_metrics_encode_to);
+    (void)measure("metrics_encode", step_metrics_encode);
+    microtel_leaf_free(&g_leaf);
+    /* Every kind, with attributes: the deepest metrics payload. */
+    g_step_status = metrics_init(0u, 0u, SERIES_BYTES);
+    if (g_step_status == MICROTEL_LEAF_OK)
+    {
+        g_step_status = record_rich_metrics(1);
+    }
+    check(g_step_status == MICROTEL_LEAF_OK, "stack: rich metrics record");
+    (void)measure("metrics_encode_to_rich", step_metrics_encode_to);
+    microtel_leaf_free(&g_leaf);
+}
+#endif /* MICROTEL_LEAF_METRICS */
+
+static void measure_stack(void)
+{
+    fixture_config();
+    g_probe_attribute = make_kv("sensor.value", 12u, MICROTEL_LEAF_VALUE_INT64);
+    g_probe_attribute.value.i = 42;
+    (void)measure("baseline", step_nothing);
+    (void)measure("init", step_probe_init);
+#if MICROTEL_LEAF_TRACES
+    measure_trace_stack();
+#endif
+#if MICROTEL_LEAF_METRICS
+    measure_metrics_stack();
+#endif
 }
 
 #endif /* LEAF_TARGET_MEASURE_STACK */
@@ -753,11 +1199,20 @@ int main(void)
 #endif
     test_init_guards();
     test_golden_vectors();
+#if MICROTEL_LEAF_TRACES
     test_unaligned_buffers();
     test_buffer_too_small();
     test_encode_to();
     test_exhaustion_recovers();
     test_handles();
+#endif
+#if MICROTEL_LEAF_METRICS
+    test_metrics_unaligned_and_duplicates();
+    test_metrics_buffer_too_small();
+    test_metrics_encode_to();
+    test_metrics_table_full();
+    test_metrics_guards();
+#endif
 #ifdef LEAF_TARGET_MEASURE_STACK
     check_run_stack();
     measure_stack();

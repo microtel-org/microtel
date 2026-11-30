@@ -93,6 +93,51 @@ toolchains as above, against v1.4.0:
   its own out-of-line copy of the ones the compiler does not inline. upb is
   not gated.
 
+### The metrics-only profile (#566, unreleased)
+
+Leaf metrics, with the counter, up-down counter and gauge kinds and traces
+compiled out (`--profile metrics`;
+[`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §5). The
+probe attaches three instruments (one of each kind) and records one series
+each, with one int64 attribute, then streams the payload. Measured 2026-11-30
+with the same image and toolchains as above:
+
+| Target | Backend | Flash | Leaf static RAM (.data + .bss) | Caller RAM | Encode stack (static) | Record-call stack (static) | Encode measured | Record call measured |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Cortex-M0+ | wire | **4,666** | 0 | 512 | 744 | 288 | 752 | 304 |
+| Cortex-M0+ | upb | **13,807** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
+| Cortex-M4 | wire | **4,722** | 0 | 512 | 744 | 272 | 728 | 284 |
+| Cortex-M4 | upb | **13,683** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
+| aarch64 Linux | wire | **7,848** | 0 | 512 | 1,312 | 384 | 1,300 | 372 |
+| aarch64 Linux | upb | **22,131** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
+
+- **Within the design's budget.** §5 sets the metrics-only `wire` target on
+  Cortex-M0+ at ≤ 6,000 bytes of flash and ≤ 640 of caller RAM (a target,
+  not a gate): 4,666 and 512. The design estimated 4,800–5,400 and an encode
+  stack of about 800.
+- **Caller RAM** is `microtel_leaf_t` (256), a record buffer holding only the
+  Resource and scope (48), and the series buffer (208: a header of at most
+  32 bytes, and per series 16 bytes and its packed attribute); upb adds its
+  2 KiB encode scratch.
+- **The record calls** append to the series table with no compaction, so
+  each is shallower than `span_set_attribute` (528 static on Cortex-M0+): the
+  deepest, the up-down counter's, is 288.
+- **The encode** nests one level deeper than a span's (Request >
+  ResourceMetrics > ScopeMetrics > Metric > Sum > NumberDataPoint > KeyValue >
+  AnyValue), so `leaf-stack.py` allows upb's `encode_message` eight levels for
+  this profile. The measured encode is also taken on every kind with
+  attributes (`metrics_encode_to_rich`): 752 on Cortex-M0+ `wire`, 728 on
+  Cortex-M4 `wire`, 2,024 on Cortex-M4 upb. On i686 the measured encode is
+  980 `wire` and 2,992 upb, and the record call 420.
+- **The trace-only `wire` build is unchanged** by #566: Cortex-M0+ 6,575
+  bytes and 800 static, the same size for every symbol, and Cortex-M4 6,469,
+  with the same public symbols and golden vectors.
+- **upb now sets every double from its bit pattern** (#566): passed by value
+  on i686, an x87 load quiets a signalling NaN, and upb's bytes then differed
+  from `wire`'s. The trace-only upb leaf grows by the mini-table field lookup
+  that does it: Cortex-M0+ 15,110 (+106), Cortex-M4 14,830 (+90), aarch64
+  25,178 (+260); its stack is unchanged.
+
 ## What is measured
 
 [`examples/leaf/size_probe.c`](../../examples/leaf/size_probe.c) is a minimal
@@ -192,7 +237,8 @@ path. Function-pointer calls are resolved from a table in the script: the
 application's callbacks (clock, random source, write sink) are not counted;
 upb's allocator calls reach its allocators, and `wire` makes no indirect call
 but the write sink's. Recursion is allowed only where the script declares it
-(upb's `encode_message`, seven levels; nothing for `wire`). An unresolved
+(upb's `encode_message`, seven levels for traces and eight for metrics;
+nothing for `wire`). An unresolved
 indirect call or an undeclared cycle fails the job. libc (`memcpy`, `memset`, ...) has no call-graph data and counts as 0,
 which is why a measured figure can exceed the static one by a few bytes
 (up to 24, for `init`, `span_set_attribute`, `span_end` and the `wire` encode
@@ -233,7 +279,12 @@ over Arm semihosting. It checks all 13 golden vectors byte for byte, each
 twice at different output offsets, and a subset of the leaf API tests (init
 guards, short buffer, streaming against buffer encode, a failing write, record
 buffer exhaustion and recovery, stale handles), with record and output buffers
-at byte offsets 1 to 3 as well as aligned. On the Cortex-M0 board a control
+at byte offsets 1 to 3 as well as aligned. With `--profile metrics` it checks
+the 5 metrics golden vectors instead, and the metrics tests: attribute keys
+and string values of 1, 3, 5 and 7 bytes with repeated and reordered keys, in
+record, series and output buffers at every offset 0 to 3 (the same bytes as
+the plain calls into aligned buffers), a short buffer, streaming and a failing
+write, a full series table, and the kind and attach guards. On the Cortex-M0 board a control
 program does one unaligned word load and must fault, which shows that the
 emulated core traps what a real M0 / M0+ would. **Every test passes on every
 target; the leaf does no unaligned access.**
@@ -248,8 +299,8 @@ archives with the target's `nm`: no C++ runtime symbol, every global prefixed
 ## Reproducing
 
 ```bash
-ci/scripts/leaf-footprint.sh cortex-m0plus [wire|upb]     # or cortex-m4, aarch64
-ci/scripts/leaf-target.sh cortex-m0plus                  # or cortex-m4, aarch64, i686
+ci/scripts/leaf-footprint.sh [--profile metrics] cortex-m0plus [wire|upb]  # or cortex-m4, aarch64
+ci/scripts/leaf-target.sh [--profile metrics] cortex-m0plus               # or cortex-m4, aarch64, i686
 ```
 
 `leaf-footprint.sh` needs `arm-none-eabi-gcc` with newlib (apt

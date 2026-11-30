@@ -88,8 +88,10 @@ set(MICROTEL_LEAF_TEST_LIBS OFF)
 if(NOT MICROTEL_LEAF_STANDALONE AND (MICROTEL_BUILD_TESTS OR MICROTEL_BUILD_FUZZ))
     set(MICROTEL_LEAF_TEST_LIBS ON)
     # The in-tree leaf tests, fuzz targets and examples exercise traces; other
-    # profiles are built standalone (ci/scripts/leaf-config-matrix.sh).
-    if(NOT MICROTEL_LEAF_TRACES)
+    # profiles are built standalone (ci/scripts/leaf-config-matrix.sh), or by
+    # tests/leaf/target/ for its C runners alone, which sets
+    # MICROTEL_LEAF_TEST_LIBS_ANY_PROFILE.
+    if(NOT MICROTEL_LEAF_TRACES AND NOT MICROTEL_LEAF_TEST_LIBS_ANY_PROFILE)
         message(FATAL_ERROR
             "MICROTEL_LEAF_TRACES=OFF needs MICROTEL_BUILD_TESTS=OFF and MICROTEL_BUILD_FUZZ=OFF: "
             "the in-tree leaf tests use traces; build other profiles with cmake -S leaf")
@@ -116,9 +118,11 @@ set(MICROTEL_LEAF_CORE_SOURCES
     src/leaf_payload.c
     src/leaf_region.c
     src/leaf_arena.c
-    src/leaf_trace.c)
-set(MICROTEL_LEAF_UPB_SOURCES src/backend_upb.c src/backend_upb_trace.c)
-set(MICROTEL_LEAF_WIRE_SOURCES src/backend_wire.c src/backend_wire_trace.c)
+    src/leaf_trace.c
+    src/leaf_metrics.c)
+set(MICROTEL_LEAF_UPB_SOURCES src/backend_upb.c src/backend_upb_trace.c src/backend_upb_metrics.c)
+set(MICROTEL_LEAF_WIRE_SOURCES
+    src/backend_wire.c src/backend_wire_trace.c src/backend_wire_metrics.c)
 
 # Only the upb backend's files include upb headers; they need the rename
 # header forced in so they call the renamed runtime (ICP 0020 Decision 4).
@@ -131,7 +135,8 @@ endif()
 #                           [SWITCHES <MICROTEL_LEAF_x=v...>])
 #
 # One leaf archive: the core plus one backend, named to leaf_trace.c through
-# MICROTEL_LEAF_BACKEND_ENCODE (§2.1). `dual` is the test-only form that links
+# MICROTEL_LEAF_BACKEND_ENCODE (§2.1); leaf_metrics.c appends `_metrics` to it
+# for the backend's metrics entry point (docs/leaf-metrics-logs-design.md §1.4). `dual` is the test-only form that links
 # every backend behind a runtime switch (tests/leaf/dual/), for the byte-
 # identity comparison of §7.2; the extra sources supply its entry point.
 # SWITCHES replaces the configured MICROTEL_LEAF_SWITCHES, for a test-only
@@ -193,21 +198,31 @@ if(MICROTEL_LEAF_TEST_LIBS)
             microtel_leaf_add_library(microtel_leaf_${backend} ${backend})
         endif()
     endforeach()
+    # The dual archive has traces and metrics, whatever the configured
+    # switches: it compares the backends' bytes for both signals.
     microtel_leaf_add_library(microtel_leaf_dual dual
-        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c
+        SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1)
     target_include_directories(microtel_leaf_dual PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual)
     # The core with traces compiled out, for the tests of what a leaf without
     # traces keeps (tests/unit/leaf/leaf_no_traces_test.cpp).
     microtel_leaf_add_library(microtel_leaf_no_traces wire
         SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1)
+    # The metrics-only profile with each backend, for the metrics tests
+    # (tests/unit/leaf/leaf_metrics_test.cpp).
+    foreach(backend wire upb)
+        microtel_leaf_add_library(microtel_leaf_metrics_${backend} ${backend}
+            SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1)
+    endforeach()
 endif()
 
 # The same, instrumented for libFuzzer, so leaf_backend_diff_fuzz gets coverage
 # feedback from the core and every backend (tests/fuzz/).
 if(NOT MICROTEL_LEAF_STANDALONE AND MICROTEL_BUILD_FUZZ AND CMAKE_C_COMPILER_ID MATCHES "Clang")
     microtel_leaf_add_library(microtel_leaf_dual_fuzz dual
-        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c
+        SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1)
     target_include_directories(microtel_leaf_dual_fuzz PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual)
     target_compile_options(microtel_leaf_dual_fuzz PRIVATE

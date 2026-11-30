@@ -8,7 +8,9 @@
 # host C compiler and no CMake for the leaf itself, the way a firmware build
 # compiles it:
 #
-#   1. The matrix: 8 configurations x 2 backends (wire, upb) = 16 builds. Each
+#   1. The matrix: the design's 8 configurations, and 5 more so that every
+#      subset of the counter, up-down counter and gauge kinds builds, x 2
+#      backends (wire, upb) = 26 builds. Each
 #      compiles every leaf/src/leaf_*.c and the backend's backend_<b>*.c with
 #      -std=c11 -pedantic-errors -Werror, links them with
 #      tests/leaf/config/leaf_config_probe.c (which calls every enabled
@@ -20,6 +22,8 @@
 #      metrics and logs off, leaf_region.o), checked on the objects so
 #      --gc-sections cannot hide an unguarded file; and no symbol those files
 #      define in the traces-on build is in the probe, and with upb no trace
+#      mini-table. Likewise without metrics: leaf_metrics.o and
+#      backend_<b>_metrics.o define nothing, and the probe has no metrics
 #      mini-table.
 #   3. A configuration chosen by a header named by MICROTEL_LEAF_CONFIG_FILE
 #      instead of -D flags builds and reports the same features as with them.
@@ -51,8 +55,11 @@ CFLAGS=(-std=c11 -pedantic-errors -Wall -Wextra -Wvla -Werror -Os
 UPB_CFLAGS=(-include "${REPO_ROOT}/third_party/upb/microtel_upb_rename.h"
     -I "${REPO_ROOT}/gen" -I "${REPO_ROOT}/third_party/upb" -I "${REPO_ROOT}/third_party/utf8_range")
 
-# The design's eight configurations: traces, metric kinds, logs.
+# The design's eight configurations: traces, metric kinds, logs; then the
+# other subsets of the counter (C), up-down counter (U) and gauge (G) kinds,
+# so each kind is on alone and off alone (#566).
 readonly OFF="MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=0 MICROTEL_LEAF_LOGS=0"
+readonly METRICS_ONLY="MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1"
 CONFIGS=(
     "1:traces:MICROTEL_LEAF_TRACES=1"
     "2:metrics-default:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1"
@@ -62,11 +69,18 @@ CONFIGS=(
     "6:logs:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_LOGS=1"
     "7:traces-metrics-logs:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_LOGS=1"
     "8:all:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1 MICROTEL_LEAF_LOGS=1"
+    "9:updown-counter:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0"
+    "10:gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0"
+    "11:no-counter:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0"
+    "12:no-updown-counter:${METRICS_ONLY} MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0"
+    "13:no-gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_GAUGE=0"
 )
 
 # The files that hold traces: none of what they define may reach a probe
 # built without traces.
 TRACE_OBJECTS=(leaf_trace leaf_arena)
+# The files that hold metrics, empty in a build without them.
+METRICS_OBJECTS=(leaf_metrics)
 
 defines_of() {
     local word
@@ -126,8 +140,10 @@ compile_and_link() {
     "$AR" rcs "${dir}/libmicrotel_leaf.a" "${objects[@]}"
 }
 
-# Symbols the traces-on build's trace objects define and no other leaf object
-# does: what a build without traces must not link.
+# Symbols the all-on build's trace objects define and no other leaf object
+# does: what a build without traces must not link. All on, so a name the
+# other signals' objects also define (a static of the same name, an inline
+# from a upb header) is not taken for trace code.
 trace_symbols() {
     local dir="$1" backend="$2"
     local obj
@@ -185,9 +201,9 @@ done
 # 2. Nothing of traces in a probe built without them.
 echo
 for backend in wire upb; do
-    mapfile -t forbidden < <(trace_symbols "${WORK_DIR}/${backend}/1-traces" "$backend")
+    mapfile -t forbidden < <(trace_symbols "${WORK_DIR}/${backend}/8-all" "$backend")
     if [[ ${#forbidden[@]} -eq 0 ]]; then
-        fail "no trace symbols found in the $backend traces build: the check would pass vacuously"
+        fail "no trace symbols found in the $backend all-on build: the check would pass vacuously"
         continue
     fi
     for entry in "${CONFIGS[@]}"; do
@@ -208,7 +224,9 @@ for backend in wire upb; do
                 echo "$hits" | sed 's/^/    /' >&2
             fi
         done
-        if ! "$NM" "$probe" | awk '{print $NF}' | grep -qx microtel_leaf_init; then
+        # Not grep -q: it would stop reading early, and pipefail would then
+        # see nm killed by SIGPIPE.
+        if ! "$NM" "$probe" | awk '{print $NF}' | grep -x microtel_leaf_init >/dev/null; then
             fail "configuration $number ($name, $backend): the probe does not link the core"
         fi
         hits="$("$NM" "$probe" | awk '{print $NF}' | grep -Fx -f <(printf '%s\n' "${forbidden[@]}") || true)"
@@ -221,6 +239,33 @@ for backend in wire upb; do
     echo "leaf-config-matrix: $backend: without traces the trace objects define nothing, and no probe" \
         "links any of the ${#forbidden[@]} trace symbols"
 done
+# Without metrics, the metrics objects define nothing and no probe links a
+# metrics mini-table.
+for backend in wire upb; do
+    for entry in "${CONFIGS[@]}"; do
+        IFS=: read -r number name switches <<<"$entry"
+        if [[ "$switches" == *MICROTEL_LEAF_METRICS=1* ]]; then
+            continue
+        fi
+        dir="${WORK_DIR}/${backend}/${number}-${name}"
+        [[ -x "${dir}/probe" ]] || continue
+        for obj in "${METRICS_OBJECTS[@]}" "backend_${backend}_metrics"; do
+            hits="$("$NM" --defined-only "${dir}/${obj}.o" || echo "(no ${obj}.o)")"
+            if [[ -n "$hits" ]]; then
+                fail "configuration $number ($name, $backend): ${obj}.o is not compiled out:"
+                echo "$hits" | sed 's/^/    /' >&2
+            fi
+        done
+        hits="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E 'metrics_v1|metrics__v1|MetricsService' || true)"
+        if [[ -n "$hits" ]]; then
+            fail "configuration $number ($name, $backend) links metrics code:"
+            echo "$hits" | sed 's/^/    /' >&2
+        fi
+    done
+done
+echo "leaf-config-matrix: without metrics the metrics objects define nothing, and no probe links" \
+    "a metrics mini-table"
+
 # leaf_region.c holds the metrics and logs buffers: with traces alone it is
 # empty too.
 for backend in wire upb; do
@@ -263,6 +308,13 @@ NEGATIVE=(
     "kind switch set empty|MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_GAUGE=||microtel-leaf: MICROTEL_LEAF_METRIC_GAUGE must be 0 or 1"
     "switch set to 1+0|MICROTEL_LEAF_TRACES=1+0||invalid suffix"
     "call to a disabled trace function|MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1|LEAF_CONFIG_PROBE_CALL_TRACES|microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1"
+    "call to a disabled metrics function|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_METRICS|microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1"
+    "call to a disabled counter|${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0|LEAF_CONFIG_PROBE_CALL_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1"
+    "call to a disabled up-down counter|${METRICS_ONLY} MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0|LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1"
+    "call to a disabled gauge|${METRICS_ONLY} MICROTEL_LEAF_METRIC_GAUGE=0|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
+    "call to a counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1"
+    "call to an up-down counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1"
+    "call to a gauge without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
 )
 echo
 echo "| negative test | fails with |"

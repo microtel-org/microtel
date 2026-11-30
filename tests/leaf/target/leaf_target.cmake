@@ -6,20 +6,36 @@
 #                             [MEASURE_STACK] [DEFINES <...>])
 #
 # One build of the target test runner (leaf_target_test.c) against one leaf
-# archive. The golden vectors are compiled in, since a bare-metal target has no
-# file system. Included by tests/unit/leaf/ (the host build, run by ctest) and
+# archive, testing the signals that archive is built with. The golden vectors
+# of those signals are compiled in, since a bare-metal target has no file
+# system. Included by tests/unit/leaf/ (the host build, run by ctest) and
 # by this directory's CMakeLists.txt (the cross builds).
 
 set(MICROTEL_LEAF_TARGET_DIR ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(MICROTEL_LEAF_TARGET_REPO ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
 
-# Writes <binary dir>/leaf_target_golden.c from tests/leaf/vectors/*.bin, once
-# per directory, and returns its path.
-function(microtel_leaf_target_golden out_var)
-    set(out ${CMAKE_CURRENT_BINARY_DIR}/leaf_target_golden.c)
-    file(GLOB bins ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/*.bin)
+# Writes <binary dir>/leaf_target_golden_<signals>.c from the committed
+# tests/leaf/vectors/*.bin of the signals a runner's leaf is built with (the
+# trace vectors, and the metrics_*.bin ones), once per directory and set, and
+# returns its path. <signals> is a list of `traces` and `metrics`.
+function(microtel_leaf_target_golden out_var signals)
+    string(REPLACE ";" "_" set_name "${signals}")
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/leaf_target_golden_${set_name}.c)
+    file(GLOB all_bins ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/*.bin)
+    set(bins "")
+    foreach(bin IN LISTS all_bins)
+        get_filename_component(stem ${bin} NAME_WE)
+        if(stem MATCHES "^metrics_")
+            set(signal metrics)
+        else()
+            set(signal traces)
+        endif()
+        if(signal IN_LIST signals)
+            list(APPEND bins ${bin})
+        endif()
+    endforeach()
     list(SORT bins)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${bins})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${all_bins})
     set(arrays "")
     set(table "")
     foreach(bin IN LISTS bins)
@@ -43,9 +59,25 @@ const size_t leaf_target_golden_count = ${count}u;
     set(${out_var} ${out} PARENT_SCOPE)
 endfunction()
 
+# The signals `lib` is built with, from the switches it passes on (leaf/
+# CMakeLists.txt makes them PUBLIC compile definitions), as a list of
+# `traces` and `metrics`.
+function(microtel_leaf_target_signals out_var lib)
+    get_target_property(defs ${lib} INTERFACE_COMPILE_DEFINITIONS)
+    set(signals "")
+    if(NOT "MICROTEL_LEAF_TRACES=0" IN_LIST defs)
+        list(APPEND signals traces)
+    endif()
+    if("MICROTEL_LEAF_METRICS=1" IN_LIST defs)
+        list(APPEND signals metrics)
+    endif()
+    set(${out_var} ${signals} PARENT_SCOPE)
+endfunction()
+
 function(microtel_leaf_target_runner name)
     cmake_parse_arguments(LT "MEASURE_STACK" "BACKEND;LIB;PLATFORM;LINKER_SCRIPT" "DEFINES" ${ARGN})
-    microtel_leaf_target_golden(golden)
+    microtel_leaf_target_signals(signals ${LT_LIB})
+    microtel_leaf_target_golden(golden "${signals}")
     if(LT_PLATFORM STREQUAL "cortex-m")
         set(platform_source ${MICROTEL_LEAF_TARGET_DIR}/leaf_target_cortex_m.c)
     else()
@@ -55,6 +87,7 @@ function(microtel_leaf_target_runner name)
         ${MICROTEL_LEAF_TARGET_DIR}/leaf_target_test.c
         ${platform_source}
         ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/leaf_vectors.c
+        ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/leaf_metrics_vectors.c
         ${golden})
     target_include_directories(${name} PRIVATE
         ${MICROTEL_LEAF_TARGET_DIR}

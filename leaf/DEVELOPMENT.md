@@ -6,7 +6,8 @@ tests, and the CI jobs that check it. Using the leaf in firmware is covered in
 [`CONTRIBUTING.md`](../.github/CONTRIBUTING.md).
 
 Design: [`docs/leaf-concentrator-design.md`](../docs/leaf-concentrator-design.md)
-§1 (API) and §2 (backends).
+§1 (API) and §2 (backends); metrics and the per-signal split:
+[`docs/leaf-metrics-logs-design.md`](../docs/leaf-metrics-logs-design.md).
 
 ## Files
 
@@ -17,15 +18,18 @@ Design: [`docs/leaf-concentrator-design.md`](../docs/leaf-concentrator-design.md
 | `src/leaf_core.h` | what the core's files share: the state in `microtel_leaf_t`, cross-file helpers, the sinks; not installed |
 | `src/leaf_core.c` | always: size guards, version and features, config, init / free, the Resource and scope, attribute packing |
 | `src/leaf_time.c` | always: the clock, `clock_sync`, a payload's time mode and encode time |
-| `src/leaf_payload.c` | always: the payload header (reserved attributes, Resource cursor) and size bounds |
+| `src/leaf_payload.c` | always: the payload header of the trace and metrics batches (reserved attributes, Resource cursor) and size bounds |
 | `src/leaf_region.c` | metrics or logs: the append-only region, which holds the Resource and scope without traces |
 | `src/leaf_arena.h`, `src/leaf_arena.c` | traces: the record buffer's span table, chunk heap and compaction |
 | `src/leaf_trace.c` | traces: the span API, ids, chunk lists, the trace batch cursors and the trace encode |
-| `src/leaf_internal.h` | the core / backend contract (§2.2); not installed |
+| `src/leaf_metrics.c` | metrics: attach, the series table on the append-only region, attribute matching and deduplication, the metric cursors and the metrics encode |
+| `src/leaf_internal.h` | the core / backend contract (§2.2), with a batch type per signal ([design](../docs/leaf-metrics-logs-design.md) §1.4); not installed |
 | `src/backend_upb.h`, `src/backend_upb.c` | the upb backend's shared part: arena, KeyValue, Resource, scope, delivery. Only the upb backend's files include upb headers |
 | `src/backend_upb_trace.c` | traces: the upb ExportTraceServiceRequest |
+| `src/backend_upb_metrics.c` | metrics: the upb ExportMetricsServiceRequest |
 | `src/backend_wire.h`, `src/backend_wire.c` | the wire backend's shared part (the default, [ICP 0051](../docs/icps/0051-leaf-wire-encoder-backend.md)): field writers and every attribute list; includes no third-party header |
 | `src/backend_wire_trace.c` | traces: the wire ExportTraceServiceRequest |
+| `src/backend_wire_metrics.c` | metrics: the wire ExportMetricsServiceRequest |
 
 Each `.c` file is guarded by its signal's switch and compiles to nothing when
 it is off, so every build compiles all of them ([ICP 0049](../docs/icps/0049-leaf-metrics-logs-scope-and-build-selection.md)
@@ -35,7 +39,7 @@ Cortex-M0+ flash, which the trace-only gate (≤ 6,700 bytes) watches: the
 helpers each signal calls once stay `static inline` in the headers.
 | `.clang-tidy` | the C static-analysis profile (§7.8) |
 
-Both backends produce the same bytes for the same spans (§2.3). The wire
+Both backends produce the same bytes for the same spans and metrics (§2.3). The wire
 backend sizes each message arithmetically and writes it in one flat,
 non-recursive pass; it allocates nothing, streams a field at a time, and on a
 buffer too small it writes nothing. The upb backend builds the payload in an
@@ -49,9 +53,12 @@ With tests or fuzz harnesses on, the in-tree build also compiles test-only
 archives that are never installed: the leaf with each other backend
 (`microtel_leaf_upb` or `microtel_leaf_wire`), `microtel_leaf_dual`,
 which links both behind a run-time switch
-(`tests/leaf/dual/`), and `microtel_leaf_no_traces`, the core with
-`MICROTEL_LEAF_TRACES=0` and `MICROTEL_LEAF_METRICS=1`. The in-tree tests use
-traces, so the in-tree build refuses `MICROTEL_LEAF_TRACES=OFF` with tests on.
+(`tests/leaf/dual/`) and is built with traces and metrics whatever the
+configured switches, `microtel_leaf_no_traces`, the core with
+`MICROTEL_LEAF_TRACES=0` and `MICROTEL_LEAF_METRICS=1`, and
+`microtel_leaf_metrics_wire` and `microtel_leaf_metrics_upb`, the metrics-only
+profile with each backend. The in-tree tests use traces, so the in-tree build
+refuses `MICROTEL_LEAF_TRACES=OFF` with tests on.
 
 ## Tests
 
@@ -75,16 +82,34 @@ allocator, and a leaf with traces defines exactly v1.4.0's public globals
 source, the Resource and scope at the start of the record buffer, and the
 feature mask.
 
+Metrics: `microtel_leaf_metrics_upb_test` and `microtel_leaf_metrics_wire_test`
+run `leaf_metrics_test.cpp` against the metrics-only profile, and
+`microtel_leaf_metrics_dual_test` against traces with metrics (for the
+counters each signal's encode resets): each kind's aggregation, attribute
+matching and deduplication, the caps and a full table, the reserved keys,
+`seq`, cumulative values and a failed encode consuming nothing, with every
+payload decoded with upb; and the metrics golden vectors
+(`tests/leaf/vectors/leaf_metrics_vectors.c`, `metrics_*.bin`), regenerated as
+the trace ones with `MICROTEL_LEAF_WRITE_VECTORS=1
+build/tests/unit/leaf/microtel_leaf_metrics_upb_test`. The diff test and
+`leaf_backend_diff_fuzz` compare the backends on the metrics vectors and on
+programs that mix measurements of every kind with spans. A leaf with metrics
+may define, beyond the trace list, exactly the metrics API of the kinds it
+has (`ci/scripts/leaf-public-symbols-metrics.txt`).
+
 `ci/scripts/leaf-config-matrix.sh` (the `leaf-config-matrix` CI job; runs
 locally with a host C compiler, CMake and Ninja) builds the design's eight
-covering configurations of the switches with both backends, 16 builds, from
+covering configurations of the switches, and five more so that every subset
+of the counter, up-down counter and gauge kinds builds, with both backends,
+26 builds, from
 every file under `leaf/src/` with `-std=c11 -pedantic-errors -Werror`. Each
 links `tests/leaf/config/leaf_config_probe.c`, which calls every enabled
 function, and is archived and run through `ci/scripts/symbol-scan.sh`. Without
 traces, the trace files' objects must define nothing and the probe must link
-nothing they define. One more build takes its switches from a header named by
-`MICROTEL_LEAF_CONFIG_FILE`. Then each invalid selection must fail to compile
-with its message.
+nothing they define; without metrics, the metrics files' objects must define
+nothing and the probe must link no metrics mini-table. One more build takes its switches from a header named by
+`MICROTEL_LEAF_CONFIG_FILE`. Then each invalid selection, and a call to each
+disabled signal and metric kind, must fail to compile with its message.
 
 `tests/leaf/target/` runs the leaf away from the x86-64 host
 (`ci/scripts/leaf-target.sh`, the `leaf-target` CI job): a C runner with no
@@ -92,19 +117,24 @@ test framework and no heap checks the golden vectors and a subset of the API
 tests, with every buffer also at odd byte offsets, on bare-metal Cortex-M0+
 and Cortex-M4 under `qemu-system-arm`; the gtest suite and the runner also run
 under `qemu-aarch64` and as a 32-bit i686 process. The runner also measures
-each entry point's stack.
+each entry point's stack. `--profile metrics` builds the leaf metrics-only:
+the runner then checks the metrics golden vectors, odd-length keys and values
+with repeated and reordered attributes at every buffer offset, a full series
+table and a failed encode, and measures the metrics entry points (the gtest
+suite runs with the traces profile only).
 
 `tests/conformance/leaf/` runs the [`examples/leaf/`](../examples/leaf/) path
 against a real collector with each backend.
 
 ## Footprint
 
-`ci/scripts/leaf-footprint.sh [--profile traces] <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
+`ci/scripts/leaf-footprint.sh [--profile traces|metrics] <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
 cross-builds this directory with the toolchain files in `cmake/toolchains/`,
 links `examples/leaf/size_probe.c`, and reports the leaf's `.text`, `.rodata`,
 `.data` and `.bss` and the worst-case stack of every public entry point
 (`ci/scripts/leaf-stack.py`, from GCC's `-fcallgraph-info=su` call graph); the
-`leaf-footprint` CI job runs it for every backend on every target on every PR,
+`leaf-footprint` CI job runs it for every backend on every target, for the
+traces-only and the metrics-only profile, on every PR,
 and [`docs/bench-results/leaf-footprint.md`](../docs/bench-results/leaf-footprint.md)
 has the release figures.
 

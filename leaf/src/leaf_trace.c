@@ -946,7 +946,8 @@ int microtel_leaf_internal_next_event_attr(const microtel_leaf_internal_event* e
 /* Encoding (§1.8)                                                          */
 /* ------------------------------------------------------------------------ */
 
-/* Releases every ended span after a successful encode. */
+/* Releases every ended span after a successful encode, and resets the trace
+ * drop counters. */
 static void release_ended(leaf_state* st)
 {
     uint16_t slot = st->ended_head;
@@ -963,7 +964,9 @@ static void release_ended(leaf_state* st)
     st->ended_count = 0u;
     microtel_leaf_internal_trim_slots(st);
     microtel_leaf_internal_compact(st);
-    memset(&st->counters, 0, sizeof(st->counters));
+    /* The trace counters, the first three: each signal's encode resets its
+     * own (docs/leaf-metrics-logs-design.md §2.1). */
+    memset(&st->counters, 0, offsetof(microtel_leaf_counters_t, dropped_measurements));
 }
 
 static microtel_leaf_status_t encode_with(leaf_state* st,

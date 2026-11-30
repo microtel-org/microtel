@@ -8,7 +8,7 @@
  *        logs-design.md §1.4): protobuf field sizing and writing, the
  *        KeyValue lists of every signal's messages (backend_wire.c), and the
  *        InstrumentationScope. Each signal's request is in its own file
- *        (backend_wire_trace.c). Not installed.
+ *        (backend_wire_trace.c, backend_wire_metrics.c). Not installed.
  *
  * Every field number here is at most 15, so every tag is one byte.
  */
@@ -42,14 +42,18 @@ extern "C"
 #define VARINT_SHIFT 7u
 #define VARINT_LOW 0x7fu
 
-/* Which list of attributes an attribute walk reads: the batch's Resource, or
+/* Which list of attributes an attribute walk reads: a batch's Resource, or
  * the attributes of a signal's item. Every value exists in every build; a
- * list whose signal is compiled out is never walked. */
+ * list whose signal is compiled out is never walked. The trace lists read the
+ * trace batch; the metrics lists read only their `owner`, the metrics batch
+ * (its Resource) or a point. */
 typedef enum attr_kind
 {
     ATTRS_RESOURCE,
     ATTRS_SPAN,
-    ATTRS_EVENT
+    ATTRS_EVENT,
+    ATTRS_METRICS_RESOURCE,
+    ATTRS_POINT
 } attr_kind;
 
 /* Where the bytes go. Buffer mode has been sized to fit before the first
@@ -109,6 +113,12 @@ static inline size_t scope_size(const microtel_leaf_internal_batch* b)
     return opt_len_field(b->scope_name_len) + opt_len_field(b->scope_version_len);
 }
 
+/* The same, for a metrics batch. */
+static inline size_t metrics_scope_size(const microtel_leaf_internal_metrics_batch* b)
+{
+    return opt_len_field(b->scope_name_len) + opt_len_field(b->scope_version_len);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Writing                                                                  */
 /* ------------------------------------------------------------------------ */
@@ -158,6 +168,13 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
 
 /* The InstrumentationScope body, as sized by scope_size. */
 static inline void emit_scope(wire_out* out, const microtel_leaf_internal_batch* b)
+{
+    put_opt_len_field(out, TAG_SCOPE_NAME, b->scope_name, b->scope_name_len);
+    put_opt_len_field(out, TAG_SCOPE_VERSION, b->scope_version, b->scope_version_len);
+}
+
+/* The same, for a metrics batch, as sized by metrics_scope_size. */
+static inline void emit_metrics_scope(wire_out* out, const microtel_leaf_internal_metrics_batch* b)
 {
     put_opt_len_field(out, TAG_SCOPE_NAME, b->scope_name, b->scope_name_len);
     put_opt_len_field(out, TAG_SCOPE_VERSION, b->scope_version, b->scope_version_len);

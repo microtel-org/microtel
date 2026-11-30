@@ -9,7 +9,8 @@
  * Resource's and each enabled signal's (the InstrumentationScope is in
  * backend_wire.h). No generated descriptors, no encoder runtime, no
  * third-party header; the only libc call is memcpy. Each signal's request is
- * in its own file (backend_wire_trace.c). Compiled in every build.
+ * in its own file (backend_wire_trace.c, backend_wire_metrics.c). Compiled in
+ * every build.
  *
  * The leaf emits fixed message shapes, so the encoder is two flat families of
  * functions, one per message: `*_size` computes a message's body length
@@ -33,10 +34,12 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Each attribute list's repeated KeyValue field: Resource, Span, Span.Event. */
+/* Each attribute list's repeated KeyValue field: Resource, Span, Span.Event,
+ * NumberDataPoint. */
 #define TAG_RESOURCE_ATTRIBUTES TAG(1u, WT_LEN)
 #define TAG_SPAN_ATTRIBUTES TAG(9u, WT_LEN)
 #define TAG_EVENT_ATTRIBUTES TAG(3u, WT_LEN)
+#define TAG_POINT_ATTRIBUTES TAG(7u, WT_LEN)
 /* KeyValue, AnyValue */
 #define TAG_KV_KEY TAG(1u, WT_LEN)
 #define TAG_KV_VALUE TAG(2u, WT_LEN)
@@ -58,15 +61,29 @@ typedef struct attr_walk
     microtel_leaf_kv_t kv;
 } attr_walk;
 
-/* The next attribute of a list: the batch's Resource, or the attributes of
- * `owner`, a span or an event. Four arguments, so all pass in registers on a
- * 32-bit Arm and no frame on the encode path holds a list descriptor. A
- * signal's lists are read only when that signal is compiled in. */
+/* The next attribute of a list: the trace batch's Resource, or the
+ * attributes of `owner`, a span or an event; or `owner` itself, a metrics
+ * batch's Resource or a point's attributes. Four arguments, so all pass in
+ * registers on a 32-bit Arm and no frame on the encode path holds a list
+ * descriptor. A signal's lists are read only when that signal is compiled in,
+ * so a trace-only build compiles the trace lists alone. */
 static int next_attr(attr_kind kind,
                      const microtel_leaf_internal_batch* b,
                      const void* owner,
                      attr_walk* w)
 {
+#if MICROTEL_LEAF_METRICS
+    if (kind == ATTRS_METRICS_RESOURCE)
+    {
+        return microtel_leaf_internal_next_metrics_resource_attr(
+            (const microtel_leaf_internal_metrics_batch*)owner, &w->cursor, &w->kv);
+    }
+    if (kind == ATTRS_POINT)
+    {
+        return microtel_leaf_internal_next_point_attr(
+            (const microtel_leaf_internal_point*)owner, &w->cursor, &w->kv);
+    }
+#endif
 #if MICROTEL_LEAF_TRACES
     switch (kind)
     {
@@ -81,8 +98,10 @@ static int next_attr(attr_kind kind,
     }
 #else
     (void)kind;
+    (void)b;
     (void)owner;
-    return microtel_leaf_internal_next_resource_attr(b, &w->cursor, &w->kv);
+    (void)w;
+    return 0;
 #endif
 }
 
@@ -232,8 +251,14 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
                                             const void* owner)
 {
     /* Each list's repeated KeyValue field, by attr_kind. */
-    static const uint8_t tags[] = {
-        TAG_RESOURCE_ATTRIBUTES, TAG_SPAN_ATTRIBUTES, TAG_EVENT_ATTRIBUTES};
+    static const uint8_t tags[] = {TAG_RESOURCE_ATTRIBUTES,
+                                   TAG_SPAN_ATTRIBUTES,
+                                   TAG_EVENT_ATTRIBUTES,
+#if MICROTEL_LEAF_METRICS
+                                   TAG_RESOURCE_ATTRIBUTES,
+                                   TAG_POINT_ATTRIBUTES
+#endif
+    };
     attr_walk w;
     w.cursor.pos = 0u;
     w.cursor.index = 0u;

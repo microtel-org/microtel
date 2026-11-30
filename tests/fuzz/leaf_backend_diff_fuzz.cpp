@@ -5,19 +5,22 @@
 // (docs/leaf-concentrator-design.md §2.3, §7.2).
 //
 // ICP 0031 and ICP 0051 require the upb and wire backends to produce the same
-// bytes for the same spans. The input is a program, not a payload:
-// four configuration bytes (time mode, clock, record buffer size, per-span
-// caps, Resource, scope), then a stream of builder calls — span start (local
-// and remote parent), attributes of every type, events, status, end, clock
-// sync, clock advance, buffer encode (size query, exact, one byte short,
-// ample) and streaming encode (with a sink that may refuse). tests/leaf/diff/
-// runs it on two leaves built from identical inputs and linked through
-// microtel_leaf_dual; at every encode the first leaf is encoded with upb and
-// the second with wire.
+// bytes for the same spans, and docs/leaf-metrics-logs-design.md §1.4 for the
+// same metrics. The input is a program, not a payload: four configuration
+// bytes (time mode, clock, record and series buffer sizes, per-span and
+// per-point caps, Resource, scope), then a stream of builder calls — span
+// start (local and remote parent), attributes of every type, events, status,
+// end, measurements of every metric kind (with repeated keys and instruments
+// of the wrong kind), clock sync, clock advance, and for each signal a buffer
+// encode (size query, exact, one byte short, ample) and a streaming encode
+// (with a sink that may refuse). tests/leaf/diff/ runs it on two leaves built
+// from identical inputs and linked through microtel_leaf_dual; at every encode
+// the first leaf is encoded with upb and the second with wire.
 //
 // Asserted, beyond crash-freedom: every builder call returns the same status
 // on every leaf, and every encode returns the same status, the same size and
-// the same bytes, which decode as an ExportTraceServiceRequest.
+// the same bytes, which decode as an ExportTraceServiceRequest or an
+// ExportMetricsServiceRequest.
 //
 // Both backends are linked into this one binary: their entry points have
 // distinct names (§2.1) and every vendored upb symbol is renamed

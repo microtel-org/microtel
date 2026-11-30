@@ -246,8 +246,11 @@ symbols_of() {
 #     microtel_leaf_features: v1.4.0's API. Without it (a leaf built with
 #     MICROTEL_LEAF_TRACES=0), they are that set less the trace API (the span
 #     and encode functions), so a trace function that is not compiled out
-#     fails here too. The metrics (#566) and logs (#569) PRs add their own
-#     functions to what a build with those signals may define.
+#     fails here too. A leaf with metrics (it defines
+#     microtel_leaf_metrics_attach) also defines the metrics API of
+#     ci/scripts/leaf-public-symbols-metrics.txt: the `metrics` group, and
+#     each metric kind's group whole or not at all. The logs PR (#569) adds
+#     its own.
 #
 #   - a wire leaf needs no heap: when libmicrotel_leaf.a is built with the
 #     wire backend (it defines microtel_leaf_internal_wire_put_len_field,
@@ -271,6 +274,8 @@ LEAF_TRACES_MARKER='microtel_leaf_span_start'
 LEAF_PUBLIC_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leaf-public-symbols.txt"
 LEAF_PUBLIC_ADDED='microtel_leaf_features'
 LEAF_TRACE_API_PATTERN='^microtel_leaf_(span_|encode)'
+LEAF_METRICS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leaf-public-symbols-metrics.txt"
+LEAF_METRICS_MARKER='microtel_leaf_metrics_attach'
 HEAP_PATTERN='^(malloc|calloc|realloc|free|aligned_alloc|posix_memalign)$'
 
 forbidden_violations=0
@@ -318,13 +323,35 @@ leaf_present=0
 heap_free_leaf=0
 traces_leaf=0
 core_leaf=0
+metrics_leaf=0
+
+# The metrics API a leaf archive whose public globals are $1 may define: the
+# `metrics` group of LEAF_METRICS_LIST when it defines the marker, and with it
+# every symbol of each kind group of which it defines one. Empty without the
+# marker.
+leaf_metrics_expected() {
+    local public="$1" group symbol
+    if ! grep -qx "$LEAF_METRICS_MARKER" <<<"$public"; then
+        return 0
+    fi
+    while read -r group symbol; do
+        if [[ "$group" == metrics ]] || grep -qx "$symbol" <<<"$public"; then
+            echo "$group"
+        fi
+    done < <(grep -v '^#' "$LEAF_METRICS_LIST") | sort -u | while read -r group; do
+        awk -v g="$group" '$1 == g { print $2 }' "$LEAF_METRICS_LIST"
+    done
+}
+
 for artifact in "${ARTIFACTS[@]}"; do
     if [[ $INSTRUMENTED -eq 1 ]]; then
         break
     fi
     if [[ "$(basename "$artifact")" == "$LEAF_ARCHIVE_NAME" ]]; then
         leaf_present=1
-        if symbols_of "$artifact" -A -g --defined-only | grep -qE "$NO_HEAP_LEAF_MARKER"; then
+        # Not grep -q: it would stop reading early, nm would die of SIGPIPE,
+        # and pipefail would make the test false, skipping the no-heap check.
+        if symbols_of "$artifact" -A -g --defined-only | grep -E "$NO_HEAP_LEAF_MARKER" >/dev/null; then
             heap_free_leaf=1
         fi
     fi
@@ -377,10 +404,17 @@ if [[ $leaf_present -eq 1 ]]; then
             expected=$(grep -Ev "$LEAF_TRACE_API_PATTERN" <<<"$expected")
             which="v1.4.0's less the trace API (a leaf without traces)"
         fi
+        metrics_api=$(leaf_metrics_expected "$public")
+        if [[ -n "$metrics_api" ]]; then
+            metrics_leaf=1
+            expected=$({ echo "$expected"; echo "$metrics_api"; } | sort -u)
+            which="$which plus the metrics API"
+        fi
         hits=$(diff <(echo "$expected") <(echo "$public") || true)
         if [[ -n "$hits" ]]; then
             echo "symbol-scan: leaf public globals differ from $which in $artifact" >&2
-            echo "symbol-scan: (< expected only, > defined only; $LEAF_PUBLIC_LIST)" >&2
+            echo "symbol-scan: (< expected only, > defined only; $LEAF_PUBLIC_LIST," \
+                "$LEAF_METRICS_LIST)" >&2
             grep -E '^[<>]' <<<"$hits" | sed 's/^/    /' >&2
             leaf_violations=$((leaf_violations + 1))
         fi
@@ -448,4 +482,7 @@ if [[ $traces_leaf -eq 1 ]]; then
 fi
 if [[ $core_leaf -eq 1 ]]; then
     echo "symbol-scan: clean — the leaf without traces defines v1.4.0's public globals less the trace API, plus $LEAF_PUBLIC_ADDED"
+fi
+if [[ $metrics_leaf -eq 1 ]]; then
+    echo "symbol-scan: clean — the leaf with metrics defines the metrics API of its kinds and nothing else"
 fi

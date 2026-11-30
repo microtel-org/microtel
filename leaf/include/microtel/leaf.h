@@ -4,8 +4,9 @@
 
 /**
  * @file leaf.h
- * @brief microtel-leaf: build spans in caller-owned memory and encode them as
- *        an OTLP ExportTraceServiceRequest.
+ * @brief microtel-leaf: build spans and metrics in caller-owned memory and
+ *        encode them as OTLP ExportTraceServiceRequest and
+ *        ExportMetricsServiceRequest payloads.
  *
  * **Experimental in v1.2.** This C API may change in any 1.x minor release; it
  * becomes stable in v2.0. The design is `docs/leaf-concentrator-design.md` §1.
@@ -20,7 +21,9 @@
  * one leaf per execution context.
  *
  * Every string parameter is UTF-8 with an explicit length and is copied into
- * the record buffer, so the caller's pointer need only be valid for the call.
+ * the record buffer (or, for metrics, the series buffer), so the caller's
+ * pointer need only be valid for the call. The one exception is the metrics
+ * instrument table, which is borrowed (microtel_leaf_instrument_desc_t).
  * The leaf does not validate UTF-8; the concentrator rejects a payload that is
  * not valid UTF-8.
  *
@@ -34,9 +37,11 @@
  * on every device produces the same ids everywhere.
  *
  * **Signals are chosen at compile time** (`microtel/leaf_config.h`, included
- * first): traces are on by default. With `MICROTEL_LEAF_TRACES=0` the span and
- * encode functions below are not declared, and a call to one fails to compile
- * with an error naming the switch. Every type keeps its layout in every build.
+ * first): traces are on by default, metrics are off. With `MICROTEL_LEAF_TRACES=0`
+ * the span and encode functions below are not declared, and a call to one
+ * fails to compile with an error naming the switch; the same holds for
+ * `MICROTEL_LEAF_METRICS` and each metric kind. Every type keeps its layout in
+ * every build.
  *
  * Valid C11 (`-std=c11 -pedantic-errors`) and valid C++.
  */
@@ -184,7 +189,9 @@ typedef struct microtel_leaf_config
     uint16_t max_attributes_per_event; /**< [4] */
 
     /** A value that differs on every boot: mixed into ids, and sent as the
-     *  boot identity in boot-relative mode. 0 if unavailable. */
+     *  boot identity: on trace payloads in boot-relative mode, on metrics
+     *  payloads whenever it is non-zero, in every time mode (ICP 0050
+     *  Decision 4). 0 if unavailable. */
     uint32_t boot_id;
 
     /** upb backend only: memory for the encode arena. NULL means the heap.
@@ -212,13 +219,67 @@ typedef enum microtel_leaf_status_code
     MICROTEL_LEAF_STATUS_ERROR = 2
 } microtel_leaf_status_code_t;
 
-/** @brief Leaf-side drop counters since the last successful encode. */
+/**
+ * @brief Leaf-side drop counters. Each signal's successful encode resets that
+ *        signal's counters only, and a failed encode resets none: the trace
+ *        encode the first three, the metrics encode `dropped_measurements`.
+ *
+ * Fields are only ever appended, so a caller built against an older header
+ * still gets the fields it knows (microtel_leaf_get_counters copies at most
+ * the size it is given).
+ */
 typedef struct microtel_leaf_counters
 {
-    uint32_t dropped_spans;      /**< spans refused at start for lack of space */
-    uint32_t dropped_attributes; /**< attributes refused for space or limits */
-    uint32_t dropped_events;     /**< events refused for space or limits */
+    uint32_t dropped_spans;        /**< spans refused at start for lack of space */
+    uint32_t dropped_attributes;   /**< attributes refused for space or limits */
+    uint32_t dropped_events;       /**< events refused for space or limits */
+    uint32_t dropped_measurements; /**< metrics: new series refused, or a bad value */
 } microtel_leaf_counters_t;
+
+/** @brief Metric instrument kinds (docs/leaf-metrics-logs-design.md §2.1). */
+typedef enum microtel_leaf_metric_kind
+{
+    MICROTEL_LEAF_METRIC_KIND_COUNTER = 0,
+    MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER = 1,
+    MICROTEL_LEAF_METRIC_KIND_GAUGE = 2,
+    MICROTEL_LEAF_METRIC_KIND_HISTOGRAM = 3
+} microtel_leaf_metric_kind_t;
+
+/**
+ * @brief One metric instrument.
+ *
+ * **Borrowed, not copied:** the instrument table and everything it points to
+ * (name, unit, bounds) are read for the leaf's lifetime. Declare them
+ * `static const`, in flash.
+ */
+typedef struct microtel_leaf_instrument_desc
+{
+    const char* name; /**< non-empty */
+    size_t name_len;
+    const char* unit; /**< may be NULL, with unit_len 0; sent only when set */
+    size_t unit_len;
+    microtel_leaf_metric_kind_t kind;
+    /** MICROTEL_LEAF_VALUE_INT64, or MICROTEL_LEAF_VALUE_DOUBLE for a gauge. */
+    microtel_leaf_value_type_t value_type;
+    const int64_t* bounds; /**< histogram: strictly ascending explicit bounds */
+    size_t bound_count;    /**< histogram: 1 to 15 */
+} microtel_leaf_instrument_desc_t;
+
+/** @brief An instrument: its index in the instrument table. */
+typedef uint16_t microtel_leaf_instrument_t;
+
+/**
+ * @brief Metrics configuration. Zero-initialise it, then set `struct_size` to
+ *        `sizeof(microtel_leaf_metrics_config_t)`.
+ */
+typedef struct microtel_leaf_metrics_config
+{
+    /** `sizeof(microtel_leaf_metrics_config_t)`. A later minor may append fields. */
+    uint32_t struct_size;
+    const microtel_leaf_instrument_desc_t* instruments; /**< borrowed, 1 to 65535 */
+    size_t instrument_count;
+    uint16_t max_attributes_per_point; /**< 0 selects [4] */
+} microtel_leaf_metrics_config_t;
 
 /** @brief The compiled library's version, packed as MICROTEL_LEAF_VERSION. */
 uint32_t microtel_leaf_version(void);
@@ -383,6 +444,145 @@ size_t microtel_leaf_encoded_size(const microtel_leaf_t* leaf);
 /** @} */
 
 #endif /* MICROTEL_LEAF_TRACES */
+
+/*
+ * Metrics (docs/leaf-metrics-logs-design.md §2). Measurements are aggregated
+ * on the leaf, one series per (instrument, attribute set), in a series table
+ * in a caller-owned buffer that needs no alignment. Every value is cumulative
+ * since the attach: series are never released during a boot, and each payload
+ * carries every series. A record call that fails drops the measurement; the
+ * failures counted in `dropped_measurements` are a new series that does not
+ * fit (MICROTEL_LEAF_ERR_NO_SPACE), too many attributes
+ * (MICROTEL_LEAF_ERR_LIMIT) and a negative counter increment
+ * (MICROTEL_LEAF_ERR_ARG). Other argument errors are not counted.
+ *
+ * **Attributes.** A record call's attributes are an unordered set: `{a=1,
+ * b=2}` and `{b=2, a=1}` are one series. A key given twice keeps its last
+ * value. Keys and string values are copied into the series buffer when they
+ * create a series, so they may be on the caller's stack; a call that updates
+ * an existing series only reads them. Values compare by type and bits, so
+ * 0.0 and -0.0 are two series.
+ */
+#if MICROTEL_LEAF_METRICS
+
+/**
+ * @brief Attaches the metrics signal to an initialised leaf, once.
+ *
+ * Reads the clock once: every point's start time is the attach time. On any
+ * error neither the leaf nor `series_buffer` is touched.
+ *
+ * @param config        copied, except the instrument table, which is borrowed
+ * @param series_buffer the series table, owned by the caller and borrowed
+ *                      until microtel_leaf_free; no alignment needed
+ * @return MICROTEL_LEAF_OK; MICROTEL_LEAF_ERR_ARG for a NULL argument, an
+ *         empty or oversized table, or a descriptor that is invalid or whose
+ *         kind is compiled out; MICROTEL_LEAF_ERR_STATE when the leaf is not
+ *         initialised or metrics are already attached;
+ *         MICROTEL_LEAF_ERR_NO_SPACE when the buffer cannot hold the table's
+ *         header
+ */
+microtel_leaf_status_t microtel_leaf_metrics_attach(microtel_leaf_t* leaf,
+                                                    const microtel_leaf_metrics_config_t* config,
+                                                    void* series_buffer,
+                                                    size_t series_buffer_size);
+
+#if MICROTEL_LEAF_METRIC_COUNTER
+/** @brief Adds `increment` (>= 0) to a counter's series for `attrs`. */
+microtel_leaf_status_t microtel_leaf_counter_add(microtel_leaf_t* leaf,
+                                                 microtel_leaf_instrument_t inst,
+                                                 int64_t increment,
+                                                 const microtel_leaf_kv_t* attrs,
+                                                 size_t attr_count);
+#else
+#define microtel_leaf_counter_add(...)                                                             \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1)
+#endif
+
+#if MICROTEL_LEAF_METRIC_UPDOWN_COUNTER
+/** @brief Adds `delta`, of either sign, to an up-down counter's series. */
+microtel_leaf_status_t microtel_leaf_updown_counter_add(microtel_leaf_t* leaf,
+                                                        microtel_leaf_instrument_t inst,
+                                                        int64_t delta,
+                                                        const microtel_leaf_kv_t* attrs,
+                                                        size_t attr_count);
+#else
+#define microtel_leaf_updown_counter_add(...)                                                      \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1)
+#endif
+
+#if MICROTEL_LEAF_METRIC_GAUGE
+/** @brief Sets an INT64 gauge's series to `value`; the last value set is sent. */
+microtel_leaf_status_t microtel_leaf_gauge_set_i64(microtel_leaf_t* leaf,
+                                                   microtel_leaf_instrument_t inst,
+                                                   int64_t value,
+                                                   const microtel_leaf_kv_t* attrs,
+                                                   size_t attr_count);
+
+/** @brief Sets a DOUBLE gauge's series to `value`; the last value set is sent. */
+microtel_leaf_status_t microtel_leaf_gauge_set_f64(microtel_leaf_t* leaf,
+                                                   microtel_leaf_instrument_t inst,
+                                                   double value,
+                                                   const microtel_leaf_kv_t* attrs,
+                                                   size_t attr_count);
+#else
+#define microtel_leaf_gauge_set_i64(...)                                                           \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
+#define microtel_leaf_gauge_set_f64(...)                                                           \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
+#endif
+
+/**
+ * @brief Encodes every series into one ExportMetricsServiceRequest in `out`.
+ *
+ * One Metric per instrument with at least one series, in table order, its
+ * points in series-creation order; counters and up-down counters as
+ * cumulative Sums, gauges as Gauges. Series are not released. On
+ * MICROTEL_LEAF_OK the sequence number advances and `dropped_measurements`
+ * resets; on MICROTEL_LEAF_ERR_BUFFER_SMALL nothing changes and `*written` is
+ * the size needed.
+ *
+ * @return as microtel_leaf_encode, and MICROTEL_LEAF_ERR_STATE when metrics
+ *         are not attached
+ */
+microtel_leaf_status_t microtel_leaf_metrics_encode(microtel_leaf_t* leaf,
+                                                    uint8_t* out,
+                                                    size_t out_size,
+                                                    size_t* written);
+
+/** @brief Streaming form of microtel_leaf_metrics_encode, as microtel_leaf_encode_to. */
+microtel_leaf_status_t microtel_leaf_metrics_encode_to(microtel_leaf_t* leaf,
+                                                       int (*write)(void* ctx,
+                                                                    const uint8_t* bytes,
+                                                                    size_t len),
+                                                       void* write_ctx,
+                                                       size_t* written);
+
+/** @brief Upper bound on the next metrics encode's size. 0 on error or when
+ *         metrics are not attached. */
+size_t microtel_leaf_metrics_encoded_size(const microtel_leaf_t* leaf);
+
+#else /* !MICROTEL_LEAF_METRICS */
+
+/** @name Metrics functions with metrics compiled out
+ *  As for traces: each call is an undeclared identifier naming the switch.
+ *  @{ */
+#define microtel_leaf_metrics_attach(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)
+#define microtel_leaf_counter_add(...)                                                             \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1)
+#define microtel_leaf_updown_counter_add(...)                                                      \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1)
+#define microtel_leaf_gauge_set_i64(...)                                                           \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
+#define microtel_leaf_gauge_set_f64(...)                                                           \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
+#define microtel_leaf_metrics_encode(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)
+#define microtel_leaf_metrics_encode_to(...)                                                       \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)
+#define microtel_leaf_metrics_encoded_size(...)                                                    \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)
+/** @} */
+
+#endif /* MICROTEL_LEAF_METRICS */
 
 #ifdef __cplusplus
 }

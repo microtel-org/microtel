@@ -29,30 +29,56 @@ With --gate=<bytes> (the trace-only Cortex-M0+ wire budget,
 docs/leaf-metrics-logs-design.md §5, which leaf-footprint.sh passes), any entry
 point deeper than the gate exits 1 after the table.
 
-Usage: leaf-stack.py <build-dir> <upb|wire> [label] [--gate=<bytes>]
+--profile=<traces|metrics> (traces by default) names the signals the leaf was
+built with, and so its public entry points and its deepest message nesting.
+
+Usage: leaf-stack.py <build-dir> <upb|wire> [label] [--gate=<bytes>] [--profile=<profile>]
 """
 
 import os
 import re
 import sys
 
-ENTRY_POINTS = (
+CORE_ENTRY_POINTS = (
     "microtel_leaf_init",
-    "microtel_leaf_span_start",
-    "microtel_leaf_span_start_remote",
-    "microtel_leaf_span_set_attribute",
-    "microtel_leaf_span_add_event",
-    "microtel_leaf_span_set_status",
-    "microtel_leaf_span_end",
     "microtel_leaf_clock_sync",
-    "microtel_leaf_encode",
-    "microtel_leaf_encode_to",
-    "microtel_leaf_encoded_size",
 )
 
-# The deepest OTLP nesting the leaf emits: Request > ResourceSpans > ScopeSpans
-# > Span > Event > KeyValue > AnyValue.
-MESSAGE_DEPTH = 7
+# Each profile's entry points beyond the core's, and the deepest OTLP nesting
+# its payload has:
+#   traces:  Request > ResourceSpans > ScopeSpans > Span > Event > KeyValue >
+#            AnyValue (7)
+#   metrics: Request > ResourceMetrics > ScopeMetrics > Metric > Sum >
+#            NumberDataPoint > KeyValue > AnyValue (8)
+PROFILES = {
+    "traces": (
+        (
+            "microtel_leaf_span_start",
+            "microtel_leaf_span_start_remote",
+            "microtel_leaf_span_set_attribute",
+            "microtel_leaf_span_add_event",
+            "microtel_leaf_span_set_status",
+            "microtel_leaf_span_end",
+            "microtel_leaf_encode",
+            "microtel_leaf_encode_to",
+            "microtel_leaf_encoded_size",
+        ),
+        7,
+    ),
+    "metrics": (
+        (
+            "microtel_leaf_metrics_attach",
+            "microtel_leaf_counter_add",
+            "microtel_leaf_updown_counter_add",
+            "microtel_leaf_gauge_set_i64",
+            "microtel_leaf_gauge_set_f64",
+            "microtel_leaf_metrics_encode",
+            "microtel_leaf_metrics_encode_to",
+            "microtel_leaf_metrics_encoded_size",
+        ),
+        8,
+    ),
+}
 
 USER = "user"  # an application callback: not counted
 
@@ -75,11 +101,11 @@ INDIRECT = {
 # Declared recursion: the functions allowed to re-enter themselves, and how
 # often. Every other cycle in the call graph fails the run.
 #
-# upb's encoder enters encode_message once per nested message, and nothing else
-# in the leaf recurses. The wire backend declares nothing: any cycle there
-# fails the run.
+# upb's encoder enters encode_message once per nested message (the profile's
+# depth, filled in by main), and nothing else in the leaf recurses. The wire
+# backend declares nothing: any cycle there fails the run.
 RECURSION = {
-    "upb": {"encode_message": MESSAGE_DEPTH},
+    "upb": {"encode_message": 0},
     "wire": {},
 }
 
@@ -136,9 +162,9 @@ class Walker:
     the path.
     """
 
-    def __init__(self, graph, backend):
+    def __init__(self, graph, backend, message_depth):
         self.graph = graph
-        self.recursion = RECURSION[backend]
+        self.recursion = {name: message_depth for name in RECURSION[backend]}
         self.external = set()
         self.unknown = set()
         self.cycles = set()
@@ -214,13 +240,16 @@ def load_graph(build_dir):
 
 def main(argv):
     gate = None
+    profile = "traces"
     args = []
     for arg in argv[1:]:
         if arg.startswith("--gate="):
             gate = int(arg.split("=", 1)[1])
+        elif arg.startswith("--profile="):
+            profile = arg.split("=", 1)[1]
         else:
             args.append(arg)
-    if len(args) < 2 or args[1] not in RECURSION:
+    if len(args) < 2 or args[1] not in RECURSION or profile not in PROFILES:
         print(__doc__, file=sys.stderr)
         return 2
     build_dir, backend = args[0], args[1]
@@ -231,9 +260,10 @@ def main(argv):
               file=sys.stderr)
         return 2
 
-    walker = Walker(graph, backend)
+    entry_points, message_depth = PROFILES[profile]
+    walker = Walker(graph, backend, message_depth)
     rows = []
-    for entry in ENTRY_POINTS:
+    for entry in CORE_ENTRY_POINTS + entry_points:
         if entry not in graph.frame:
             print(f"leaf-stack: {entry} not found in the call graph", file=sys.stderr)
             return 1

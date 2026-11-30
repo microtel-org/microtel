@@ -6,10 +6,17 @@
  * size_probe.c: the smallest useful leaf firmware, for footprint measurement
  * (docs/leaf-concentrator-design.md §7.6, ICP 0031 gate 4).
  *
- * It initialises a leaf in static memory, builds one span with one attribute,
- * and streams the payload to a sink. The CI job `leaf-footprint` links it with
- * each backend for Cortex-M0+, Cortex-M4 and aarch64 Linux with --gc-sections,
- * so only the code a trace-only firmware needs is counted.
+ * It initialises a leaf in static memory and, per signal it is built with
+ * (docs/leaf-metrics-logs-design.md §5, "Each profile's probe"):
+ *
+ *   - traces: builds one span with one attribute and streams the payload;
+ *   - metrics: attaches three instruments (a counter, an up-down counter and
+ *     a gauge), records one series each with one attribute, and streams the
+ *     payload.
+ *
+ * The CI job `leaf-footprint` links it with each backend for Cortex-M0+,
+ * Cortex-M4 and aarch64 Linux with --gc-sections, so only the code such a
+ * firmware needs is counted.
  *
  * It is not a program anyone runs: the "clock", the "random source" and the
  * "link" are stand-ins that keep the compiler from discarding the work. The
@@ -21,9 +28,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The record buffer this trace needs: the Resource, the scope and one span
- * with one attribute take a little over 192 bytes. */
+/* The record buffer: with traces, the Resource, the scope and one span with
+ * one attribute take a little over 192 bytes; without, it holds the Resource
+ * and scope alone. */
+#if MICROTEL_LEAF_TRACES
 #define PROBE_RECORD_BUFFER_BYTES 256u
+#else
+#define PROBE_RECORD_BUFFER_BYTES 48u
+#endif
+
+/* The series buffer the three series need: a header of at most 32 bytes and,
+ * per series, 16 bytes and the packed attribute (24 plus its key): at most
+ * 188 bytes. */
+#define PROBE_SERIES_BUFFER_BYTES 208u
 
 /* upb only (build with -DPROBE_WITH_SCRATCH): the encode arena for the same
  * payload, which needs a little over 1.25 KiB on a 64-bit target. wire
@@ -41,11 +58,16 @@
 
 static microtel_leaf_t g_leaf;
 static uint8_t g_records[PROBE_RECORD_BUFFER_BYTES];
+#if MICROTEL_LEAF_METRICS
+static uint8_t g_series[PROBE_SERIES_BUFFER_BYTES];
+#endif
 #ifdef PROBE_WITH_SCRATCH
 static uint64_t g_scratch[PROBE_SCRATCH_BYTES / sizeof(uint64_t)];
 #endif
 static uint64_t g_ticks;
+#if MICROTEL_LEAF_TRACES
 static uint32_t g_rng = PROBE_SEED;
+#endif
 
 /* Stands in for a peripheral data register. */
 volatile uint8_t g_link_register;
@@ -85,6 +107,7 @@ static uint64_t probe_now_ns(void* ctx)
     return g_ticks;
 }
 
+#if MICROTEL_LEAF_TRACES
 static void probe_random(void* ctx, uint8_t* out, size_t len)
 {
     size_t i;
@@ -97,6 +120,7 @@ static void probe_random(void* ctx, uint8_t* out, size_t len)
         out[i] = (uint8_t)g_rng;
     }
 }
+#endif
 
 static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
 {
@@ -109,16 +133,97 @@ static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
     return 0;
 }
 
+static const char kKey[] = "sensor.value";
+
+#if MICROTEL_LEAF_TRACES
+/* One span with one attribute, streamed. */
+static microtel_leaf_status_t probe_traces(const microtel_leaf_kv_t* attr)
+{
+    static const char kSpan[] = "sample";
+    microtel_leaf_span_t span = 0;
+    size_t written = 0;
+    microtel_leaf_status_t st = microtel_leaf_span_start(
+        &g_leaf, &span, kSpan, sizeof(kSpan) - 1u, MICROTEL_LEAF_SPAN_KIND_INTERNAL, NULL);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_span_set_attribute(&g_leaf, span, attr);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_span_end(&g_leaf, span);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_encode_to(&g_leaf, probe_write, NULL, &written);
+    }
+    return st;
+}
+#endif
+
+#if MICROTEL_LEAF_METRICS
+/* The instrument table, borrowed: in flash, as firmware declares it. */
+static const microtel_leaf_instrument_desc_t kInstruments[] = {
+    {"requests",
+     8u,
+     "1",
+     1u,
+     MICROTEL_LEAF_METRIC_KIND_COUNTER,
+     MICROTEL_LEAF_VALUE_INT64,
+     NULL,
+     0u},
+    {"queue.depth",
+     11u,
+     NULL,
+     0u,
+     MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER,
+     MICROTEL_LEAF_VALUE_INT64,
+     NULL,
+     0u},
+    {"temperature",
+     11u,
+     "Cel",
+     3u,
+     MICROTEL_LEAF_METRIC_KIND_GAUGE,
+     MICROTEL_LEAF_VALUE_DOUBLE,
+     NULL,
+     0u}};
+
+/* One series of each kind with one attribute, streamed. */
+static microtel_leaf_status_t probe_metrics(const microtel_leaf_kv_t* attr)
+{
+    microtel_leaf_metrics_config_t config = {0};
+    size_t written = 0;
+    microtel_leaf_status_t st;
+    config.struct_size = (uint32_t)sizeof(config);
+    config.instruments = kInstruments;
+    config.instrument_count = sizeof(kInstruments) / sizeof(kInstruments[0]);
+    st = microtel_leaf_metrics_attach(&g_leaf, &config, g_series, sizeof(g_series));
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_counter_add(&g_leaf, 0u, 1, attr, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_updown_counter_add(&g_leaf, 1u, -1, attr, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_gauge_set_f64(&g_leaf, 2u, 21.5, attr, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_metrics_encode_to(&g_leaf, probe_write, NULL, &written);
+    }
+    return st;
+}
+#endif
+
 int main(void)
 {
     static const char kService[] = "probe";
-    static const char kSpan[] = "sample";
-    static const char kKey[] = "sensor.value";
     microtel_leaf_kv_t resource;
     microtel_leaf_kv_t attr;
     microtel_leaf_config_t config;
-    microtel_leaf_span_t span = 0;
-    size_t written = 0;
     microtel_leaf_status_t st;
 
     resource.key = "service.name";
@@ -131,7 +236,9 @@ int main(void)
     config.struct_size = (uint32_t)sizeof(config);
     config.time_mode = MICROTEL_LEAF_TIME_CONCENTRATOR_STAMPED;
     config.now_ns = probe_now_ns;
+#if MICROTEL_LEAF_TRACES
     config.random_bytes = probe_random;
+#endif
     config.resource = &resource;
     config.resource_count = 1u;
 #ifdef PROBE_WITH_SCRATCH
@@ -139,28 +246,24 @@ int main(void)
     config.scratch_size = sizeof(g_scratch);
 #endif
 
+    attr.key = kKey;
+    attr.key_len = sizeof(kKey) - 1u;
+    attr.type = MICROTEL_LEAF_VALUE_INT64;
+    attr.value.i = 42;
+
     st = microtel_leaf_init(&g_leaf, sizeof(g_leaf), &config, g_records, sizeof(g_records));
+#if MICROTEL_LEAF_TRACES
     if (st == MICROTEL_LEAF_OK)
     {
-        st = microtel_leaf_span_start(
-            &g_leaf, &span, kSpan, sizeof(kSpan) - 1u, MICROTEL_LEAF_SPAN_KIND_INTERNAL, NULL);
+        st = probe_traces(&attr);
     }
+#endif
+#if MICROTEL_LEAF_METRICS
     if (st == MICROTEL_LEAF_OK)
     {
-        attr.key = kKey;
-        attr.key_len = sizeof(kKey) - 1u;
-        attr.type = MICROTEL_LEAF_VALUE_INT64;
-        attr.value.i = 42;
-        st = microtel_leaf_span_set_attribute(&g_leaf, span, &attr);
+        st = probe_metrics(&attr);
     }
-    if (st == MICROTEL_LEAF_OK)
-    {
-        st = microtel_leaf_span_end(&g_leaf, span);
-    }
-    if (st == MICROTEL_LEAF_OK)
-    {
-        st = microtel_leaf_encode_to(&g_leaf, probe_write, NULL, &written);
-    }
+#endif
     microtel_leaf_free(&g_leaf);
     return st == MICROTEL_LEAF_OK ? 0 : 1;
 }
