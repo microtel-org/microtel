@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The microtel Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The leaf's covering compile matrix (docs/leaf-metrics-logs-design.md §6, ICP
+# 0049 Decision 3; CI job `leaf-config-matrix`). Compile-only checks of the
+# signal and metric-kind switches of include/microtel/leaf_config.h, with the
+# host C compiler and no CMake for the leaf itself, the way a firmware build
+# compiles it:
+#
+#   1. The matrix: 8 configurations x 2 backends (wire, upb) = 16 builds. Each
+#      compiles every leaf/src/leaf_*.c and the backend's backend_<b>*.c with
+#      -std=c11 -pedantic-errors -Werror, links them with
+#      tests/leaf/config/leaf_config_probe.c (which calls every enabled
+#      function) using --gc-sections, and runs the probe.
+#   2. Without traces, nothing of traces is linked: no symbol defined by
+#      leaf_trace.c, leaf_arena.c or backend_<b>_trace.c in the traces-on
+#      build is in the probe, and with upb no trace mini-table.
+#   3. Negative compile tests: each must fail, and its output must name the
+#      fix (the expected text below).
+#
+# Usage:  ci/scripts/leaf-config-matrix.sh [work-dir]   (default build-leaf-config-matrix)
+#
+# Needs a C11 compiler ($CC, default cc) and binutils' nm, and for the upb
+# builds CMake and Ninja, to build the vendored upb archives once.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK_DIR="$(mkdir -p "${1:-build-leaf-config-matrix}" && cd "${1:-build-leaf-config-matrix}" && pwd)"
+CC="${CC:-cc}"
+NM="${NM:-nm}"
+
+for tool in "$CC" "$NM"; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "leaf-config-matrix: $tool not found on PATH" >&2
+        exit 2
+    fi
+done
+
+CFLAGS=(-std=c11 -pedantic-errors -Wall -Wextra -Wvla -Werror -Os
+    -ffunction-sections -fdata-sections
+    -I "${REPO_ROOT}/leaf/include" -I "${REPO_ROOT}/leaf/src")
+UPB_CFLAGS=(-include "${REPO_ROOT}/third_party/upb/microtel_upb_rename.h"
+    -I "${REPO_ROOT}/gen" -I "${REPO_ROOT}/third_party/upb" -I "${REPO_ROOT}/third_party/utf8_range")
+
+# The design's eight configurations: traces, metric kinds, logs.
+readonly OFF="MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=0 MICROTEL_LEAF_LOGS=0"
+CONFIGS=(
+    "1:traces:MICROTEL_LEAF_TRACES=1"
+    "2:metrics-default:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1"
+    "3:metrics-all:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
+    "4:counter:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0"
+    "5:histogram:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
+    "6:logs:MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_LOGS=1"
+    "7:traces-metrics-logs:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_LOGS=1"
+    "8:all:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1 MICROTEL_LEAF_LOGS=1"
+)
+
+# The files that hold traces: none of what they define may reach a probe
+# built without traces.
+TRACE_OBJECTS=(leaf_trace leaf_arena)
+
+defines_of() {
+    local word
+    for word in $1; do
+        printf -- '-D%s\n' "$word"
+    done
+}
+
+sources_of() {
+    local backend="$1"
+    find "${REPO_ROOT}/leaf/src" -maxdepth 1 \( -name 'leaf_*.c' -o -name "backend_${backend}*.c" \) |
+        sort
+}
+
+# upb: the vendored runtime, utf8_range and the generated mini-tables, built
+# once with the leaf's own CMake (they are not leaf sources).
+UPB_LIBS=()
+build_upb_archives() {
+    local dir="${WORK_DIR}/upb"
+    CC="$CC" cmake -S "${REPO_ROOT}/leaf" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+        -DMICROTEL_LEAF_ENCODER=upb >/dev/null
+    cmake --build "$dir" --target microtel_upb_gen microtel_upb_runtime microtel_utf8_range >/dev/null
+    UPB_LIBS=(-Wl,--start-group
+        "$(find "$dir" -name libmicrotel_upb_gen.a | head -1)"
+        "$(find "$dir" -name libmicrotel_upb_runtime.a | head -1)"
+        "$(find "$dir" -name libmicrotel_utf8_range.a | head -1)"
+        -Wl,--end-group)
+}
+
+# compile_and_link <dir> <backend> <switches>: the leaf and the probe, linked.
+compile_and_link() {
+    local dir="$1" backend="$2" switches="$3"
+    local -a defines objects extra
+    local src obj
+    mapfile -t defines < <(defines_of "$switches")
+    defines+=("-DMICROTEL_LEAF_BACKEND_ENCODE=microtel_leaf_internal_encode_${backend}")
+    mkdir -p "$dir"
+    objects=()
+    while read -r src; do
+        extra=()
+        if [[ "$(basename "$src")" == backend_upb* ]]; then
+            extra=("${UPB_CFLAGS[@]}")
+        fi
+        obj="${dir}/$(basename "${src%.c}").o"
+        "$CC" "${CFLAGS[@]}" "${extra[@]}" "${defines[@]}" -c "$src" -o "$obj"
+        objects+=("$obj")
+    done < <(sources_of "$backend")
+    "$CC" "${CFLAGS[@]}" "${defines[@]}" -c "${REPO_ROOT}/tests/leaf/config/leaf_config_probe.c" \
+        -o "${dir}/probe.o"
+    extra=()
+    if [[ "$backend" == upb ]]; then
+        extra=("${UPB_LIBS[@]}")
+    fi
+    "$CC" "${dir}/probe.o" "${objects[@]}" "${extra[@]}" -Wl,--gc-sections -o "${dir}/probe"
+}
+
+# Symbols the traces-on build's trace objects define and no other leaf object
+# does: what a build without traces must not link.
+trace_symbols() {
+    local dir="$1" backend="$2"
+    local obj
+    {
+        for obj in "${TRACE_OBJECTS[@]}" "backend_${backend}_trace"; do
+            "$NM" --defined-only "${dir}/${obj}.o" | awk '{print $3}'
+        done
+    } | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | sort -u >"${dir}/trace-symbols"
+    for obj in "$dir"/*.o; do
+        case "$(basename "$obj" .o)" in
+            leaf_trace | leaf_arena | "backend_${backend}_trace" | probe) continue ;;
+        esac
+        "$NM" --defined-only "$obj" | awk '{print $3}'
+    done | sort -u >"${dir}/other-symbols"
+    comm -23 "${dir}/trace-symbols" "${dir}/other-symbols"
+}
+
+failures=0
+builds=0
+fail() {
+    echo "leaf-config-matrix: FAIL: $*" >&2
+    failures=$((failures + 1))
+}
+
+echo "leaf-config-matrix: $($CC --version | head -1)"
+build_upb_archives
+
+echo
+echo "| # | configuration | backend | probe |"
+echo "|---|---|---|---|"
+for backend in wire upb; do
+    for entry in "${CONFIGS[@]}"; do
+        IFS=: read -r number name switches <<<"$entry"
+        dir="${WORK_DIR}/${backend}/${number}-${name}"
+        mkdir -p "$dir"
+        builds=$((builds + 1))
+        if ! compile_and_link "$dir" "$backend" "$switches" 2>"${dir}.log"; then
+            fail "configuration $number ($name, $backend) did not build:"
+            cat "${dir}.log" >&2
+            continue
+        fi
+        if ! out="$("${dir}/probe")"; then
+            fail "configuration $number ($name, $backend): the probe failed"
+            continue
+        fi
+        echo "| $number | $name | $backend | ${out#leaf-config-probe: } |"
+    done
+done
+
+# 2. Nothing of traces in a probe built without them.
+echo
+for backend in wire upb; do
+    mapfile -t forbidden < <(trace_symbols "${WORK_DIR}/${backend}/1-traces" "$backend")
+    if [[ ${#forbidden[@]} -eq 0 ]]; then
+        fail "no trace symbols found in the $backend traces build: the check would pass vacuously"
+        continue
+    fi
+    for entry in "${CONFIGS[@]}"; do
+        IFS=: read -r number name switches <<<"$entry"
+        if [[ "$switches" != *MICROTEL_LEAF_TRACES=0* ]]; then
+            continue
+        fi
+        probe="${WORK_DIR}/${backend}/${number}-${name}/probe"
+        [[ -x "$probe" ]] || continue
+        if ! "$NM" "$probe" | awk '{print $NF}' | grep -qx microtel_leaf_init; then
+            fail "configuration $number ($name, $backend): the probe does not link the core"
+        fi
+        hits="$("$NM" "$probe" | awk '{print $NF}' | grep -Fx -f <(printf '%s\n' "${forbidden[@]}") || true)"
+        hits+="$("$NM" "$probe" | awk '{print $NF}' | grep -E 'trace_v1|trace__v1|TraceService' || true)"
+        if [[ -n "$hits" ]]; then
+            fail "configuration $number ($name, $backend) links trace code:"
+            echo "$hits" | sed 's/^/    /' >&2
+        fi
+    done
+    echo "leaf-config-matrix: $backend: no probe without traces links any of the ${#forbidden[@]} trace symbols"
+done
+
+# 3. Negative compile tests: <name>|<switches>|<extra define>|<expected text>.
+NEGATIVE=(
+    "no signal|${OFF}||microtel-leaf: no signal selected: set MICROTEL_LEAF_TRACES, MICROTEL_LEAF_METRICS or MICROTEL_LEAF_LOGS to 1"
+    "histogram without metrics|MICROTEL_LEAF_METRIC_HISTOGRAM=1||microtel-leaf: MICROTEL_LEAF_METRIC_HISTOGRAM is 1 but MICROTEL_LEAF_METRICS is 0: set MICROTEL_LEAF_METRICS to 1"
+    "metrics with every kind off|MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0 MICROTEL_LEAF_METRIC_HISTOGRAM=0||microtel-leaf: MICROTEL_LEAF_METRICS is 1 but every metric kind is 0"
+    "switch set to 2|MICROTEL_LEAF_TRACES=2||microtel-leaf: MICROTEL_LEAF_TRACES must be 0 or 1"
+    "call to a disabled trace function|MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1|LEAF_CONFIG_PROBE_CALL_TRACES|microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1"
+)
+echo
+echo "| negative test | fails with |"
+echo "|---|---|"
+for entry in "${NEGATIVE[@]}"; do
+    IFS='|' read -r name switches extra expected <<<"$entry"
+    mapfile -t defines < <(defines_of "$switches")
+    if [[ -n "$extra" ]]; then
+        defines+=("-D${extra}")
+    fi
+    log="${WORK_DIR}/negative-${name// /-}.log"
+    if "$CC" "${CFLAGS[@]}" "${defines[@]}" -c "${REPO_ROOT}/tests/leaf/config/leaf_config_probe.c" \
+        -o "${WORK_DIR}/negative.o" >"$log" 2>&1; then
+        fail "negative test '$name' compiled"
+        continue
+    fi
+    if ! grep -qF "$expected" "$log"; then
+        fail "negative test '$name' failed without '$expected':"
+        sed 's/^/    /' "$log" >&2
+        continue
+    fi
+    if [[ "$name" == call* ]] && ! grep -q 'undeclared' "$log"; then
+        fail "negative test '$name' did not fail as an undeclared identifier:"
+        sed 's/^/    /' "$log" >&2
+        continue
+    fi
+    echo "| $name | \`$expected\` |"
+done
+
+if [[ $failures -ne 0 ]]; then
+    echo >&2
+    echo "leaf-config-matrix: $failures check(s) failed" >&2
+    exit 1
+fi
+echo
+echo "leaf-config-matrix: clean: $builds builds, every probe passed, no trace code without traces," \
+    "${#NEGATIVE[@]} negative tests failed as expected"

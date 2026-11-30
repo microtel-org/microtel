@@ -1,0 +1,21 @@
+# The public globals of v1.4.0's trace-only leaf (docs/leaf-metrics-logs-
+# design.md §6, "Trace-only invariance"): every global that libmicrotel_leaf.a
+# defined at the v1.4.0 tag, starting with microtel_leaf_ and not with
+# microtel_leaf_internal_, the same in the default wire build and the upb
+# build. ci/scripts/symbol-scan.sh checks that a leaf built with traces
+# defines exactly these, plus microtel_leaf_features (#565). Do not edit this
+# list to make that check pass: the trace-only leaf's API does not change.
+microtel_leaf_clock_sync
+microtel_leaf_encode
+microtel_leaf_encoded_size
+microtel_leaf_encode_to
+microtel_leaf_free
+microtel_leaf_get_counters
+microtel_leaf_init
+microtel_leaf_span_add_event
+microtel_leaf_span_end
+microtel_leaf_span_set_attribute
+microtel_leaf_span_set_status
+microtel_leaf_span_start
+microtel_leaf_span_start_remote
+microtel_leaf_version

@@ -1,0 +1,157 @@
+/* Copyright (c) 2026 The microtel Authors.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * The probe of ci/scripts/leaf-config-matrix.sh (docs/leaf-metrics-logs-
+ * design.md §6, "A covering compile matrix"): built with the same switches as
+ * the leaf it links, it calls every function those switches enable and
+ * exits non-zero if one fails. The core is always called, with no random
+ * source when traces are off; the trace API only with traces on.
+ *
+ * LEAF_CONFIG_PROBE_CALL_TRACES calls the trace API whatever the switches,
+ * for the negative test that a call to a disabled function does not compile.
+ */
+
+#include "microtel/leaf.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define PROBE_RECORD_BYTES 1024u
+#define PROBE_OUT_BYTES 1024u
+#define PROBE_CLOCK_STEP 1000u
+#define PROBE_RANDOM_BYTE 0x5au
+
+#if MICROTEL_LEAF_TRACES || defined(LEAF_CONFIG_PROBE_CALL_TRACES)
+#define PROBE_TRACES 1
+#else
+#define PROBE_TRACES 0
+#endif
+
+static microtel_leaf_t g_leaf;
+static uint8_t g_records[PROBE_RECORD_BYTES];
+static int g_failures;
+
+static void check(int ok, const char* what)
+{
+    if (!ok)
+    {
+        (void)fprintf(stderr, "leaf-config-probe: %s failed\n", what);
+        ++g_failures;
+    }
+}
+
+static uint64_t probe_now(void* ctx)
+{
+    uint64_t* t = (uint64_t*)ctx;
+    *t += PROBE_CLOCK_STEP;
+    return *t;
+}
+
+#if PROBE_TRACES
+static void probe_random(void* ctx, uint8_t* out, size_t len)
+{
+    (void)ctx;
+    memset(out, PROBE_RANDOM_BYTE, len);
+}
+
+static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
+{
+    (void)bytes;
+    *(size_t*)ctx += len;
+    return 0;
+}
+
+/* Every trace function, once. */
+static void call_traces(void)
+{
+    static const uint8_t trace_id[16] = {1u};
+    static const uint8_t parent_id[8] = {2u};
+    static uint8_t out[PROBE_OUT_BYTES];
+    microtel_leaf_kv_t attr;
+    microtel_leaf_span_t root = 0;
+    microtel_leaf_span_t remote = 0;
+    size_t written = 0;
+    size_t streamed = 0;
+    memset(&attr, 0, sizeof(attr));
+    attr.key = "k";
+    attr.key_len = 1u;
+    attr.type = MICROTEL_LEAF_VALUE_INT64;
+    attr.value.i = 1;
+    check(microtel_leaf_span_start(
+              &g_leaf, &root, "root", 4u, MICROTEL_LEAF_SPAN_KIND_INTERNAL, NULL) ==
+              MICROTEL_LEAF_OK,
+          "span_start");
+    check(
+        microtel_leaf_span_start_remote(
+            &g_leaf, &remote, "remote", 6u, MICROTEL_LEAF_SPAN_KIND_SERVER, trace_id, parent_id) ==
+            MICROTEL_LEAF_OK,
+        "span_start_remote");
+    check(microtel_leaf_span_set_attribute(&g_leaf, root, &attr) == MICROTEL_LEAF_OK,
+          "span_set_attribute");
+    check(microtel_leaf_span_add_event(&g_leaf, root, "ev", 2u, &attr, 1u) == MICROTEL_LEAF_OK,
+          "span_add_event");
+    check(microtel_leaf_span_set_status(&g_leaf, root, MICROTEL_LEAF_STATUS_ERROR, "e", 1u) ==
+              MICROTEL_LEAF_OK,
+          "span_set_status");
+    check(microtel_leaf_span_end(&g_leaf, root) == MICROTEL_LEAF_OK, "span_end");
+    check(microtel_leaf_encoded_size(&g_leaf) > 0u, "encoded_size");
+    check(microtel_leaf_encode(&g_leaf, out, sizeof(out), &written) == MICROTEL_LEAF_OK &&
+              written > 0u,
+          "encode");
+    check(microtel_leaf_span_end(&g_leaf, remote) == MICROTEL_LEAF_OK, "span_end remote");
+    check(microtel_leaf_encode_to(&g_leaf, &probe_write, &streamed, &written) == MICROTEL_LEAF_OK &&
+              streamed == written,
+          "encode_to");
+}
+#endif
+
+int main(void)
+{
+    static const char scope[] = "leaf-config-probe";
+    uint64_t clock = 0;
+    microtel_leaf_config_t config;
+    microtel_leaf_counters_t counters;
+    microtel_leaf_kv_t resource;
+    memset(&config, 0, sizeof(config));
+    memset(&resource, 0, sizeof(resource));
+    resource.key = "device.id";
+    resource.key_len = 9u;
+    resource.type = MICROTEL_LEAF_VALUE_STRING;
+    resource.value.s.ptr = "probe-1";
+    resource.value.s.len = 7u;
+    config.struct_size = sizeof(config);
+    config.time_mode = MICROTEL_LEAF_TIME_SYNC_RELATIVE;
+    config.now_ns = &probe_now;
+    config.clock_ctx = &clock;
+#if PROBE_TRACES
+    config.random_bytes = &probe_random;
+#endif
+    config.resource = &resource;
+    config.resource_count = 1u;
+    config.scope_name = scope;
+    config.scope_name_len = sizeof(scope) - 1u;
+
+    check(microtel_leaf_features() == MICROTEL_LEAF_FEATURES, "features");
+    check(microtel_leaf_version() == MICROTEL_LEAF_VERSION, "version");
+    check(microtel_leaf_init(&g_leaf, sizeof(g_leaf), &config, g_records, sizeof(g_records)) ==
+              MICROTEL_LEAF_OK,
+          "init");
+    check(microtel_leaf_clock_sync(&g_leaf, 1u, PROBE_CLOCK_STEP) == MICROTEL_LEAF_OK,
+          "clock_sync");
+#if PROBE_TRACES
+    call_traces();
+#endif
+    microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
+    check(counters.dropped_spans == 0u, "get_counters");
+    microtel_leaf_free(&g_leaf);
+    check(microtel_leaf_clock_sync(&g_leaf, 1u, PROBE_CLOCK_STEP) == MICROTEL_LEAF_ERR_STATE,
+          "free");
+    if (g_failures == 0)
+    {
+        (void)printf("leaf-config-probe: ok, features 0x%x\n", (unsigned)microtel_leaf_features());
+    }
+    return g_failures == 0 ? 0 : 1;
+}
