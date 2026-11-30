@@ -35,7 +35,11 @@
 #else
 #define PROBE_TRACES 0
 #endif
-#if MICROTEL_LEAF_METRICS || defined(LEAF_CONFIG_PROBE_CALL_METRICS)
+/* A call to a kind function reaches it through call_metrics, so asking for
+ * one asks for the metrics calls too. */
+#if MICROTEL_LEAF_METRICS || defined(LEAF_CONFIG_PROBE_CALL_METRICS) ||                            \
+    defined(LEAF_CONFIG_PROBE_CALL_COUNTER) || defined(LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER) ||   \
+    defined(LEAF_CONFIG_PROBE_CALL_GAUGE)
 #define PROBE_METRICS 1
 #else
 #define PROBE_METRICS 0

@@ -21,7 +21,7 @@
 # used (stack painting). Those lines go to stdout and, in CI, the job summary.
 #
 # Usage:  ci/scripts/leaf-target.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64|i686>
-#                                   [work-dir]
+#                                   [work-dir]   (default build-target-<target>-<profile>)
 #
 # --profile is which signals the leaf is built with (docs/leaf-metrics-logs-
 # design.md §6): traces (the default) or metrics (the counter, up-down counter
@@ -66,7 +66,8 @@ if [[ "$PROFILE" != traces ]]; then
     GTEST=OFF
 fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK_DIR="$(mkdir -p "${2:-build-target-${TARGET}}" && cd "${2:-build-target-${TARGET}}" && pwd)"
+WORK_DIR="$(mkdir -p "${2:-build-target-${TARGET}-${PROFILE}}" &&
+    cd "${2:-build-target-${TARGET}-${PROFILE}}" && pwd)"
 readonly QEMU_TIMEOUT_SECONDS=300
 
 CONFIG=()

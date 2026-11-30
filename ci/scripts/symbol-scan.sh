@@ -349,7 +349,9 @@ for artifact in "${ARTIFACTS[@]}"; do
     fi
     if [[ "$(basename "$artifact")" == "$LEAF_ARCHIVE_NAME" ]]; then
         leaf_present=1
-        if symbols_of "$artifact" -A -g --defined-only | grep -qE "$NO_HEAP_LEAF_MARKER"; then
+        # Not grep -q: it would stop reading early, nm would die of SIGPIPE,
+        # and pipefail would make the test false, skipping the no-heap check.
+        if symbols_of "$artifact" -A -g --defined-only | grep -E "$NO_HEAP_LEAF_MARKER" >/dev/null; then
             heap_free_leaf=1
         fi
     fi

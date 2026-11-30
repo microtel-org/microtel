@@ -256,7 +256,7 @@ for backend in wire upb; do
                 echo "$hits" | sed 's/^/    /' >&2
             fi
         done
-        hits="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E 'metrics_v1|MetricsService' || true)"
+        hits="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E 'metrics_v1|metrics__v1|MetricsService' || true)"
         if [[ -n "$hits" ]]; then
             fail "configuration $number ($name, $backend) links metrics code:"
             echo "$hits" | sed 's/^/    /' >&2
@@ -312,6 +312,9 @@ NEGATIVE=(
     "call to a disabled counter|${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0|LEAF_CONFIG_PROBE_CALL_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1"
     "call to a disabled up-down counter|${METRICS_ONLY} MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0|LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1"
     "call to a disabled gauge|${METRICS_ONLY} MICROTEL_LEAF_METRIC_GAUGE=0|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
+    "call to a counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1"
+    "call to an up-down counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1"
+    "call to a gauge without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
 )
 echo
 echo "| negative test | fails with |"
