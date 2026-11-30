@@ -56,9 +56,9 @@ UPB_ALLOCATORS = ("refuse_alloc", "upb_global_allocfunc")
 
 # Every indirect call site reachable from the leaf, by calling function.
 INDIRECT = {
-    "read_clock": USER,  # config.now_ns
+    "microtel_leaf_internal_read_clock": USER,  # config.now_ns
     "next_id_word": USER,  # config.random_bytes
-    "microtel_leaf_internal_encode_upb": USER,  # the encode_to write callback (upb)
+    "microtel_leaf_internal_upb_deliver": USER,  # the encode_to write callback (upb)
     "wire_put": USER,  # the encode_to write callback (wire)
     # upb: alloc.h's upb_malloc / upb_realloc / upb_free
     "microtel__upb_Arena_SlowMalloc_dont_copy_me__upb_internal_use_only": UPB_ALLOCATORS,

@@ -4,8 +4,9 @@
 
 /*
  * The run-time backend switch of the test-only `microtel_leaf_dual`
- * (leaf_dual.h). leaf_core.c is compiled there with
- * MICROTEL_LEAF_BACKEND_ENCODE=microtel_leaf_internal_encode_dual.
+ * (leaf_dual.h). The leaf's sources are compiled there with
+ * MICROTEL_LEAF_BACKEND_ENCODE=microtel_leaf_internal_encode_dual. The trace
+ * entry point exists only when traces are on, like the backends' own.
  */
 
 #include "leaf_dual.h"
@@ -19,6 +20,7 @@ void microtel_leaf_dual_select(microtel_leaf_dual_backend backend)
     s_backend = backend;
 }
 
+#if MICROTEL_LEAF_TRACES
 microtel_leaf_status_t microtel_leaf_internal_encode_dual(const microtel_leaf_internal_batch* batch,
                                                           const microtel_leaf_internal_sink* sink,
                                                           void* scratch,
@@ -31,3 +33,4 @@ microtel_leaf_status_t microtel_leaf_internal_encode_dual(const microtel_leaf_in
     }
     return microtel_leaf_internal_encode_upb(batch, sink, scratch, scratch_size, written);
 }
+#endif /* MICROTEL_LEAF_TRACES */

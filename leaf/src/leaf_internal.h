@@ -108,7 +108,9 @@ typedef struct microtel_leaf_internal_sink
     void* write_ctx;
 } microtel_leaf_internal_sink;
 
-/** @brief Next Resource attribute: the configured ones, then the reserved ones. */
+/** @brief Next Resource attribute: the configured ones, then the reserved ones
+ *         (leaf_payload.c; every signal's payload has this header). The span
+ *         cursors below are leaf_trace.c's, defined when traces are on. */
 int microtel_leaf_internal_next_resource_attr(const microtel_leaf_internal_batch* batch,
                                               microtel_leaf_internal_cursor* cursor,
                                               microtel_leaf_kv_t* out);
@@ -136,11 +138,12 @@ int microtel_leaf_internal_next_event_attr(const microtel_leaf_internal_event* e
                                            microtel_leaf_kv_t* out);
 
 /**
- * @brief The upb backend (backend_upb.c).
+ * @brief The upb backend's trace request (backend_upb_trace.c), defined when
+ *        traces are on.
  *
- * Every backend shares this signature so the core names its backend through
- * one macro, MICROTEL_LEAF_BACKEND_ENCODE, and a test-only build can link all
- * of them. The wire backend ignores `scratch`.
+ * Every backend shares this signature so the trace core (leaf_trace.c) names
+ * its backend through one macro, MICROTEL_LEAF_BACKEND_ENCODE, and a
+ * test-only build can link all of them. The wire backend ignores `scratch`.
  *
  * @param written on MICROTEL_LEAF_OK the payload size; on
  *                MICROTEL_LEAF_ERR_BUFFER_SMALL the size needed
@@ -152,9 +155,9 @@ microtel_leaf_status_t microtel_leaf_internal_encode_upb(const microtel_leaf_int
                                                          size_t* written);
 
 /**
- * @brief The wire backend (backend_wire.c, ICP 0051); same contract, `scratch`
- *        unused. On MICROTEL_LEAF_ERR_BUFFER_SMALL it has written nothing to
- *        the buffer.
+ * @brief The wire backend's trace request (backend_wire_trace.c, ICP 0051);
+ *        same contract, `scratch` unused. On MICROTEL_LEAF_ERR_BUFFER_SMALL
+ *        it has written nothing to the buffer.
  */
 microtel_leaf_status_t microtel_leaf_internal_encode_wire(const microtel_leaf_internal_batch* batch,
                                                           const microtel_leaf_internal_sink* sink,
