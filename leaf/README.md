@@ -1,7 +1,8 @@
 # `leaf/` — microtel-leaf
 
-A C11 library that builds spans in caller-owned memory and encodes them as an
-OTLP `ExportTraceServiceRequest`, for devices too small for the C++ runtime.
+A C11 library that builds spans and metrics in caller-owned memory and encodes
+them as OTLP `ExportTraceServiceRequest` and `ExportMetricsServiceRequest`
+payloads, for devices too small for the C++ runtime.
 The application sends the bytes to a concentrator (`LeafReceiver`); the leaf
 starts no thread, does no I/O and never allocates. **Experimental in v1.2.**
 
@@ -10,7 +11,8 @@ This page is for firmware authors using the leaf. Working on the leaf itself
 [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 Design: [`docs/leaf-concentrator-design.md`](../docs/leaf-concentrator-design.md)
-§1 (API) and §2 (backends).
+§1 (API) and §2 (backends); metrics:
+[`docs/leaf-metrics-logs-design.md`](../docs/leaf-metrics-logs-design.md) §2.
 
 **The leaf and concentrator are experimental in v1.2:** traces only, off by
 default, and the C API may change in any 1.x minor. The roadmap stabilises the
@@ -134,10 +136,75 @@ Decision 3; design:
 - **At boot,** `microtel_leaf_features()` returns the library's selection as
   the bits of `MICROTEL_LEAF_FEATURES`; compare the two to catch an archive
   built with other switches than your headers.
-- **Metrics and logs have no functions yet.** Their switches are in place;
-  their APIs arrive with leaf metrics (#566) and leaf logs (#569). Until then
-  a leaf without traces has only the core: init, `clock_sync`, the counters
-  and free.
+- **Metrics have the counter, up-down counter and gauge** ([below](#metrics)).
+  The histogram arrives with #567: until then `microtel_leaf_metrics_attach`
+  refuses a histogram instrument whatever `MICROTEL_LEAF_METRIC_HISTOGRAM`
+  says. Logs have no functions yet; they arrive with #569.
+
+## Metrics
+
+**Experimental, off by default:** build with `MICROTEL_LEAF_METRICS=1`. The
+instrument table is configuration, borrowed for the leaf's life, so declare it
+`static const`; the series table lives in a buffer you attach once, after
+init:
+
+```c
+static const microtel_leaf_instrument_desc_t k_instruments[] = {
+    {"requests", 8, "1", 1, MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64, NULL, 0},
+    {"temperature", 11, "Cel", 3, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE, NULL, 0},
+};
+static uint8_t g_series[256];
+
+microtel_leaf_metrics_config_t mc = {0};
+mc.struct_size = sizeof(mc);
+mc.instruments = k_instruments;
+mc.instrument_count = 2;
+microtel_leaf_metrics_attach(&leaf, &mc, g_series, sizeof(g_series));
+
+microtel_leaf_kv_t room = {"room", 4, MICROTEL_LEAF_VALUE_STRING};
+room.value.s.ptr = "kitchen";
+room.value.s.len = 7;
+microtel_leaf_counter_add(&leaf, 0, 1, NULL, 0);
+microtel_leaf_gauge_set_f64(&leaf, 1, 21.5, &room, 1);
+microtel_leaf_metrics_encode_to(&leaf, write, ctx, &written);
+```
+
+- **Aggregated on the leaf, cumulative since the attach.** One series per
+  (instrument, attribute set). Counters and up-down counters are sent as
+  cumulative Sums, gauges as the last value set. Series are never released
+  during a boot, and every payload carries all of them, so a lost payload is
+  made up by the next. Each point's start time is the attach time.
+- **Attribute sets are unordered.** `{a=1, b=2}` and `{b=2, a=1}` are one
+  series; a key given twice in a call keeps its last value. Values compare by
+  type and bits (`1` and `1.0` are two series). At most
+  `max_attributes_per_point` (default 4) distinct keys per call.
+- **A call that creates a series copies its keys and string values** into the
+  series buffer; a call that updates one only reads them. Stack strings are
+  fine.
+- **Sizing the series buffer.** It holds a header of at most 32 bytes and,
+  per series, 16 bytes plus, per attribute, 24 bytes, its key and its string
+  value. It needs no alignment.
+- **What is dropped and counted** in `dropped_measurements` (sent as
+  `microtel.leaf.dropped_measurements`): a new series that does not fit
+  (`MICROTEL_LEAF_ERR_NO_SPACE`; existing series keep aggregating), too many
+  attributes (`MICROTEL_LEAF_ERR_LIMIT`) and a negative counter increment
+  (`MICROTEL_LEAF_ERR_ARG`). Other argument errors return
+  `MICROTEL_LEAF_ERR_ARG` uncounted, as for spans.
+- **Each signal's encode resets its own counters:** a metrics encode
+  `dropped_measurements`, a trace encode the other three. A failed encode
+  resets nothing; `MICROTEL_LEAF_ERR_BUFFER_SMALL` consumes nothing.
+- **On the wire** a metrics payload carries `microtel.leaf.proto = 2`,
+  `microtel.leaf.signal = 1`, `microtel.leaf.seq` (successful metrics encodes
+  since boot, from 1), the time keys of a trace payload, and
+  `microtel.leaf.boot_id` whenever it is non-zero, in every time mode
+  ([ICP 0050](../docs/icps/0050-leaf-metrics-logs-wire-and-ingest.md)). Trace
+  payloads are unchanged.
+- **Give the leaf a clock.** The concentrator fixes each series' start time
+  from the time between the attach and each encode. Without a clock it can use
+  only the arrival of the first payload it sees, so a lost first payload or a
+  concentrator restart moves the start, and a backend may read that as a
+  counter reset (design §4.3).
+- **The concentrator does not ingest metrics payloads yet** (#568).
 
 ## Building
 
@@ -183,19 +250,22 @@ compiling all of them is always correct:
 | `leaf_core.c`, `leaf_time.c`, `leaf_payload.c` | the core: state, init, clock, payload header | always |
 | `leaf_region.c` | the append-only region | metrics or logs |
 | `leaf_arena.c`, `leaf_trace.c` | spans and their record buffer | traces |
+| `leaf_metrics.c` | the instrument and series tables | metrics |
 | `backend_<backend>.c` | the backend's shared writers | always |
 | `backend_<backend>_trace.c` | the backend's trace request | traces |
+| `backend_<backend>_metrics.c` | the backend's metrics request | metrics |
 
-wire: `leaf/src/backend_wire.c` and `leaf/src/backend_wire_trace.c`, and
-nothing else.
+wire: `leaf/src/backend_wire.c`, `leaf/src/backend_wire_trace.c` and
+`leaf/src/backend_wire_metrics.c`, and nothing else.
 
-upb: `leaf/src/backend_upb.c` and `leaf/src/backend_upb_trace.c` with
+upb: `leaf/src/backend_upb.c`, `leaf/src/backend_upb_trace.c` and
+`leaf/src/backend_upb_metrics.c` with
 `-include third_party/upb/microtel_upb_rename.h`, and the sources of
-`third_party/utf8_range/`, `third_party/upb/` and the trace protos under
-`gen/` listed in their `CMakeLists.txt`, each with the same `-include`;
+`third_party/utf8_range/`, `third_party/upb/` and the trace and metrics protos
+under `gen/` listed in their `CMakeLists.txt`, each with the same `-include`;
 include paths `gen`, `third_party/upb` and `third_party/utf8_range`. A
-firmware without traces links no trace mini-table when it links the generated
-code from an archive or with `--gc-sections`.
+firmware without a signal links none of its mini-tables when it links the
+generated code from an archive or with `--gc-sections`.
 
 ## Dependencies and memory
 
@@ -243,8 +313,9 @@ flash, encode stack 3,552 on Cortex-M0+, where wire's is 808.
 [`docs/bench-results/leaf-footprint.md`](../docs/bench-results/leaf-footprint.md)
 has the release figures: `.text`, `.rodata`, `.data` and `.bss` and the
 worst-case stack of every public entry point, for each backend on every
-target. To measure on your own toolchain, see
-[`DEVELOPMENT.md`](DEVELOPMENT.md#footprint).
+target, and the metrics-only profile's (about 4.7 KB of flash and 512 bytes
+of caller RAM with `wire` on a Cortex-M0+, for three series). To measure on
+your own toolchain, see [`DEVELOPMENT.md`](DEVELOPMENT.md#footprint).
 
 ## Examples
 

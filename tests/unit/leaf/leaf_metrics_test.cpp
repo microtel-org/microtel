@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -55,19 +56,19 @@ constexpr microtel_leaf_instrument_t kUpDown = 1;
 constexpr microtel_leaf_instrument_t kGaugeDouble = 2;
 constexpr microtel_leaf_instrument_t kGaugeInt = 3;
 
-microtel_leaf_instrument_desc_t Desc(const char* name,
-                                     const char* unit,
-                                     microtel_leaf_metric_kind_t kind,
-                                     microtel_leaf_value_type_t type)
+constexpr microtel_leaf_instrument_desc_t Desc(const char* name,
+                                               const char* unit,
+                                               microtel_leaf_metric_kind_t kind,
+                                               microtel_leaf_value_type_t type)
 {
-    microtel_leaf_instrument_desc_t d{};
-    d.name = name;
-    d.name_len = std::strlen(name);
-    d.unit = unit;
-    d.unit_len = unit == nullptr ? 0 : std::strlen(unit);
-    d.kind = kind;
-    d.value_type = type;
-    return d;
+    return {name,
+            std::char_traits<char>::length(name),
+            unit,
+            unit == nullptr ? 0 : std::char_traits<char>::length(unit),
+            kind,
+            type,
+            nullptr,
+            0};
 }
 
 // A descriptor whose kind is past the last one. C allows any int in the
@@ -83,7 +84,7 @@ microtel_leaf_instrument_desc_t UnknownKind()
 }
 
 // The instrument table: borrowed by the leaf, so it lives for the program.
-const std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
+constexpr std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
     Desc("requests", "1", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
     Desc("queue.depth",
          nullptr,
@@ -271,14 +272,7 @@ protected:
 
     bool SeriesUntouched() const
     {
-        for (const auto b : m_series)
-        {
-            if (b != kCanary)
-            {
-                return false;
-            }
-        }
-        return true;
+        return std::ranges::all_of(m_series, [](std::uint8_t b) { return b == kCanary; });
     }
 
     FakeClock m_clock;
@@ -1047,6 +1041,7 @@ std::vector<std::uint8_t> EncodeVector(std::size_t index)
 
 // The Resource and scope every vector shares, and the reserved keys every
 // metrics payload carries.
+// NOLINTNEXTLINE(readability-function-size): each gtest assertion counts as a branch.
 void CheckCommon(const lt::DecodedMetricsPayload& p, std::int64_t time_mode, std::int64_t seq)
 {
     EXPECT_EQ(p.resource_metrics_count, 1U);
@@ -1080,6 +1075,7 @@ void CheckCounter(const lt::DecodedMetricsPayload& p)
     EXPECT_EQ(m.points.at(1).attrs.at(0).s, "POST");
 }
 
+// NOLINTNEXTLINE(readability-function-size): each gtest assertion counts as a branch.
 void CheckUpDown(const lt::DecodedMetricsPayload& p)
 {
     CheckCommon(p, 0, 1);
@@ -1094,6 +1090,7 @@ void CheckUpDown(const lt::DecodedMetricsPayload& p)
     EXPECT_EQ(m.points.at(1).i, 0);
 }
 
+// NOLINTNEXTLINE(readability-function-size): each gtest assertion counts as a branch.
 void CheckGauge(const lt::DecodedMetricsPayload& p)
 {
     CheckCommon(p, 0, 1);
@@ -1110,6 +1107,7 @@ void CheckGauge(const lt::DecodedMetricsPayload& p)
     EXPECT_EQ(rssi.points.at(0).i, -71);
 }
 
+// NOLINTNEXTLINE(readability-function-size): each gtest assertion counts as a branch.
 void CheckReserved(const lt::DecodedMetricsPayload& p)
 {
     CheckCommon(p, 1, 2);
@@ -1121,6 +1119,7 @@ void CheckReserved(const lt::DecodedMetricsPayload& p)
     EXPECT_LT(p.metrics.at(0).points.at(0).start, p.metrics.at(0).points.at(0).time);
 }
 
+// NOLINTNEXTLINE(readability-function-size): each gtest assertion counts as a branch.
 void CheckNoClock(const lt::DecodedMetricsPayload& p)
 {
     CheckCommon(p, 0, 1);

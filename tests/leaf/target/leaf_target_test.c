@@ -660,7 +660,8 @@ static microtel_leaf_kv_t str_kv(const char* key, size_t key_len, const char* va
 /* Every kind, with odd-length keys and values (1, 3, 5, 7 bytes). With
  * `tidy` 0 the calls repeat keys and reorder attributes; with 1 they record
  * the same series and values plainly. Both give the same payload. */
-static microtel_leaf_status_t record_rich_metrics(int tidy)
+/* The counter: a repeated attribute set reordered, and a key given twice. */
+static microtel_leaf_status_t record_rich_counter(int tidy)
 {
     microtel_leaf_kv_t kv[2];
     microtel_leaf_status_t st;
@@ -683,12 +684,18 @@ static microtel_leaf_status_t record_rich_metrics(int tidy)
         st =
             microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 1, tidy ? &kv[1] : kv, tidy ? 1u : 2u);
     }
+    return st;
+}
+
+/* The up-down counter and the gauges: a key given twice with one value, and
+ * a gauge set twice. */
+static microtel_leaf_status_t record_rich_others(int tidy)
+{
+    microtel_leaf_kv_t kv[2];
+    microtel_leaf_status_t st;
     kv[0] = str_kv("kkkkkkk", 7u, "abcde", 5u);
     kv[1] = kv[0];
-    if (st == MICROTEL_LEAF_OK)
-    {
-        st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, tidy ? -3 : -4, kv, 1u);
-    }
+    st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, tidy ? -3 : -4, kv, 1u);
     if (!tidy && st == MICROTEL_LEAF_OK)
     {
         st = microtel_leaf_updown_counter_add(&g_leaf, INST_UPDOWN, 1, kv, 2u);
@@ -707,6 +714,12 @@ static microtel_leaf_status_t record_rich_metrics(int tidy)
         st = microtel_leaf_gauge_set_i64(&g_leaf, INST_GAUGE_INT, NEGATIVE_VALUE, NULL, 0u);
     }
     return st;
+}
+
+static microtel_leaf_status_t record_rich_metrics(int tidy)
+{
+    const microtel_leaf_status_t st = record_rich_counter(tidy);
+    return st == MICROTEL_LEAF_OK ? record_rich_others(tidy) : st;
 }
 
 /* Attaches at the offsets, records the rich set and encodes it into `out`. */

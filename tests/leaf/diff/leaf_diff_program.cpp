@@ -87,24 +87,24 @@ constexpr std::array<const char*, 5> kFixedStrings = {
 
 constexpr std::string_view kAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789._-/ ";
 
-microtel_leaf_instrument_desc_t Instrument(const char* name,
-                                           const char* unit,
-                                           microtel_leaf_metric_kind_t kind,
-                                           microtel_leaf_value_type_t type)
+constexpr microtel_leaf_instrument_desc_t Instrument(const char* name,
+                                                     const char* unit,
+                                                     microtel_leaf_metric_kind_t kind,
+                                                     microtel_leaf_value_type_t type)
 {
-    microtel_leaf_instrument_desc_t d{};
-    d.name = name;
-    d.name_len = std::strlen(name);
-    d.unit = unit;
-    d.unit_len = unit == nullptr ? 0 : std::strlen(unit);
-    d.kind = kind;
-    d.value_type = type;
-    return d;
+    return {name,
+            std::char_traits<char>::length(name),
+            unit,
+            unit == nullptr ? 0 : std::char_traits<char>::length(unit),
+            kind,
+            type,
+            nullptr,
+            0};
 }
 
 // Every program attaches metrics with this table; a record call picks an index
 // one past its end too, which the leaf must refuse alike on every side.
-const std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
+constexpr std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
     Instrument("c", "1", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
     Instrument("u", nullptr, MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER, MICROTEL_LEAF_VALUE_INT64),
     Instrument("gi", "By", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64),
@@ -256,7 +256,7 @@ struct Side
 
 // What an encode produced: an ExportTraceServiceRequest or an
 // ExportMetricsServiceRequest.
-enum class Payload
+enum class Payload : std::uint8_t
 {
     Traces,
     Metrics
