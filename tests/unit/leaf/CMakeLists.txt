@@ -14,9 +14,15 @@
 # tests that belong to one backend.
 #
 # microtel_leaf_backend_diff_test links `microtel_leaf_dual` (every backend in
-# one binary) and compares their bytes for every golden vector and for a fixed
-# set of random builder programs, the deterministic half of the
-# leaf_backend_diff_fuzz target (tests/fuzz/).
+# one binary, with traces and metrics) and compares their bytes for every
+# golden vector of both signals and for a fixed set of random builder
+# programs, the deterministic half of the leaf_backend_diff_fuzz target
+# (tests/fuzz/).
+#
+# microtel_leaf_metrics_<backend>_test runs the metrics tests
+# (docs/leaf-metrics-logs-design.md §2) against the metrics-only profile with
+# each backend, and microtel_leaf_metrics_dual_test against traces with
+# metrics, for what the two signals share.
 #
 # microtel_leaf_no_traces_test links `microtel_leaf_no_traces`, the core with
 # MICROTEL_LEAF_TRACES=0 and MICROTEL_LEAF_METRICS=1
@@ -35,18 +41,22 @@
 
 get_filename_component(MICROTEL_LEAF_TEST_REPO ${CMAKE_CURRENT_SOURCE_DIR}/../../.. ABSOLUTE)
 set(MICROTEL_LEAF_VECTORS_SOURCE ${MICROTEL_LEAF_TEST_REPO}/tests/leaf/vectors/leaf_vectors.c)
+set(MICROTEL_LEAF_METRICS_VECTORS_SOURCE
+    ${MICROTEL_LEAF_TEST_REPO}/tests/leaf/vectors/leaf_metrics_vectors.c)
 
 # The tests decode each payload with upb; they reach gen/ and the upb runtime
 # headers, with the rename header forced in exactly as the encoder's tests do.
 set(MICROTEL_LEAF_TEST_CXX_SOURCES
     leaf_test.cpp
     leaf_golden_test.cpp
+    leaf_metrics_test.cpp
     leaf_backend_diff_test.cpp
     ${MICROTEL_LEAF_TEST_REPO}/tests/leaf/diff/leaf_diff_program.cpp)
 set_source_files_properties(${MICROTEL_LEAF_TEST_CXX_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-include;${MICROTEL_UPB_RENAME_HEADER};-Wno-missing-field-initializers")
 
-set_source_files_properties(${MICROTEL_LEAF_VECTORS_SOURCE} PROPERTIES
+set_source_files_properties(${MICROTEL_LEAF_VECTORS_SOURCE} ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
+    PROPERTIES
     COMPILE_OPTIONS "-std=c11;-pedantic-errors;-Wvla")
 
 function(microtel_leaf_test name)
@@ -81,6 +91,7 @@ microtel_leaf_test(microtel_leaf_backend_diff_test
     SOURCES leaf_backend_diff_test.cpp
             ${MICROTEL_LEAF_TEST_REPO}/tests/leaf/diff/leaf_diff_program.cpp
             ${MICROTEL_LEAF_VECTORS_SOURCE}
+            ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
     LIBS    microtel_leaf_dual)
 # It also calls both backends directly, through the internal contract.
 target_include_directories(microtel_leaf_backend_diff_test PRIVATE
@@ -89,6 +100,19 @@ target_include_directories(microtel_leaf_backend_diff_test PRIVATE
 microtel_leaf_test(microtel_leaf_no_traces_test
     SOURCES leaf_no_traces_test.cpp
     LIBS    microtel_leaf_no_traces)
+
+# Metrics (docs/leaf-metrics-logs-design.md §2): the metrics-only profile
+# against each backend, and traces with metrics through the dual archive.
+foreach(backend upb wire)
+    string(TOUPPER ${backend} backend_upper)
+    microtel_leaf_test(microtel_leaf_metrics_${backend}_test
+        SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
+        LIBS    microtel_leaf_metrics_${backend}
+        DEFINES MICROTEL_LEAF_TEST_BACKEND_${backend_upper}=1)
+endforeach()
+microtel_leaf_test(microtel_leaf_metrics_dual_test
+    SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
+    LIBS    microtel_leaf_dual)
 
 include(${MICROTEL_LEAF_TEST_REPO}/tests/leaf/target/leaf_target.cmake)
 foreach(backend upb wire)

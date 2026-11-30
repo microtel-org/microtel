@@ -99,6 +99,64 @@ typedef struct microtel_leaf_internal_batch
     uint64_t time_offset; /**< private to the core */
 } microtel_leaf_internal_batch;
 
+/** Most reserved Resource attributes a metrics payload carries
+ *  (docs/leaf-metrics-logs-design.md §1.4, §2.3). */
+#define MICROTEL_LEAF_INTERNAL_MAX_METRICS_RESERVED 8u
+
+/** @brief One Metric: an instrument with at least one series. */
+typedef struct microtel_leaf_internal_metric
+{
+    const char* name;
+    size_t name_len;
+    const char* unit; /**< emit only when unit_len > 0 */
+    size_t unit_len;
+    uint32_t kind;       /**< microtel_leaf_metric_kind_t: Sum or Gauge */
+    uint32_t instrument; /**< private to the core */
+} microtel_leaf_internal_metric;
+
+/** @brief One NumberDataPoint, with every value final: times already converted. */
+typedef struct microtel_leaf_internal_point
+{
+    uint64_t start_time_unix_nano;
+    uint64_t time_unix_nano;
+    uint64_t value; /**< `as_int` (two's complement), or `as_double`'s bits when is_double */
+    int is_double;
+    size_t attr_count;
+    const uint8_t* attrs; /**< private to the core */
+} microtel_leaf_internal_point;
+
+/**
+ * @brief The read-only view of one metrics payload (§1.4). It shares the
+ *        trace batch's header part, the Resource, its reserved attributes and
+ *        the scope, with room for MICROTEL_LEAF_INTERNAL_MAX_METRICS_RESERVED
+ *        reserved attributes.
+ *
+ * Metrics follow the trace rules above, with these for their own messages:
+ * one Metric per instrument with a series, in table order, its points in
+ * series order (the cursors' order); `Metric.description` never written and
+ * `unit` only when non-empty; a counter or up-down counter as a `Sum` with
+ * AGGREGATION_TEMPORALITY_CUMULATIVE and `is_monotonic` for a counter, a gauge
+ * as a `Gauge`; the point value, a oneof, always written, as `as_int`
+ * (sfixed64) or `as_double`.
+ */
+typedef struct microtel_leaf_internal_metrics_batch
+{
+    const void* core;      /**< private to the core */
+    size_t resource_count; /**< configured plus reserved attributes */
+    const char* scope_name;
+    size_t scope_name_len;
+    const char* scope_version;
+    size_t scope_version_len;
+    microtel_leaf_kv_t reserved[MICROTEL_LEAF_INTERNAL_MAX_METRICS_RESERVED];
+    size_t reserved_count;
+    uint64_t start_time_unix_nano; /**< private: every point's, the attach time */
+    uint64_t time_unix_nano;       /**< private: every point's, the encode time */
+    const void* instruments;       /**< private to the core */
+    const uint8_t* series;         /**< private to the core */
+    uint32_t instrument_count;     /**< private to the core */
+    uint32_t series_end;           /**< private to the core */
+} microtel_leaf_internal_metrics_batch;
+
 /** @brief Where a backend writes the payload: exactly one of `buf` and `write` is set. */
 typedef struct microtel_leaf_internal_sink
 {
@@ -134,6 +192,31 @@ int microtel_leaf_internal_next_event(const microtel_leaf_internal_batch* batch,
 
 /** @brief Next attribute of `event`. Returns 0 at the end. */
 int microtel_leaf_internal_next_event_attr(const microtel_leaf_internal_event* event,
+                                           microtel_leaf_internal_cursor* cursor,
+                                           microtel_leaf_kv_t* out);
+
+/** @brief Next Resource attribute of a metrics payload: the configured ones,
+ *         then the reserved ones (leaf_payload.c). The metric cursors below
+ *         are leaf_metrics.c's, defined when metrics are on. */
+int microtel_leaf_internal_next_metrics_resource_attr(
+    const microtel_leaf_internal_metrics_batch* batch,
+    microtel_leaf_internal_cursor* cursor,
+    microtel_leaf_kv_t* out);
+
+/** @brief Next instrument with at least one series, in table order. Returns 0 at the end. */
+int microtel_leaf_internal_next_metric(const microtel_leaf_internal_metrics_batch* batch,
+                                       microtel_leaf_internal_cursor* cursor,
+                                       microtel_leaf_internal_metric* out);
+
+/** @brief Next series of `metric`, in creation order. Returns 0 at the end. */
+int microtel_leaf_internal_next_point(const microtel_leaf_internal_metrics_batch* batch,
+                                      const microtel_leaf_internal_metric* metric,
+                                      microtel_leaf_internal_cursor* cursor,
+                                      microtel_leaf_internal_point* out);
+
+/** @brief Next attribute of `point`, in the order the series stored them.
+ *         Returns 0 at the end. */
+int microtel_leaf_internal_next_point_attr(const microtel_leaf_internal_point* point,
                                            microtel_leaf_internal_cursor* cursor,
                                            microtel_leaf_kv_t* out);
 
@@ -176,6 +259,34 @@ microtel_leaf_status_t microtel_leaf_internal_encode_dual(const microtel_leaf_in
                                                           void* scratch,
                                                           size_t scratch_size,
                                                           size_t* written);
+
+/**
+ * @brief Each backend's metrics request (backend_<b>_metrics.c, and the
+ *        test-only dual one), defined when metrics are on: the trace entry
+ *        point's contract, for an ExportMetricsServiceRequest. The metrics
+ *        core (leaf_metrics.c) names its backend's as
+ *        MICROTEL_LEAF_BACKEND_ENCODE with `_metrics` appended.
+ */
+microtel_leaf_status_t microtel_leaf_internal_encode_upb_metrics(
+    const microtel_leaf_internal_metrics_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
+
+microtel_leaf_status_t microtel_leaf_internal_encode_wire_metrics(
+    const microtel_leaf_internal_metrics_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
+
+microtel_leaf_status_t microtel_leaf_internal_encode_dual_metrics(
+    const microtel_leaf_internal_metrics_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
 
 #ifdef __cplusplus
 }

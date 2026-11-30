@@ -4,6 +4,10 @@
 
 #include "leaf_vectors.h"
 
+/* Trace scenarios: compiled when traces are (the metrics ones are in
+ * leaf_metrics_vectors.c). */
+#if MICROTEL_LEAF_TRACES
+
 #include <string.h>
 
 /* The record buffer every vector builds in. The Cortex-M0 target runner
@@ -434,3 +438,5 @@ microtel_leaf_status_t microtel_leaf_test_vector_encode(size_t index,
     microtel_leaf_free(&leaf);
     return st;
 }
+
+#endif /* MICROTEL_LEAF_TRACES */

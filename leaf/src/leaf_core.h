@@ -17,7 +17,9 @@
  *    Resource cursor) and size bounds; the sinks are inline below;
  *  - leaf_region.c, with metrics or logs: the append-only region;
  *  - leaf_arena.c, with traces: the span table and chunk arena;
- *  - leaf_trace.c, with traces: spans, ids, trace cursors, the trace encode.
+ *  - leaf_trace.c, with traces: spans, ids, trace cursors, the trace encode;
+ *  - leaf_metrics.c, with metrics: the instrument and series tables, metric
+ *    cursors, the metrics encode.
  */
 
 #ifndef MICROTEL_LEAF_CORE_H
@@ -84,6 +86,7 @@ typedef struct leaf_state
     uint64_t sync_unix;
     uint64_t sync_leaf;
     microtel_leaf_counters_t counters;
+    uint8_t* metrics; /* the series buffer (leaf_metrics.c), or NULL before the attach */
 } leaf_state;
 
 static inline leaf_state* state_of(microtel_leaf_t* leaf)
@@ -152,6 +155,26 @@ void microtel_leaf_internal_add_reserved(microtel_leaf_internal_batch* b,
                                          const char* key,
                                          size_t key_len,
                                          int64_t v);
+
+/** The reserved-attribute writer every signal's batch shares: appends an
+ *  int64 attribute to `reserved`, which has room for `capacity`; a full list
+ *  is left as it is. */
+void microtel_leaf_internal_put_reserved(microtel_leaf_kv_t* reserved,
+                                         size_t* count,
+                                         size_t capacity,
+                                         const char* key,
+                                         size_t key_len,
+                                         int64_t v);
+
+/** Starts a metrics payload's batch (docs/leaf-metrics-logs-design.md §2.3):
+ *  the scope, the reserved attributes up to the boot id (proto 2, signal 1,
+ *  `seq`, the time keys, `boot_id` when non-zero), and both point times, the
+ *  attach time and the encode time in the payload's frame. Reads the clock
+ *  once. */
+void microtel_leaf_internal_begin_metrics_batch(const leaf_state* st,
+                                                microtel_leaf_internal_metrics_batch* b,
+                                                uint32_t seq,
+                                                uint64_t attach_time);
 
 /* The sinks an encode writes to (§1.8), after checking the leaf and the
  * arguments. Inline: each has one caller per signal's encode, and a call
