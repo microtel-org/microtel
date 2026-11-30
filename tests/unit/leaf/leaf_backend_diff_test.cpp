@@ -12,10 +12,12 @@
 #include "leaf/diff/leaf_diff_program.hpp"
 #include "leaf/vectors/leaf_metrics_vectors.h"
 #include "leaf/vectors/leaf_vectors.h"
+#include "leaf_dual.h"
 #include "leaf_internal.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -175,6 +177,142 @@ TEST(LeafBackendDirectTest, EmptyMetricsResourceAndScope_AreStillEmitted)
         EXPECT_EQ(out, expected) << kBackendNames.at(i);
     }
     microtel_leaf_free(&leaf);
+}
+
+// ---------------------------------------------------------------------------
+// Doubles keep their bit pattern on every backend (§2.3 rule 4)
+// ---------------------------------------------------------------------------
+
+// A signalling NaN: the quiet bit (51) clear. An x87 FPU (i686) sets that bit
+// when it loads the value, so a backend that passes the double by value can
+// change it.
+constexpr std::uint64_t kSignalingNan = 0x7FF1E53213B438F4ULL;
+constexpr std::size_t kNanOutBytes = 1024;
+
+std::uint64_t ReadFixedClock(void* /*ctx*/)
+{
+    constexpr std::uint64_t kNow = 5000;
+    return kNow;
+}
+
+void FillCounting(void* ctx, std::uint8_t* out, std::size_t len)
+{
+    auto* next = static_cast<std::uint8_t*>(ctx);
+    for (std::size_t i = 0; i < len; ++i)
+    {
+        out[i] = ++*next;
+    }
+}
+
+microtel_leaf_kv_t NanKv()
+{
+    microtel_leaf_kv_t kv{};
+    kv.key = "nan";
+    kv.key_len = 3;
+    kv.type = MICROTEL_LEAF_VALUE_DOUBLE;
+    std::memcpy(&kv.value.d, &kSignalingNan, sizeof(kSignalingNan));
+    return kv;
+}
+
+bool HasNanBits(const std::vector<std::uint8_t>& payload)
+{
+    std::array<std::uint8_t, sizeof(kSignalingNan)> bits{};
+    for (std::size_t i = 0; i < bits.size(); ++i)
+    {
+        bits.at(i) = static_cast<std::uint8_t>(kSignalingNan >> (8U * i));
+    }
+    return std::search(payload.begin(), payload.end(), bits.begin(), bits.end()) != payload.end();
+}
+
+// One leaf per backend, built the same way; returns each backend's payload.
+template <typename Build>
+std::array<std::vector<std::uint8_t>, 2> EncodeOnEachBackend(const Build& build)
+{
+    const std::array<microtel_leaf_dual_backend, 2> backends = {MICROTEL_LEAF_DUAL_UPB,
+                                                                MICROTEL_LEAF_DUAL_WIRE};
+    std::array<std::vector<std::uint8_t>, 2> payloads;
+    for (std::size_t i = 0; i < backends.size(); ++i)
+    {
+        std::uint8_t random = 0;
+        std::vector<std::uint8_t> record(kRecordBytes);
+        microtel_leaf_config_t cfg{};
+        cfg.struct_size = sizeof(cfg);
+        cfg.time_mode = MICROTEL_LEAF_TIME_CONCENTRATOR_STAMPED;
+        cfg.now_ns = &ReadFixedClock;
+        cfg.random_bytes = &FillCounting;
+        cfg.random_ctx = &random;
+        microtel_leaf_t leaf{};
+        EXPECT_EQ(microtel_leaf_init(&leaf, sizeof(leaf), &cfg, record.data(), record.size()),
+                  MICROTEL_LEAF_OK);
+        microtel_leaf_dual_select(backends.at(i));
+        payloads.at(i) = build(&leaf);
+        microtel_leaf_free(&leaf);
+    }
+    microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_UPB);
+    return payloads;
+}
+
+TEST(LeafBackendDoubleBitsTest, SignalingNanSpanAttribute_KeepsItsBits)
+{
+    const auto payloads = EncodeOnEachBackend(
+        [](microtel_leaf_t* leaf)
+        {
+            const microtel_leaf_kv_t kv = NanKv();
+            microtel_leaf_span_t span = 0;
+            EXPECT_EQ(microtel_leaf_span_start(
+                          leaf, &span, "s", 1, MICROTEL_LEAF_SPAN_KIND_INTERNAL, nullptr),
+                      MICROTEL_LEAF_OK);
+            EXPECT_EQ(microtel_leaf_span_set_attribute(leaf, span, &kv), MICROTEL_LEAF_OK);
+            EXPECT_EQ(microtel_leaf_span_end(leaf, span), MICROTEL_LEAF_OK);
+            std::vector<std::uint8_t> out(kNanOutBytes);
+            std::size_t written = 0;
+            EXPECT_EQ(microtel_leaf_encode(leaf, out.data(), out.size(), &written),
+                      MICROTEL_LEAF_OK);
+            out.resize(written);
+            return out;
+        });
+    EXPECT_EQ(payloads.at(0), payloads.at(1));
+    EXPECT_TRUE(HasNanBits(payloads.at(0))) << "upb changed the double's bits";
+    EXPECT_TRUE(HasNanBits(payloads.at(1))) << "wire changed the double's bits";
+}
+
+TEST(LeafBackendDoubleBitsTest, SignalingNanPointAttributeAndGauge_KeepTheirBits)
+{
+    static const microtel_leaf_instrument_desc_t kGauge = {"g",
+                                                           1,
+                                                           nullptr,
+                                                           0,
+                                                           MICROTEL_LEAF_METRIC_KIND_GAUGE,
+                                                           MICROTEL_LEAF_VALUE_DOUBLE,
+                                                           nullptr,
+                                                           0};
+    const auto payloads = EncodeOnEachBackend(
+        [](microtel_leaf_t* leaf)
+        {
+            std::vector<std::uint8_t> series(kRecordBytes);
+            microtel_leaf_metrics_config_t mc{};
+            mc.struct_size = sizeof(mc);
+            mc.instruments = &kGauge;
+            mc.instrument_count = 1;
+            EXPECT_EQ(microtel_leaf_metrics_attach(leaf, &mc, series.data(), series.size()),
+                      MICROTEL_LEAF_OK);
+            const microtel_leaf_kv_t kv = NanKv();
+            double value = 0;
+            std::memcpy(&value, &kSignalingNan, sizeof(value));
+            EXPECT_EQ(microtel_leaf_gauge_set_f64(leaf, 0, value, &kv, 1), MICROTEL_LEAF_OK);
+            std::vector<std::uint8_t> out(kNanOutBytes);
+            std::size_t written = 0;
+            EXPECT_EQ(microtel_leaf_metrics_encode(leaf, out.data(), out.size(), &written),
+                      MICROTEL_LEAF_OK);
+            out.resize(written);
+            return out;
+        });
+    // The gauge value reaches the leaf by value, which an x87 caller may
+    // already have quieted; it must still come out the same from both
+    // backends. The attribute reaches it by pointer and keeps its bits.
+    EXPECT_EQ(payloads.at(0), payloads.at(1));
+    EXPECT_TRUE(HasNanBits(payloads.at(0))) << "upb changed the double's bits";
+    EXPECT_TRUE(HasNanBits(payloads.at(1))) << "wire changed the double's bits";
 }
 
 }  // namespace

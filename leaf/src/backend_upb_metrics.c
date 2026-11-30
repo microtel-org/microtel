@@ -20,11 +20,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 typedef opentelemetry_proto_metrics_v1_NumberDataPoint point_msg;
 
-/* A point's `as_double` arrives as its 64-bit pattern. */
+/* NumberDataPoint.as_double; a point's double arrives as its 64-bit pattern. */
+#define POINT_AS_DOUBLE_FIELD 4u
 _Static_assert(sizeof(double) == sizeof(uint64_t), "as_double needs a 64-bit double");
 typedef microtel_leaf_internal_metrics_batch batch_t;
 
@@ -32,7 +32,6 @@ static int build_point(const microtel_leaf_internal_point* p, point_msg* msg, up
 {
     microtel_leaf_internal_cursor c = {0u, 0u};
     microtel_leaf_kv_t kv;
-    double d;
     int ok = msg != NULL;
     if (!ok)
     {
@@ -43,8 +42,13 @@ static int build_point(const microtel_leaf_internal_point* p, point_msg* msg, up
     opentelemetry_proto_metrics_v1_NumberDataPoint_set_time_unix_nano(msg, p->time_unix_nano);
     if (p->is_double)
     {
-        memcpy(&d, &p->value, sizeof(d));
-        opentelemetry_proto_metrics_v1_NumberDataPoint_set_as_double(msg, d);
+        /* By its bits (backend_upb.h): an x87 FPU would quiet a signalling
+         * NaN passed as a double. */
+        ok = microtel_leaf_internal_upb_set_double_bits(
+            (upb_Message*)msg,
+            &opentelemetry__proto__metrics__v1__NumberDataPoint_msg_init,
+            POINT_AS_DOUBLE_FIELD,
+            p->value);
     }
     else
     {
