@@ -88,8 +88,10 @@ set(MICROTEL_LEAF_TEST_LIBS OFF)
 if(NOT MICROTEL_LEAF_STANDALONE AND (MICROTEL_BUILD_TESTS OR MICROTEL_BUILD_FUZZ))
     set(MICROTEL_LEAF_TEST_LIBS ON)
     # The in-tree leaf tests, fuzz targets and examples exercise traces; other
-    # profiles are built standalone (ci/scripts/leaf-config-matrix.sh).
-    if(NOT MICROTEL_LEAF_TRACES)
+    # profiles are built standalone (ci/scripts/leaf-config-matrix.sh), or by
+    # tests/leaf/target/ for its C runners alone, which sets
+    # MICROTEL_LEAF_TEST_LIBS_ANY_PROFILE.
+    if(NOT MICROTEL_LEAF_TRACES AND NOT MICROTEL_LEAF_TEST_LIBS_ANY_PROFILE)
         message(FATAL_ERROR
             "MICROTEL_LEAF_TRACES=OFF needs MICROTEL_BUILD_TESTS=OFF and MICROTEL_BUILD_FUZZ=OFF: "
             "the in-tree leaf tests use traces; build other profiles with cmake -S leaf")

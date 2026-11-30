@@ -7,10 +7,14 @@
  * design.md §6, "A covering compile matrix"): built with the same switches as
  * the leaf it links, it calls every function those switches enable and
  * exits non-zero if one fails. The core is always called, with no random
- * source when traces are off; the trace API only with traces on.
+ * source when traces are off; the trace API only with traces on; the metrics
+ * API with metrics on, each record call with its kind on. With metrics on and
+ * none of the counter, up-down counter and gauge kinds (a histogram-only
+ * build: the histogram arrives with #567), the attach must refuse a counter.
  *
- * LEAF_CONFIG_PROBE_CALL_TRACES calls the trace API whatever the switches,
- * for the negative test that a call to a disabled function does not compile.
+ * LEAF_CONFIG_PROBE_CALL_TRACES, _METRICS, _COUNTER, _UPDOWN_COUNTER and
+ * _GAUGE call that API whatever the switches, for the negative tests that a
+ * call to a disabled function does not compile.
  */
 
 #include "microtel/leaf.h"
@@ -20,7 +24,9 @@
 #include <string.h>
 
 #define PROBE_RECORD_BYTES 1024u
+#define PROBE_SERIES_BYTES 512u
 #define PROBE_OUT_BYTES 1024u
+#define PROBE_GAUGE_VALUE 2.5
 #define PROBE_CLOCK_STEP 1000u
 #define PROBE_RANDOM_BYTE 0x5au
 
@@ -28,6 +34,26 @@
 #define PROBE_TRACES 1
 #else
 #define PROBE_TRACES 0
+#endif
+#if MICROTEL_LEAF_METRICS || defined(LEAF_CONFIG_PROBE_CALL_METRICS)
+#define PROBE_METRICS 1
+#else
+#define PROBE_METRICS 0
+#endif
+#if MICROTEL_LEAF_METRIC_COUNTER || defined(LEAF_CONFIG_PROBE_CALL_COUNTER)
+#define PROBE_COUNTER 1
+#else
+#define PROBE_COUNTER 0
+#endif
+#if MICROTEL_LEAF_METRIC_UPDOWN_COUNTER || defined(LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER)
+#define PROBE_UPDOWN_COUNTER 1
+#else
+#define PROBE_UPDOWN_COUNTER 0
+#endif
+#if MICROTEL_LEAF_METRIC_GAUGE || defined(LEAF_CONFIG_PROBE_CALL_GAUGE)
+#define PROBE_GAUGE 1
+#else
+#define PROBE_GAUGE 0
 #endif
 
 static microtel_leaf_t g_leaf;
@@ -50,18 +76,20 @@ static uint64_t probe_now(void* ctx)
     return *t;
 }
 
-#if PROBE_TRACES
-static void probe_random(void* ctx, uint8_t* out, size_t len)
-{
-    (void)ctx;
-    memset(out, PROBE_RANDOM_BYTE, len);
-}
-
+#if PROBE_TRACES || PROBE_METRICS
 static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
 {
     (void)bytes;
     *(size_t*)ctx += len;
     return 0;
+}
+#endif
+
+#if PROBE_TRACES
+static void probe_random(void* ctx, uint8_t* out, size_t len)
+{
+    (void)ctx;
+    memset(out, PROBE_RANDOM_BYTE, len);
 }
 
 /* Every trace function, once. */
@@ -108,6 +136,112 @@ static void call_traces(void)
 }
 #endif
 
+#if PROBE_METRICS
+static microtel_leaf_instrument_desc_t make_desc(const char* name,
+                                                 microtel_leaf_metric_kind_t kind,
+                                                 microtel_leaf_value_type_t type)
+{
+    microtel_leaf_instrument_desc_t d;
+    memset(&d, 0, sizeof(d));
+    d.name = name;
+    d.name_len = strlen(name);
+    d.kind = kind;
+    d.value_type = type;
+    return d;
+}
+
+/* The instruments of the kinds compiled in, borrowed until the leaf is freed;
+ * returns how many. With none, a counter, which the attach must refuse. */
+static size_t probe_instruments(microtel_leaf_instrument_desc_t* table)
+{
+    size_t n = 0;
+#if PROBE_COUNTER
+    table[n++] = make_desc("c", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+#endif
+#if PROBE_UPDOWN_COUNTER
+    table[n++] =
+        make_desc("u", MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+#endif
+#if PROBE_GAUGE
+    table[n++] = make_desc("g", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE);
+    table[n++] = make_desc("gi", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64);
+#endif
+    if (n == 0u)
+    {
+        table[0] = make_desc("c", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+    }
+    return n;
+}
+
+/* Every record call of the kinds compiled in, once, on the instruments of
+ * probe_instruments. */
+static void call_record(const microtel_leaf_kv_t* attr)
+{
+    microtel_leaf_instrument_t inst = 0;
+    (void)attr;
+    (void)inst;
+#if PROBE_COUNTER
+    check(microtel_leaf_counter_add(&g_leaf, inst++, 1, attr, 1u) == MICROTEL_LEAF_OK,
+          "counter_add");
+#endif
+#if PROBE_UPDOWN_COUNTER
+    check(microtel_leaf_updown_counter_add(&g_leaf, inst++, -1, attr, 1u) == MICROTEL_LEAF_OK,
+          "updown_counter_add");
+#endif
+#if PROBE_GAUGE
+    check(microtel_leaf_gauge_set_f64(&g_leaf, inst++, PROBE_GAUGE_VALUE, attr, 1u) ==
+              MICROTEL_LEAF_OK,
+          "gauge_set_f64");
+    check(microtel_leaf_gauge_set_i64(&g_leaf, inst++, 1, attr, 1u) == MICROTEL_LEAF_OK,
+          "gauge_set_i64");
+#endif
+}
+
+/* Every metrics function, once. */
+static void call_metrics(void)
+{
+    static microtel_leaf_instrument_desc_t table[4];
+    static uint8_t series[PROBE_SERIES_BYTES];
+    static uint8_t out[PROBE_OUT_BYTES];
+    microtel_leaf_metrics_config_t config;
+    microtel_leaf_kv_t attr;
+    size_t written = 0;
+    size_t streamed = 0;
+    const size_t kinds = probe_instruments(table);
+    memset(&config, 0, sizeof(config));
+    config.struct_size = sizeof(config);
+    config.instruments = table;
+    config.instrument_count = kinds > 0u ? kinds : 1u;
+    memset(&attr, 0, sizeof(attr));
+    attr.key = "k";
+    attr.key_len = 1u;
+    attr.type = MICROTEL_LEAF_VALUE_INT64;
+    attr.value.i = 1;
+    if (kinds == 0u)
+    {
+        check(microtel_leaf_metrics_attach(&g_leaf, &config, series, sizeof(series)) ==
+                  MICROTEL_LEAF_ERR_ARG,
+              "metrics_attach refuses a kind compiled out");
+        check(microtel_leaf_metrics_encode(&g_leaf, out, sizeof(out), &written) ==
+                  MICROTEL_LEAF_ERR_STATE,
+              "metrics_encode before an attach");
+        return;
+    }
+    check(microtel_leaf_metrics_attach(&g_leaf, &config, series, sizeof(series)) ==
+              MICROTEL_LEAF_OK,
+          "metrics_attach");
+    call_record(&attr);
+    check(microtel_leaf_metrics_encoded_size(&g_leaf) > 0u, "metrics_encoded_size");
+    check(microtel_leaf_metrics_encode(&g_leaf, out, sizeof(out), &written) == MICROTEL_LEAF_OK &&
+              written > 0u,
+          "metrics_encode");
+    check(microtel_leaf_metrics_encode_to(&g_leaf, &probe_write, &streamed, &written) ==
+                  MICROTEL_LEAF_OK &&
+              streamed == written,
+          "metrics_encode_to");
+}
+#endif
+
 int main(void)
 {
     static const char scope[] = "leaf-config-probe";
@@ -143,6 +277,9 @@ int main(void)
           "clock_sync");
 #if PROBE_TRACES
     call_traces();
+#endif
+#if PROBE_METRICS
+    call_metrics();
 #endif
     microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
     check(counters.dropped_spans == 0u, "get_counters");

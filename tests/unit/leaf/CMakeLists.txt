@@ -34,6 +34,8 @@
 # microtel_leaf_target_<backend>_test is the C runner of tests/leaf/target/ (no
 # gtest, no heap), which ci/scripts/leaf-target.sh also runs on bare-metal
 # Cortex-M under QEMU; here it runs on the host, like the rest of the suite.
+# microtel_leaf_target_metrics_<backend>_test is the same runner built against
+# the metrics-only profile.
 #
 # Paths are relative to this directory, not CMAKE_SOURCE_DIR, because
 # tests/leaf/target/CMakeLists.txt also adds this directory to a project of its
@@ -125,4 +127,12 @@ foreach(backend upb wire)
         BACKEND ${backend} LIB ${backend_lib} PLATFORM hosted)
     add_test(NAME microtel_leaf_target_${backend}_test COMMAND microtel_leaf_target_${backend}_test)
     set_tests_properties(microtel_leaf_target_${backend}_test PROPERTIES LABELS "unit")
+endforeach()
+# The same runner for the metrics-only profile.
+foreach(backend upb wire)
+    microtel_leaf_target_runner(microtel_leaf_target_metrics_${backend}_test
+        BACKEND ${backend} LIB microtel_leaf_metrics_${backend} PLATFORM hosted)
+    add_test(NAME microtel_leaf_target_metrics_${backend}_test
+        COMMAND microtel_leaf_target_metrics_${backend}_test)
+    set_tests_properties(microtel_leaf_target_metrics_${backend}_test PROPERTIES LABELS "unit")
 endforeach()

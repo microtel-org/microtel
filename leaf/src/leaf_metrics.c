@@ -612,9 +612,9 @@ int microtel_leaf_internal_next_point_attr(const microtel_leaf_internal_point* p
 
 /* The payload header (leaf_payload.c), the series, and the metrics drop
  * counter (§2.3). */
-static void build_batch(const leaf_state* st,
-                        const metrics_hdr* h,
-                        microtel_leaf_internal_metrics_batch* b)
+static void build_metrics_batch(const leaf_state* st,
+                                const metrics_hdr* h,
+                                microtel_leaf_internal_metrics_batch* b)
 {
     microtel_leaf_internal_begin_metrics_batch(st, b, h->seq + 1u, h->attach_time);
     if (st->counters.dropped_measurements > 0u)
@@ -634,9 +634,9 @@ static void build_batch(const leaf_state* st,
 /* Encoding                                                                 */
 /* ------------------------------------------------------------------------ */
 
-static microtel_leaf_status_t encode_with(leaf_state* st,
-                                          const microtel_leaf_internal_sink* sink,
-                                          size_t* written)
+static microtel_leaf_status_t metrics_encode_with(leaf_state* st,
+                                                  const microtel_leaf_internal_sink* sink,
+                                                  size_t* written)
 {
     microtel_leaf_internal_metrics_batch batch;
     metrics_hdr h;
@@ -646,7 +646,7 @@ static microtel_leaf_status_t encode_with(leaf_state* st,
         return MICROTEL_LEAF_ERR_STATE;
     }
     h = get_hdr(st);
-    build_batch(st, &h, &batch);
+    build_metrics_batch(st, &h, &batch);
     status = BACKEND_ENCODE_METRICS(&batch, sink, st->scratch, st->scratch_size, written);
     if (status == MICROTEL_LEAF_OK)
     {
@@ -670,7 +670,7 @@ microtel_leaf_status_t microtel_leaf_metrics_encode(microtel_leaf_t* leaf,
     {
         return status;
     }
-    return encode_with(state_of(leaf), &sink, written);
+    return metrics_encode_with(state_of(leaf), &sink, written);
 }
 
 microtel_leaf_status_t microtel_leaf_metrics_encode_to(microtel_leaf_t* leaf,
@@ -686,7 +686,7 @@ microtel_leaf_status_t microtel_leaf_metrics_encode_to(microtel_leaf_t* leaf,
     {
         return status;
     }
-    return encode_with(state_of(leaf), &sink, written);
+    return metrics_encode_with(state_of(leaf), &sink, written);
 }
 
 /* ------------------------------------------------------------------------ */

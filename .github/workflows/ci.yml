@@ -454,10 +454,11 @@ jobs:
   # examples/leaf/size_probe.c with --gc-sections and writes the leaf's
   # .text / .rodata / .data / .bss and the worst-case stack of every public
   # entry point (ci/scripts/leaf-stack.py) to the job summary, with an OVER /
-  # UNDER line against the flash target (< 7,500 bytes wire, < 30 KB upb).
-  # The targets are not gates. The trace-only budget of cortex-m0plus / wire
-  # is (docs/leaf-metrics-logs-design.md §5): flash <= 6,700 bytes and static
-  # stack <= 808. The job also fails if the build, the link, the stack
+  # UNDER line against the flash target (< 7,500 bytes wire, < 30 KB upb;
+  # metrics-only wire < 6,000), for each profile: traces only and metrics only
+  # (docs/leaf-metrics-logs-design.md §5). The targets are not gates. The
+  # trace-only budget of cortex-m0plus / wire is: flash <= 6,700 bytes and
+  # static stack <= 808. The job also fails if the build, the link, the stack
   # analysis or the closure scan (target nm; wire: no heap) fails.
   leaf-footprint:
     runs-on: ubuntu-24.04
@@ -469,11 +470,12 @@ jobs:
       matrix:
         target: [cortex-m0plus, cortex-m4, aarch64]
         encoder: [wire, upb]
+        profile: [traces, metrics]
         include:
           - { target: cortex-m0plus, packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
           - { target: cortex-m4,     packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
           - { target: aarch64,       packages: gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross }
-    name: leaf-footprint / ${{ matrix.target }} / ${{ matrix.encoder }}
+    name: leaf-footprint / ${{ matrix.target }} / ${{ matrix.encoder }} / ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v4
         if: needs.changes.outputs.code != 'false'
@@ -486,7 +488,7 @@ jobs:
             cmake ninja-build python3 ${{ matrix.packages }}
       - name: Measure and scan
         if: needs.changes.outputs.code != 'false'
-        run: ci/scripts/leaf-footprint.sh ${{ matrix.target }} ${{ matrix.encoder }}
+        run: ci/scripts/leaf-footprint.sh --profile ${{ matrix.profile }} ${{ matrix.target }} ${{ matrix.encoder }}
 
   # The leaf's tests on other targets (issue #351, ci/scripts/leaf-target.sh):
   # bare-metal Cortex-M0+ code on QEMU's Cortex-M0 (micro:bit; ARMv6-M, no
@@ -494,7 +496,9 @@ jobs:
   # (MPS2 AN386), running the C runner of tests/leaf/target/ over Arm
   # semihosting; and the full gtest leaf suite plus the runner under
   # qemu-aarch64 and as a 32-bit i686 process. The runner also reports the
-  # stack each public entry point used, to the job summary.
+  # stack each public entry point used, to the job summary. Each target runs
+  # the traces-only and the metrics-only profile (docs/leaf-metrics-logs-
+  # design.md §6); the gtest suite runs with the traces profile.
   leaf-target:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -503,12 +507,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        target: [cortex-m0plus, cortex-m4, aarch64, i686]
+        profile: [traces, metrics]
         include:
           - { target: cortex-m0plus, packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm }
           - { target: cortex-m4,     packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm }
           - { target: aarch64,       packages: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user }
           - { target: i686,          packages: gcc-i686-linux-gnu g++-i686-linux-gnu }
-    name: leaf-target / ${{ matrix.target }}
+    name: leaf-target / ${{ matrix.target }} / ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v4
         if: needs.changes.outputs.code != 'false'
@@ -521,7 +527,7 @@ jobs:
             cmake ninja-build ${{ matrix.packages }}
       - name: Build and run
         if: needs.changes.outputs.code != 'false'
-        run: ci/scripts/leaf-target.sh ${{ matrix.target }}
+        run: ci/scripts/leaf-target.sh --profile ${{ matrix.profile }} ${{ matrix.target }}
 
   consumer-smoke:
     runs-on: ubuntu-24.04

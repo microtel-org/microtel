@@ -15,17 +15,19 @@
 #                  (every backend and the byte-identity test) and the C runner.
 #   i686           32-bit x86 Linux, run natively: the same as aarch64.
 #
-# The C runner (tests/leaf/target/leaf_target_test.c) checks the 13 golden
-# vectors byte for byte and a subset of the leaf API tests, with every buffer
-# also at odd byte offsets, and prints the stack each public entry point used
-# (stack painting). Those lines go to stdout and, in CI, the job summary.
+# The C runner (tests/leaf/target/leaf_target_test.c) checks the profile's
+# golden vectors byte for byte and a subset of the leaf API tests, with every
+# buffer also at odd byte offsets, and prints the stack each public entry point
+# used (stack painting). Those lines go to stdout and, in CI, the job summary.
 #
 # Usage:  ci/scripts/leaf-target.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64|i686>
 #                                   [work-dir]
 #
 # --profile is which signals the leaf is built with (docs/leaf-metrics-logs-
-# design.md §6): traces (the default) is the only one with a runner yet;
-# metrics lands with #566, logs and all with #569.
+# design.md §6): traces (the default) or metrics (the counter, up-down counter
+# and gauge kinds); logs and all land with #569. The metrics profile runs the
+# C runner alone on aarch64 and i686: the gtest suite needs traces, and runs
+# against every signal in the traces profile.
 #
 # Needs CMake, Ninja and, per target: gcc-arm-none-eabi libnewlib-arm-none-eabi
 # qemu-system-arm (Cortex-M); gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
@@ -45,8 +47,7 @@ case "$PROFILE" in
         PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=ON -DMICROTEL_LEAF_METRICS=OFF -DMICROTEL_LEAF_LOGS=OFF)
         ;;
     metrics)
-        echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf metrics (#566)" >&2
-        exit 2
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF)
         ;;
     logs | all)
         echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf logs (#569)" >&2
@@ -59,6 +60,11 @@ case "$PROFILE" in
 esac
 
 TARGET="${1:?usage: leaf-target.sh [--profile <profile>] <cortex-m0plus|cortex-m4|aarch64|i686> [work-dir]}"
+# The gtest leaf suite on a hosted target: with the traces profile only.
+GTEST=ON
+if [[ "$PROFILE" != traces ]]; then
+    GTEST=OFF
+fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="$(mkdir -p "${2:-build-target-${TARGET}}" && cd "${2:-build-target-${TARGET}}" && pwd)"
 readonly QEMU_TIMEOUT_SECONDS=300
@@ -82,13 +88,13 @@ case "$TARGET" in
         ;;
     aarch64)
         CONFIG=(-DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/cmake/toolchains/aarch64-linux-gnu.cmake"
-            -DMICROTEL_LEAF_TARGET_GTEST=ON
+            -DMICROTEL_LEAF_TARGET_GTEST="$GTEST"
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-L;/usr/aarch64-linux-gnu")
         ;;
     i686)
         # Static: the x86-64 host has no 32-bit loader, only the cross libc.
         CONFIG=(-DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/cmake/toolchains/i686-linux-gnu.cmake"
-            -DMICROTEL_LEAF_TARGET_GTEST=ON -DCMAKE_EXE_LINKER_FLAGS=-static)
+            -DMICROTEL_LEAF_TARGET_GTEST="$GTEST" -DCMAKE_EXE_LINKER_FLAGS=-static)
         ;;
     *)
         echo "leaf-target: unknown target '$TARGET'" >&2
@@ -97,7 +103,7 @@ case "$TARGET" in
 esac
 
 BUILD_DIR="${WORK_DIR}/build"
-echo "leaf-target: $TARGET"
+echo "leaf-target: $TARGET, profile $PROFILE"
 # MinSizeRel (-Os): the build the footprint figures are for, so the measured
 # stack is the stack of the code whose size is published.
 cmake -S "${REPO_ROOT}/tests/leaf/target" -B "$BUILD_DIR" -G Ninja \
@@ -144,11 +150,12 @@ else
     done
 fi
 
-SUMMARY="### leaf-target / ${TARGET}
+SUMMARY="### leaf-target / ${TARGET} / ${PROFILE}
 
 Stack used per public entry point, measured by painting (bytes; the probe
-scenario of \`examples/leaf/size_probe.c\`, and \`encode_to_nested\` for a span
-with an event with attributes, the deepest nesting):
+scenario of \`examples/leaf/size_probe.c\`, \`encode_to_nested\` for a span
+with an event with attributes, the deepest trace nesting, and
+\`metrics_encode_to_rich\` for every metric kind with attributes):
 
 \`\`\`
 $(grep -E '^(# microtel|stack )' "$LOG")
