@@ -442,6 +442,9 @@ jobs:
         if: needs.changes.outputs.code != 'false'
         env:
           CC: gcc
+        # shell: bash adds -o pipefail, so a failing matrix fails the step
+        # through the tee (the default shell is bash -e only).
+        shell: bash
         run: ci/scripts/leaf-config-matrix.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Leaf footprint and closure (docs/leaf-concentrator-design.md §7.6, ICP 0031
@@ -452,8 +455,10 @@ jobs:
   # .text / .rodata / .data / .bss and the worst-case stack of every public
   # entry point (ci/scripts/leaf-stack.py) to the job summary, with an OVER /
   # UNDER line against the flash target (< 7,500 bytes wire, < 30 KB upb).
-  # The targets are not gates: the job fails only if the build, the link, the
-  # stack analysis or the closure scan (target nm; wire: no heap) fails.
+  # The targets are not gates. The trace-only budget of cortex-m0plus / wire
+  # is (docs/leaf-metrics-logs-design.md §5): flash <= 6,700 bytes and static
+  # stack <= 808. The job also fails if the build, the link, the stack
+  # analysis or the closure scan (target nm; wire: no heap) fails.
   leaf-footprint:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

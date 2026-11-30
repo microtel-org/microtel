@@ -30,8 +30,12 @@
 # one (issue #351). The upb probe gets a caller-owned encode scratch.
 #
 # The flash figures are targets, not gates (< 7,500 bytes wire per ICP 0051
-# Decision 3, < 30 KB upb): the script prints OVER or UNDER and fails only if
-# the build, the link, the stack analysis or the closure scan fails.
+# Decision 3, < 30 KB upb): the script prints OVER or UNDER. One budget is a
+# gate (docs/leaf-metrics-logs-design.md §5, ICP 0049 Decision 3): the
+# trace-only wire leaf on Cortex-M0+ keeps v1.4.0's footprint, at most 6,700
+# bytes of flash and an 808-byte worst-case static stack. The script fails if
+# that cell is over either, or if the build, the link, the stack analysis or
+# the closure scan fails. The report is printed either way.
 set -euo pipefail
 
 PROFILE=traces
@@ -65,6 +69,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 readonly UPB_TARGET_BYTES=$((30 * 1024))
 readonly WIRE_TARGET_BYTES=7500
+# The trace-only gate: v1.4.0 measured 6,629 bytes and 808.
+readonly TRACES_M0PLUS_FLASH_GATE=6700
+readonly TRACES_M0PLUS_STACK_GATE=808
 
 case "$TARGET" in
     cortex-m0plus | cortex-m4)
@@ -150,10 +157,17 @@ MAP="${WORK_DIR}/size_probe.map"
     -Wl,--gc-sections -Wl,-Map="$MAP" "${LINK_FLAGS[@]}" \
     -o "$PROBE"
 
+FLASH_GATE=()
+STACK_GATE=()
+if [[ "$PROFILE" == traces && "$TARGET" == cortex-m0plus && "$ENCODER" == wire ]]; then
+    FLASH_GATE=(--gate="$TRACES_M0PLUS_FLASH_GATE")
+    STACK_GATE=(--gate="$TRACES_M0PLUS_STACK_GATE")
+fi
+GATE_FAILED=0
 REPORT="$(python3 "${REPO_ROOT}/ci/scripts/leaf-footprint.py" "$MAP" \
-    "$TARGET ($ENCODER)" "$TARGET_BYTES")"
+    "$TARGET ($ENCODER)" "$TARGET_BYTES" "${FLASH_GATE[@]}")" || GATE_FAILED=1
 STACK="$(python3 "${REPO_ROOT}/ci/scripts/leaf-stack.py" "$BUILD_DIR" "$ENCODER" \
-    "$TARGET ($ENCODER)")"
+    "$TARGET ($ENCODER)" "${STACK_GATE[@]}")" || GATE_FAILED=1
 IMAGE="$("${PREFIX}-size" "$PROBE")"
 # The caller-owned RAM: leaf state, record buffer and (upb) scratch.
 CALLER_RAM="$("${PREFIX}-nm" --print-size --size-sort "$PROBE" |
@@ -187,3 +201,10 @@ fi
 
 # Closure: the same gate the host leaf-standalone job runs, with the target nm.
 NM="${PREFIX}-nm" "${REPO_ROOT}/ci/scripts/symbol-scan.sh" --prefix "$INSTALL_DIR"
+
+if [[ $GATE_FAILED -ne 0 ]]; then
+    echo "leaf-footprint: FAIL: $TARGET ($ENCODER): the footprint report or the stack analysis failed" \
+        "(see above; for the trace-only Cortex-M0+ wire leaf, flash ≤ $TRACES_M0PLUS_FLASH_GATE" \
+        "and stack ≤ $TRACES_M0PLUS_STACK_GATE bytes are gates)" >&2
+    exit 1
+fi

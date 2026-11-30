@@ -25,7 +25,11 @@ does not declare, fails the run, so the figure cannot silently leave a path out.
 libc (memcpy, memset, ...) has no .ci file and counts as 0 bytes; the functions
 are listed under the table.
 
-Usage: leaf-stack.py <build-dir> <upb|wire> [label]
+With --gate=<bytes> (the trace-only Cortex-M0+ wire budget,
+docs/leaf-metrics-logs-design.md §5, which leaf-footprint.sh passes), any entry
+point deeper than the gate exits 1 after the table.
+
+Usage: leaf-stack.py <build-dir> <upb|wire> [label] [--gate=<bytes>]
 """
 
 import os
@@ -209,11 +213,18 @@ def load_graph(build_dir):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[2] not in RECURSION:
+    gate = None
+    args = []
+    for arg in argv[1:]:
+        if arg.startswith("--gate="):
+            gate = int(arg.split("=", 1)[1])
+        else:
+            args.append(arg)
+    if len(args) < 2 or args[1] not in RECURSION:
         print(__doc__, file=sys.stderr)
         return 2
-    build_dir, backend = argv[1], argv[2]
-    label = argv[3] if len(argv) > 3 else backend
+    build_dir, backend = args[0], args[1]
+    label = args[2] if len(args) > 2 else backend
     graph = load_graph(build_dir)
     if not graph.frame:
         print(f"leaf-stack: no .ci files under {build_dir} (build with -fcallgraph-info=su)",
@@ -248,6 +259,17 @@ def main(argv):
     if graph.dynamic:
         print("Dynamic frames (the figure is a lower bound): "
               + ", ".join(sorted(base_name(t) for t in graph.dynamic)) + ".")
+    if gate is None:
+        return 0
+    deepest = max(depth for _, depth, _ in rows)
+    verdict = "WITHIN" if deepest <= gate else "OVER"
+    print(f"\n**{verdict} the {gate:,}-byte trace-only stack gate** (deepest entry point "
+          f"{deepest:,} bytes; docs/leaf-metrics-logs-design.md §5). A gate: over it fails the job.")
+    over = [entry for entry, depth, _ in rows if depth > gate]
+    if over:
+        print(f"leaf-stack: {label}: over the {gate:,}-byte stack gate: " + ", ".join(over),
+              file=sys.stderr)
+        return 1
     return 0
 
 

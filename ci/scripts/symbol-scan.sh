@@ -239,17 +239,21 @@ symbols_of() {
 #     (§1.9). Only defined symbols count: its undefined references are to libc
 #     and to the renamed upb archives, which the passes above already cover.
 #
-#   - a leaf built with traces keeps v1.4.0's public API (docs/leaf-metrics-
-#     logs-design.md §6, "Trace-only invariance"): when libmicrotel_leaf.a
-#     defines microtel_leaf_span_start, its public globals (microtel_leaf_
-#     but not microtel_leaf_internal_) are exactly those listed in
-#     ci/scripts/leaf-public-symbols.txt plus microtel_leaf_features. The
-#     metrics (#566) and logs (#569) PRs add their own functions to what a
-#     build with those signals may define.
+#   - the leaf's public globals (microtel_leaf_ but not microtel_leaf_internal_)
+#     are fixed (docs/leaf-metrics-logs-design.md §6, "Trace-only invariance").
+#     When libmicrotel_leaf.a defines microtel_leaf_span_start, they are
+#     exactly those listed in ci/scripts/leaf-public-symbols.txt plus
+#     microtel_leaf_features: v1.4.0's API. Without it (a leaf built with
+#     MICROTEL_LEAF_TRACES=0), they are that set less the trace API (the span
+#     and encode functions), so a trace function that is not compiled out
+#     fails here too. The metrics (#566) and logs (#569) PRs add their own
+#     functions to what a build with those signals may define.
 #
 #   - a wire leaf needs no heap: when libmicrotel_leaf.a is built with the
-#     wire backend (it defines microtel_leaf_internal_encode_wire, ICP 0051
-#     Decision 3), it may not reference an allocator. This is the mechanical
+#     wire backend (it defines microtel_leaf_internal_wire_put_len_field,
+#     which backend_wire.c, the wire backend's common file, defines whatever
+#     signals are on; ICP 0051 Decision 3), it may not reference an
+#     allocator. This is the mechanical
 #     form of §7.6's "the wire leaf needs no heap". A upb leaf does reference
 #     malloc: upb falls back to the heap when no scratch buffer is configured
 #     (§2.2).
@@ -261,11 +265,12 @@ LEAF_ARCHIVE_NAME='libmicrotel_leaf.a'
 LEAF_C_ARCHIVES_PATTERN='/libmicrotel_(leaf|upb_runtime|upb_gen|utf8_range)\.a$'
 CXX_RUNTIME_PATTERN='^(_Z|__cxa_|__gxx_personality)'
 LEAF_PREFIX_PATTERN='^microtel_leaf_'
-NO_HEAP_LEAF_MARKER='^microtel_leaf_internal_encode_wire$'
+NO_HEAP_LEAF_MARKER='^microtel_leaf_internal_wire_put_len_field$'
 LEAF_INTERNAL_PATTERN='^microtel_leaf_internal_'
 LEAF_TRACES_MARKER='microtel_leaf_span_start'
 LEAF_PUBLIC_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leaf-public-symbols.txt"
 LEAF_PUBLIC_ADDED='microtel_leaf_features'
+LEAF_TRACE_API_PATTERN='^microtel_leaf_(span_|encode)'
 HEAP_PATTERN='^(malloc|calloc|realloc|free|aligned_alloc|posix_memalign)$'
 
 forbidden_violations=0
@@ -312,6 +317,7 @@ done
 leaf_present=0
 heap_free_leaf=0
 traces_leaf=0
+core_leaf=0
 for artifact in "${ARTIFACTS[@]}"; do
     if [[ $INSTRUMENTED -eq 1 ]]; then
         break
@@ -362,18 +368,21 @@ if [[ $leaf_present -eq 1 ]]; then
                 | grep -Ev "$LEAF_INTERNAL_PATTERN" \
                 | sort -u || true
         )
+        expected=$({ grep -v '^#' "$LEAF_PUBLIC_LIST"; echo "$LEAF_PUBLIC_ADDED"; } | sort -u)
         if grep -qx "$LEAF_TRACES_MARKER" <<<"$public"; then
             traces_leaf=1
-            hits=$(
-                diff <({ grep -v '^#' "$LEAF_PUBLIC_LIST"; echo "$LEAF_PUBLIC_ADDED"; } | sort -u) \
-                    <(echo "$public") || true
-            )
-            if [[ -n "$hits" ]]; then
-                echo "symbol-scan: leaf public globals differ from v1.4.0's in $artifact" >&2
-                echo "symbol-scan: (< expected only, > defined only; $LEAF_PUBLIC_LIST)" >&2
-                grep -E '^[<>]' <<<"$hits" | sed 's/^/    /' >&2
-                leaf_violations=$((leaf_violations + 1))
-            fi
+            which="v1.4.0's"
+        else
+            core_leaf=1
+            expected=$(grep -Ev "$LEAF_TRACE_API_PATTERN" <<<"$expected")
+            which="v1.4.0's less the trace API (a leaf without traces)"
+        fi
+        hits=$(diff <(echo "$expected") <(echo "$public") || true)
+        if [[ -n "$hits" ]]; then
+            echo "symbol-scan: leaf public globals differ from $which in $artifact" >&2
+            echo "symbol-scan: (< expected only, > defined only; $LEAF_PUBLIC_LIST)" >&2
+            grep -E '^[<>]' <<<"$hits" | sed 's/^/    /' >&2
+            leaf_violations=$((leaf_violations + 1))
         fi
     done
 fi
@@ -403,8 +412,8 @@ if [[ $leaf_violations -ne 0 ]]; then
     echo >&2
     echo "symbol-scan: $leaf_violations leaf check(s) failed. The leaf and its C archives" >&2
     echo "symbol-scan: carry no C++ runtime, every leaf global starts with microtel_leaf_," >&2
-    echo "symbol-scan: a wire leaf references no heap allocator, and a leaf with traces" >&2
-    echo "symbol-scan: keeps v1.4.0's public globals — see docs/leaf-concentrator-design.md" >&2
+    echo "symbol-scan: a wire leaf references no heap allocator, and the leaf keeps" >&2
+    echo "symbol-scan: v1.4.0's public globals — see docs/leaf-concentrator-design.md" >&2
     echo "symbol-scan: §1.9, §7.6 and docs/leaf-metrics-logs-design.md §6." >&2
 fi
 
@@ -436,4 +445,7 @@ if [[ $heap_free_leaf -eq 1 ]]; then
 fi
 if [[ $traces_leaf -eq 1 ]]; then
     echo "symbol-scan: clean — the leaf's public globals are v1.4.0's plus $LEAF_PUBLIC_ADDED"
+fi
+if [[ $core_leaf -eq 1 ]]; then
+    echo "symbol-scan: clean — the leaf without traces defines v1.4.0's public globals less the trace API, plus $LEAF_PUBLIC_ADDED"
 fi

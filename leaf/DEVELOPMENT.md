@@ -80,8 +80,11 @@ locally with a host C compiler, CMake and Ninja) builds the design's eight
 covering configurations of the switches with both backends, 16 builds, from
 every file under `leaf/src/` with `-std=c11 -pedantic-errors -Werror`. Each
 links `tests/leaf/config/leaf_config_probe.c`, which calls every enabled
-function; a probe without traces must link nothing the trace files define.
-Then each invalid selection must fail to compile with its message.
+function, and is archived and run through `ci/scripts/symbol-scan.sh`. Without
+traces, the trace files' objects must define nothing and the probe must link
+nothing they define. One more build takes its switches from a header named by
+`MICROTEL_LEAF_CONFIG_FILE`. Then each invalid selection must fail to compile
+with its message.
 
 `tests/leaf/target/` runs the leaf away from the x86-64 host
 (`ci/scripts/leaf-target.sh`, the `leaf-target` CI job): a C runner with no

@@ -10,11 +10,13 @@ sums them per leaf archive and per section kind, and prints a Markdown report
 with one clear line against the flash target.
 
 The targets are not gates (ICP 0051: < 7,500 bytes wire; ICP 0031: < 30 KB
-upb), so the exit status is 0 whether the leaf is over or under. It is 1 only
-when the map holds no leaf section at all, which means the probe was not
-linked against the leaf.
+upb): the report says OVER or UNDER either way. A gate is: with --gate=<bytes>
+(the trace-only Cortex-M0+ wire budget, docs/leaf-metrics-logs-design.md §5,
+which leaf-footprint.sh passes), flash above it exits 1 after the report. The
+exit status is also 1 when the map holds no leaf section at all, which means
+the probe was not linked against the leaf.
 
-Usage: leaf-footprint.py <map> <label> <target-bytes>
+Usage: leaf-footprint.py <map> <label> <target-bytes> [--gate=<bytes>]
 """
 
 import re
@@ -102,7 +104,7 @@ def tally(lines):
     return sizes
 
 
-def report(sizes, label, target):
+def report(sizes, label, target, gate=None):
     """The Markdown report; returns (text, flash_bytes)."""
     parts = sorted({part for part, _ in sizes})
     rows = ["| part | " + " | ".join(f".{k}" if k != "unwind" else "unwind" for k in KINDS) + " |",
@@ -133,23 +135,45 @@ def report(sizes, label, target):
         f"- Unwind tables (not counted; firmware drops them with "
         f"`-fno-asynchronous-unwind-tables`): {totals['unwind']:,} bytes",
         f"- **{verdict} the {target_text} flash target** "
-        f"({flash:,} of {target:,} bytes). A target, not a gate, in v1.2.",
+        f"({flash:,} of {target:,} bytes). A target, not a gate.",
+        *gate_lines(flash, gate),
         "",
     ])
     return text, flash
 
 
+def gate_lines(flash, gate):
+    """The report line for the flash gate, if there is one."""
+    if gate is None:
+        return []
+    verdict = "WITHIN" if flash <= gate else "OVER"
+    return [f"- **{verdict} the {gate:,}-byte trace-only flash gate** "
+            f"({flash:,} of {gate:,} bytes; docs/leaf-metrics-logs-design.md §5). A gate: "
+            "over it fails the job."]
+
+
 def main(argv):
-    if len(argv) != 4:
+    gate = None
+    args = []
+    for arg in argv[1:]:
+        if arg.startswith("--gate="):
+            gate = int(arg.split("=", 1)[1])
+        else:
+            args.append(arg)
+    if len(args) != 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
-    with open(argv[1], encoding="utf-8", errors="replace") as handle:
+    with open(args[0], encoding="utf-8", errors="replace") as handle:
         sizes = tally(handle)
     if not sizes:
-        print(f"leaf-footprint: no leaf input sections in {argv[1]}", file=sys.stderr)
+        print(f"leaf-footprint: no leaf input sections in {args[0]}", file=sys.stderr)
         return 1
-    text, _ = report(sizes, argv[2], int(argv[3]))
+    text, flash = report(sizes, args[1], int(args[2]), gate)
     print(text)
+    if gate is not None and flash > gate:
+        print(f"leaf-footprint: {args[1]}: flash {flash:,} bytes is over the "
+              f"{gate:,}-byte gate", file=sys.stderr)
+        return 1
     return 0
 
 
