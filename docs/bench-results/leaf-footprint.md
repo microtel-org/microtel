@@ -108,8 +108,8 @@ with the same image and toolchains as above:
 | Cortex-M0+ | upb | **13,699** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
 | Cortex-M4 | wire | **4,706** | 0 | 512 | 744 | 272 | 728 | 284 |
 | Cortex-M4 | upb | **13,577** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
-| aarch64 Linux | wire | **7,828** | 0 | 512 | 1,312 | 384 | | |
-| aarch64 Linux | upb | **21,859** | 1,185 | 2,560 | 5,728 | 384 | | |
+| aarch64 Linux | wire | **7,828** | 0 | 512 | 1,312 | 384 | 1,300 | 372 |
+| aarch64 Linux | upb | **21,859** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
 
 - **Within the design's budget.** §5 sets the metrics-only `wire` target on
   Cortex-M0+ at ≤ 6,000 bytes of flash and ≤ 640 of caller RAM (a target,
@@ -127,7 +127,8 @@ with the same image and toolchains as above:
   AnyValue), so `leaf-stack.py` allows upb's `encode_message` eight levels for
   this profile. The measured encode is also taken on every kind with
   attributes (`metrics_encode_to_rich`): 752 on Cortex-M0+ `wire`, 728 on
-  Cortex-M4 `wire`, 2,024 on Cortex-M4 upb.
+  Cortex-M4 `wire`, 2,024 on Cortex-M4 upb. On i686 the measured encode is
+  980 `wire` and 2,992 upb, and the record call 420.
 - **The trace-only build is unchanged** by #566: measured again on
   Cortex-M0+ `wire` (6,575 bytes, 800 static, the same size for every
   symbol) and Cortex-M4 `wire` and upb (6,469 and 14,740), with the same
