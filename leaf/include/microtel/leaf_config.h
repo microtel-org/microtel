@@ -35,11 +35,13 @@
 #include MICROTEL_LEAF_CONFIG_FILE
 #endif
 
-/* A switch is valid only as the token 0 or 1: anything else (2, ON, empty)
- * pastes to an undefined MICROTEL_LEAF_IS_BIT_x, which #if reads as 0. */
-#define MICROTEL_LEAF_IS_BIT_0 1
-#define MICROTEL_LEAF_IS_BIT_1 1
-#define MICROTEL_LEAF_IS_BIT_(value) MICROTEL_LEAF_IS_BIT_##value
+/* A switch is valid only as the single token 0 or 1. The value is pasted on
+ * both sides, so one other token (2, ON) or none gives an undefined
+ * MICROTEL_LEAF_IS_BIT_x_END, which #if reads as 0, and more than one (1+0)
+ * leaves a malformed #if expression, which is a hard error too. */
+#define MICROTEL_LEAF_IS_BIT_0_END 1
+#define MICROTEL_LEAF_IS_BIT_1_END 1
+#define MICROTEL_LEAF_IS_BIT_(value) MICROTEL_LEAF_IS_BIT_##value##_END
 #define MICROTEL_LEAF_IS_BIT(value) MICROTEL_LEAF_IS_BIT_(value)
 
 /* Signals. */
@@ -61,6 +63,22 @@
 #endif
 #if !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_LOGS)
 #error "microtel-leaf: MICROTEL_LEAF_LOGS must be 0 or 1"
+#endif
+
+/* Kind switches the user set, validated before the checks below read them;
+ * the defaults that follow are 0 or 1 already. */
+#if defined(MICROTEL_LEAF_METRIC_COUNTER) && !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_COUNTER)
+#error "microtel-leaf: MICROTEL_LEAF_METRIC_COUNTER must be 0 or 1"
+#endif
+#if defined(MICROTEL_LEAF_METRIC_UPDOWN_COUNTER) &&                                                \
+    !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_UPDOWN_COUNTER)
+#error "microtel-leaf: MICROTEL_LEAF_METRIC_UPDOWN_COUNTER must be 0 or 1"
+#endif
+#if defined(MICROTEL_LEAF_METRIC_GAUGE) && !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_GAUGE)
+#error "microtel-leaf: MICROTEL_LEAF_METRIC_GAUGE must be 0 or 1"
+#endif
+#if defined(MICROTEL_LEAF_METRIC_HISTOGRAM) && !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_HISTOGRAM)
+#error "microtel-leaf: MICROTEL_LEAF_METRIC_HISTOGRAM must be 0 or 1"
 #endif
 
 /* A kind switched on while metrics are off, checked before the defaults. */
@@ -98,19 +116,6 @@
 #define MICROTEL_LEAF_METRIC_HISTOGRAM 0
 #endif
 
-#if !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_COUNTER)
-#error "microtel-leaf: MICROTEL_LEAF_METRIC_COUNTER must be 0 or 1"
-#endif
-#if !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_UPDOWN_COUNTER)
-#error "microtel-leaf: MICROTEL_LEAF_METRIC_UPDOWN_COUNTER must be 0 or 1"
-#endif
-#if !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_GAUGE)
-#error "microtel-leaf: MICROTEL_LEAF_METRIC_GAUGE must be 0 or 1"
-#endif
-#if !MICROTEL_LEAF_IS_BIT(MICROTEL_LEAF_METRIC_HISTOGRAM)
-#error "microtel-leaf: MICROTEL_LEAF_METRIC_HISTOGRAM must be 0 or 1"
-#endif
-
 #if !MICROTEL_LEAF_TRACES && !MICROTEL_LEAF_METRICS && !MICROTEL_LEAF_LOGS
 #error                                                                                             \
     "microtel-leaf: no signal selected: set MICROTEL_LEAF_TRACES, MICROTEL_LEAF_METRICS or MICROTEL_LEAF_LOGS to 1"
@@ -136,13 +141,13 @@
 #define MICROTEL_LEAF_FEATURE_METRIC_HISTOGRAM 0x800u
 
 #define MICROTEL_LEAF_FEATURES                                                                     \
-    ((MICROTEL_LEAF_TRACES * MICROTEL_LEAF_FEATURE_TRACES) |                                       \
-     (MICROTEL_LEAF_METRICS * MICROTEL_LEAF_FEATURE_METRICS) |                                     \
-     (MICROTEL_LEAF_LOGS * MICROTEL_LEAF_FEATURE_LOGS) |                                           \
-     (MICROTEL_LEAF_METRIC_COUNTER * MICROTEL_LEAF_FEATURE_METRIC_COUNTER) |                       \
-     (MICROTEL_LEAF_METRIC_UPDOWN_COUNTER * MICROTEL_LEAF_FEATURE_METRIC_UPDOWN_COUNTER) |         \
-     (MICROTEL_LEAF_METRIC_GAUGE * MICROTEL_LEAF_FEATURE_METRIC_GAUGE) |                           \
-     (MICROTEL_LEAF_METRIC_HISTOGRAM * MICROTEL_LEAF_FEATURE_METRIC_HISTOGRAM))
+    (((MICROTEL_LEAF_TRACES) * MICROTEL_LEAF_FEATURE_TRACES) |                                     \
+     ((MICROTEL_LEAF_METRICS) * MICROTEL_LEAF_FEATURE_METRICS) |                                   \
+     ((MICROTEL_LEAF_LOGS) * MICROTEL_LEAF_FEATURE_LOGS) |                                         \
+     ((MICROTEL_LEAF_METRIC_COUNTER) * MICROTEL_LEAF_FEATURE_METRIC_COUNTER) |                     \
+     ((MICROTEL_LEAF_METRIC_UPDOWN_COUNTER) * MICROTEL_LEAF_FEATURE_METRIC_UPDOWN_COUNTER) |       \
+     ((MICROTEL_LEAF_METRIC_GAUGE) * MICROTEL_LEAF_FEATURE_METRIC_GAUGE) |                         \
+     ((MICROTEL_LEAF_METRIC_HISTOGRAM) * MICROTEL_LEAF_FEATURE_METRIC_HISTOGRAM))
 /** @} */
 
 #endif /* MICROTEL_LEAF_CONFIG_H */

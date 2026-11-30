@@ -117,6 +117,13 @@ Decision 3; design:
   `-DMICROTEL_LEAF_CONFIG_FILE='"my_leaf_config.h"'`. The library and every
   file that includes `leaf.h` must see the same values. The CMake options of
   the same names pass them on to the library and to everything that links it.
+- **CMake or a config header for the signals, not both.** A CMake build always
+  passes the three signal switches (`MICROTEL_LEAF_TRACES` defaults to `ON`,
+  the other two to `OFF`). A header named by `MICROTEL_LEAF_CONFIG_FILE` can
+  then set only the metric-kind switches. A signal switch defined in it too
+  is a macro redefinition: GCC and Clang only warn (unless `-Werror`), and the
+  header's value wins over the library's. To choose signals in a config
+  header, build [without CMake](#without-cmake).
 - **A disabled signal has no API.** With `MICROTEL_LEAF_TRACES=0` the span and
   encode functions are not declared, and a call to one fails to compile with an
   error naming `MICROTEL_LEAF_TRACES`. Its code is not compiled, and

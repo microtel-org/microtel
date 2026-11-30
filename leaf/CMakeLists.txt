@@ -55,10 +55,14 @@ endif()
 # 0049 Decision 3). The contract is the plain C defines that
 # include/microtel/leaf_config.h reads, defaults and validates; these options
 # only pass them through, PUBLIC, so everything that links the leaf compiles
-# leaf.h with the switches the library was built with. A switch left unset is
-# not passed, so the header's default applies: that is how the kind switches
-# default to on only when metrics are. ON / OFF become 1 / 0; any other value
-# is passed as it is, for the header to reject.
+# leaf.h with the switches the library was built with. The three signal
+# options always have a value (their option() default), so a CMake build
+# always passes all three. A kind switch left unset is not passed, so the
+# header's default applies: that is how the kind switches default to on only
+# when metrics are. ON / OFF become 1 / 0; any other value is passed as it is,
+# for the header to reject. A header named by MICROTEL_LEAF_CONFIG_FILE may
+# therefore set only switches the CMake build does not pass; a build that
+# selects signals in such a header compiles leaf/src itself (leaf/README.md).
 option(MICROTEL_LEAF_TRACES "Leaf: build the trace signal" ON)
 option(MICROTEL_LEAF_METRICS "Leaf: build the metric signal (experimental)" OFF)
 option(MICROTEL_LEAF_LOGS "Leaf: build the log signal (experimental)" OFF)
