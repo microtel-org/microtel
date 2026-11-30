@@ -12,11 +12,27 @@ Design: [`docs/leaf-concentrator-design.md`](../docs/leaf-concentrator-design.md
 
 | File | What it is |
 |---|---|
-| `include/microtel/leaf.h` | the only public header; valid C11 and C++ |
-| `src/leaf_core.c` | config, record buffer, span building, ids, clocks, and the batch view backends read |
+| `include/microtel/leaf.h` | the public header; valid C11 and C++ |
+| `include/microtel/leaf_config.h` | the signal and metric-kind switches, their defaults and errors, `MICROTEL_LEAF_FEATURES` ([design](../docs/leaf-metrics-logs-design.md) §1.3) |
+| `src/leaf_core.h` | what the core's files share: the state in `microtel_leaf_t`, cross-file helpers, the sinks; not installed |
+| `src/leaf_core.c` | always: size guards, version and features, config, init / free, the Resource and scope, attribute packing |
+| `src/leaf_time.c` | always: the clock, `clock_sync`, a payload's time mode and encode time |
+| `src/leaf_payload.c` | always: the payload header (reserved attributes, Resource cursor) and size bounds |
+| `src/leaf_region.c` | metrics or logs: the append-only region, which holds the Resource and scope without traces |
+| `src/leaf_arena.h`, `src/leaf_arena.c` | traces: the record buffer's span table, chunk heap and compaction |
+| `src/leaf_trace.c` | traces: the span API, ids, chunk lists, the trace batch cursors and the trace encode |
 | `src/leaf_internal.h` | the core / backend contract (§2.2); not installed |
-| `src/backend_upb.c` | the upb backend — the only leaf file that includes upb headers |
-| `src/backend_wire.c` | the wire backend (the default, [ICP 0051](../docs/icps/0051-leaf-wire-encoder-backend.md)) — writes protobuf itself; includes no third-party header |
+| `src/backend_upb.h`, `src/backend_upb.c` | the upb backend's shared part: arena, KeyValue, Resource, scope, delivery. Only the upb backend's files include upb headers |
+| `src/backend_upb_trace.c` | traces: the upb ExportTraceServiceRequest |
+| `src/backend_wire.h`, `src/backend_wire.c` | the wire backend's shared part (the default, [ICP 0051](../docs/icps/0051-leaf-wire-encoder-backend.md)): field writers and every attribute list; includes no third-party header |
+| `src/backend_wire_trace.c` | traces: the wire ExportTraceServiceRequest |
+
+Each `.c` file is guarded by its signal's switch and compiles to nothing when
+it is off, so every build compiles all of them ([ICP 0049](../docs/icps/0049-leaf-metrics-logs-scope-and-build-selection.md)
+Decision 3). A signal's code reaches a call in another file only through a
+`microtel_leaf_internal_` function. Splitting a hot helper across files costs
+Cortex-M0+ flash, which the trace-only gate (≤ 6,700 bytes) watches: the
+helpers each signal calls once stay `static inline` in the headers.
 | `.clang-tidy` | the C static-analysis profile (§7.8) |
 
 Both backends produce the same bytes for the same spans (§2.3). The wire
@@ -31,9 +47,11 @@ missed. (nanopb was a third backend until phase 2.8, ICP 0051 Decision 7.)
 
 With tests or fuzz harnesses on, the in-tree build also compiles test-only
 archives that are never installed: the leaf with each other backend
-(`microtel_leaf_upb` or `microtel_leaf_wire`) and `microtel_leaf_dual`,
+(`microtel_leaf_upb` or `microtel_leaf_wire`), `microtel_leaf_dual`,
 which links both behind a run-time switch
-(`tests/leaf/dual/`).
+(`tests/leaf/dual/`), and `microtel_leaf_no_traces`, the core with
+`MICROTEL_LEAF_TRACES=0` and `MICROTEL_LEAF_METRICS=1`. The in-tree tests use
+traces, so the in-tree build refuses `MICROTEL_LEAF_TRACES=OFF` with tests on.
 
 ## Tests
 
@@ -48,9 +66,22 @@ same on fuzzed ones.
 Regenerate the vectors after an intended wire change with
 `MICROTEL_LEAF_WRITE_VECTORS=1 build/tests/unit/leaf/microtel_leaf_upb_test`.
 `ci/scripts/symbol-scan.sh` checks the archives: no C++ runtime symbols,
-every global starts with `microtel_leaf_`, and a wire leaf references no heap
-allocator. `microtel_leaf_encoder_nanopb_rejected` checks that
+every global starts with `microtel_leaf_`, a wire leaf references no heap
+allocator, and a leaf with traces defines exactly v1.4.0's public globals
+(`ci/scripts/leaf-public-symbols.txt`) plus `microtel_leaf_features`.
+`microtel_leaf_encoder_nanopb_rejected` checks that
 `MICROTEL_LEAF_ENCODER=nanopb` fails to configure and names `wire`.
+`microtel_leaf_no_traces_test` links `microtel_leaf_no_traces`: no random
+source, the Resource and scope at the start of the record buffer, and the
+feature mask.
+
+`ci/scripts/leaf-config-matrix.sh` (the `leaf-config-matrix` CI job; runs
+locally with a host C compiler, CMake and Ninja) builds the design's eight
+covering configurations of the switches with both backends, 16 builds, from
+every file under `leaf/src/` with `-std=c11 -pedantic-errors -Werror`. Each
+links `tests/leaf/config/leaf_config_probe.c`, which calls every enabled
+function; a probe without traces must link nothing the trace files define.
+Then each invalid selection must fail to compile with its message.
 
 `tests/leaf/target/` runs the leaf away from the x86-64 host
 (`ci/scripts/leaf-target.sh`, the `leaf-target` CI job): a C runner with no
@@ -65,7 +96,7 @@ against a real collector with each backend.
 
 ## Footprint
 
-`ci/scripts/leaf-footprint.sh <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
+`ci/scripts/leaf-footprint.sh [--profile traces] <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
 cross-builds this directory with the toolchain files in `cmake/toolchains/`,
 links `examples/leaf/size_probe.c`, and reports the leaf's `.text`, `.rodata`,
 `.data` and `.bss` and the worst-case stack of every public entry point
