@@ -33,11 +33,18 @@
  * this cannot fix: a fleet whose PRNG, Resource and `boot_id` are all identical
  * on every device produces the same ids everywhere.
  *
+ * **Signals are chosen at compile time** (`microtel/leaf_config.h`, included
+ * first): traces are on by default. With `MICROTEL_LEAF_TRACES=0` the span and
+ * encode functions below are not declared, and a call to one fails to compile
+ * with an error naming the switch. Every type keeps its layout in every build.
+ *
  * Valid C11 (`-std=c11 -pedantic-errors`) and valid C++.
  */
 
 #ifndef MICROTEL_LEAF_H
 #define MICROTEL_LEAF_H
+
+#include "microtel/leaf_config.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -152,10 +159,11 @@ typedef struct microtel_leaf_config
     uint64_t (*now_ns)(void* ctx);
     void* clock_ctx;
 
-    /** Required: fills `out` with `len` random bytes, for trace and span ids.
-     *  The byte stream must differ between devices and between boots of one
-     *  device: seed it from a hardware RNG, or at least from a per-chip unique
-     *  id plus boot_id. It need not be cryptographically secure. */
+    /** Required with traces on: fills `out` with `len` random bytes, for
+     *  trace and span ids. The byte stream must differ between devices and
+     *  between boots of one device: seed it from a hardware RNG, or at least
+     *  from a per-chip unique id plus boot_id. It need not be cryptographically
+     *  secure. May be NULL when traces are compiled out. */
     void (*random_bytes)(void* ctx, uint8_t* out, size_t len);
     void* random_ctx;
 
@@ -216,12 +224,21 @@ typedef struct microtel_leaf_counters
 uint32_t microtel_leaf_version(void);
 
 /**
+ * @brief The signals and metric kinds the library was built with, as the
+ *        MICROTEL_LEAF_FEATURE_* bits of `microtel/leaf_config.h`. Compare it
+ *        with MICROTEL_LEAF_FEATURES at boot to catch a header built with
+ *        other switches than the archive.
+ */
+uint32_t microtel_leaf_features(void);
+
+/**
  * @brief Initialises a leaf.
  *
  * Checks `leaf_size` first and returns MICROTEL_LEAF_ERR_ARG without writing
  * anything if it is smaller than `sizeof(microtel_leaf_t)` as the library was
  * built. Then validates the config and copies the Resource and scope into the
  * record buffer. On any error neither `leaf` nor the record buffer is touched.
+ * With traces compiled out the record buffer holds only the Resource and scope.
  *
  * @param leaf               caller-allocated state
  * @param leaf_size          `sizeof(microtel_leaf_t)`
@@ -244,6 +261,8 @@ microtel_leaf_status_t microtel_leaf_init(microtel_leaf_t* leaf,
  *        MICROTEL_LEAF_ERR_STATE. The record buffer may then be reused.
  */
 void microtel_leaf_free(microtel_leaf_t* leaf);
+
+#if MICROTEL_LEAF_TRACES
 
 /**
  * @brief Starts a span.
@@ -291,6 +310,8 @@ microtel_leaf_status_t microtel_leaf_span_set_status(microtel_leaf_t* leaf,
 /** @brief Ends an open span; it is encoded by the next microtel_leaf_encode. */
 microtel_leaf_status_t microtel_leaf_span_end(microtel_leaf_t* leaf, microtel_leaf_span_t span);
 
+#endif /* MICROTEL_LEAF_TRACES */
+
 /**
  * @brief Records a wall-clock sync for MICROTEL_LEAF_TIME_SYNC_RELATIVE: the leaf
  *        clock read `leaf_now_ns` when Unix time was `unix_ns`.
@@ -305,6 +326,8 @@ microtel_leaf_status_t microtel_leaf_clock_sync(microtel_leaf_t* leaf,
 void microtel_leaf_get_counters(const microtel_leaf_t* leaf,
                                 microtel_leaf_counters_t* out,
                                 size_t out_size);
+
+#if MICROTEL_LEAF_TRACES
 
 /**
  * @brief Encodes every ended span into one ExportTraceServiceRequest in `out`.
@@ -340,6 +363,26 @@ microtel_leaf_status_t microtel_leaf_encode_to(microtel_leaf_t* leaf,
 
 /** @brief Upper bound on the next encode's size, for sizing `out`. 0 on error. */
 size_t microtel_leaf_encoded_size(const microtel_leaf_t* leaf);
+
+#else /* !MICROTEL_LEAF_TRACES */
+
+/** @name Trace functions with traces compiled out
+ *  Each expands to an undeclared identifier, so a call is a compile error in
+ *  every C and C++ compiler, and the error names the switch to set.
+ *  @{ */
+#define microtel_leaf_span_start(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_span_start_remote(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_span_set_attribute(...)                                                      \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_span_add_event(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_span_set_status(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_span_end(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_encode(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_encode_to(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#define microtel_leaf_encoded_size(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+/** @} */
+
+#endif /* MICROTEL_LEAF_TRACES */
 
 #ifdef __cplusplus
 }

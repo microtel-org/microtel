@@ -215,6 +215,13 @@ TEST(LeafVersionTest, LibraryHeaderAndProjectVersionAgree)
     EXPECT_EQ(MICROTEL_LEAF_VERSION_PATCH, microtel::kVersionPatch);
 }
 
+// The default build (docs/leaf-metrics-logs-design.md §1.3): traces alone.
+TEST(LeafFeaturesTest, DefaultBuildIsTracesOnly)
+{
+    EXPECT_EQ(microtel_leaf_features(), static_cast<std::uint32_t>(MICROTEL_LEAF_FEATURES));
+    EXPECT_EQ(microtel_leaf_features(), static_cast<std::uint32_t>(MICROTEL_LEAF_FEATURE_TRACES));
+}
+
 TEST_F(LeafTest, Init_Succeeds)
 {
     EXPECT_EQ(Init(), MICROTEL_LEAF_OK);

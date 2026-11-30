@@ -73,7 +73,7 @@ The exporter respects the result returned by the codec — including retry class
 
 **Does not own:** anything about HTTP, gRPC, framing, headers, or transport. The encoder produces protobuf bytes; downstream layers wrap them.
 
-**Containment rule (non-negotiable).** `src/wire/encoder/` is the **only** runtime directory that includes upb headers or references upb symbols. No upb type appears in any runtime header outside this directory. Violating this is rejected at review. Outside the runtime, the leaf's upb backend `leaf/src/backend_upb.c` ([ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md)) and the vendored and generated code under `third_party/upb/` and `gen/` include upb too; no upb type appears in the leaf's public header ([ICP 0040](icps/0040-contract-docs-match-the-code.md)).
+**Containment rule (non-negotiable).** `src/wire/encoder/` is the **only** runtime directory that includes upb headers or references upb symbols. No upb type appears in any runtime header outside this directory. Violating this is rejected at review. Outside the runtime, the leaf's upb backend files `leaf/src/backend_upb*` ([ICP 0031](icps/0031-leaf-concentrator-in-v1.3.md)) and the vendored and generated code under `third_party/upb/` and `gen/` include upb too; no upb type appears in the leaf's public header ([ICP 0040](icps/0040-contract-docs-match-the-code.md)).
 
 **Output type.** `EncodedPayload` — owned bytes plus size, shaped as `std::unique_ptr<std::byte[]>` + `std::size_t`. Move-only. The encoder allocates the buffer on every call; the upb arena is destroyed when `Encode()` returns. See `memory-model.md` for the per-encode arena rule and the rationale.
 

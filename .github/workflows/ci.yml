@@ -415,6 +415,38 @@ jobs:
         if: needs.changes.outputs.code != 'false'
         run: ci/scripts/symbol-scan.sh --prefix leaf-install
 
+  # The leaf's signal and metric-kind switches (docs/leaf-metrics-logs-design.md
+  # §6, ICP 0049 Decision 3): ci/scripts/leaf-config-matrix.sh compiles the
+  # eight covering configurations with both backends (16 builds, -std=c11
+  # -pedantic-errors -Werror, the host C compiler), links and runs a probe
+  # that calls every enabled function, checks that a build without traces
+  # links no trace code, and checks that each invalid selection fails to
+  # compile with its message. Compile-only: no target, no QEMU.
+  leaf-config-matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: changes
+    if: ${{ !cancelled() }}
+    name: leaf-config-matrix
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.changes.outputs.code != 'false'
+      - name: Install toolchain
+        timeout-minutes: 20
+        if: needs.changes.outputs.code != 'false'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            gcc cmake ninja-build binutils
+      - name: Build the matrix and the negative tests
+        if: needs.changes.outputs.code != 'false'
+        env:
+          CC: gcc
+        # shell: bash adds -o pipefail, so a failing matrix fails the step
+        # through the tee (the default shell is bash -e only).
+        shell: bash
+        run: ci/scripts/leaf-config-matrix.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Leaf footprint and closure (docs/leaf-concentrator-design.md §7.6, ICP 0031
   # gate 4): the leaf cross-compiled with each backend for Cortex-M0+ and
   # Cortex-M4 (arm-none-eabi-gcc) and for Linux on aarch64, so the backends
@@ -423,8 +455,10 @@ jobs:
   # .text / .rodata / .data / .bss and the worst-case stack of every public
   # entry point (ci/scripts/leaf-stack.py) to the job summary, with an OVER /
   # UNDER line against the flash target (< 7,500 bytes wire, < 30 KB upb).
-  # The targets are not gates: the job fails only if the build, the link, the
-  # stack analysis or the closure scan (target nm; wire: no heap) fails.
+  # The targets are not gates. The trace-only budget of cortex-m0plus / wire
+  # is (docs/leaf-metrics-logs-design.md §5): flash <= 6,700 bytes and static
+  # stack <= 808. The job also fails if the build, the link, the stack
+  # analysis or the closure scan (target nm; wire: no heap) fails.
   leaf-footprint:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

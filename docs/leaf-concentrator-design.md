@@ -112,8 +112,9 @@ here:
 - No threads, no batching policy, no retries, no TLS, no HTTP. The leaf
   produces bytes; the application sends them.
 - One public API for both backends. No `upb_*` type or symbol in the public
-  header. Only `backend_upb.c` includes an encoder's headers; the wire backend
-  includes none.
+  header. Only the upb backend's own files (`backend_upb.c`, `backend_upb.h`,
+  `backend_upb_trace.c`) include an encoder's headers; the wire backend
+  includes none (widened from one file by ICP 0049 Decision 4).
 - The wire build must not need a heap.
 - Every allocation belongs to a buffer or arena the caller owns. Every
   resource has a paired init / free function.
@@ -552,11 +553,18 @@ Decision 3:
 leaf/
   CMakeLists.txt            usable standalone: cmake -S leaf (§2.1)
   README.md                 directory map, file list for non-CMake firmware builds
-  include/microtel/leaf.h   the only public header, installed as <microtel/leaf.h>
-  src/leaf_core.c           config, record buffer, span building, clocks
+  include/microtel/leaf.h   the public API, installed as <microtel/leaf.h>
+  include/microtel/leaf_config.h
+                            the signal switches (ICP 0049), included by leaf.h
+  src/leaf_core.c           config, init / free, Resource and scope, kv packing
+  src/leaf_time.c           clocks and time modes
+  src/leaf_payload.c        reserved attributes, payload header, size bounds
+  src/leaf_region.c         append-only region (metrics or logs)
+  src/leaf_arena.c          chunk arena (traces)
+  src/leaf_trace.c          span building, ids, trace encode driver (traces)
   src/leaf_internal.h       the backend contract (§2.2); not installed
-  src/backend_upb.c         the only file that includes upb headers
-  src/backend_wire.c        writes protobuf itself; no third-party header (ICP 0051)
+  src/backend_upb*.{c,h}    the only files that include upb headers
+  src/backend_wire*.{c,h}   write protobuf themselves; no third-party header (ICP 0051)
 ```
 
 `leaf.h` is valid C11 and valid C++ (it carries `extern "C"` guards), so the
@@ -616,15 +624,15 @@ header says so in its opening comment. v2.0 makes it stable (roadmap v2.0).
   (the end-to-end test, or a Linux gateway that is also a leaf) therefore gets
   one copy of upb, not two conflicting ones.
 - The wire backend ([ICP 0051](icps/0051-leaf-wire-encoder-backend.md)) links
-  nothing: the archive is `leaf_core.c` and `backend_wire.c`, and its closure
-  is libc's `memcpy`.
+  nothing: the archive is the core files and `backend_wire*.c`, and its
+  closure is libc's `memcpy`.
 - `MICROTEL_LEAF_ENCODER=nanopb` is a configure error that names `wire` as the
   replacement (ICP 0051 Decision 7). nanopb was the default backend in v1.2
   and v1.3; phase 2.8 removed it.
 - `microtel::leaf` is never a dependency of `microtel::microtel` (ICP 0031
   Decision 3).
 
-A backend is compiled into `leaf_core.c` through a macro,
+A backend is compiled into `leaf_trace.c` through a macro,
 `MICROTEL_LEAF_BACKEND_ENCODE`, that names the backend's entry point. The
 entry points have different names (`microtel_leaf_internal_encode_upb`,
 `microtel_leaf_internal_encode_wire`), so a test-only build can link both into

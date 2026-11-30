@@ -497,7 +497,7 @@ Firmware often links a prebuilt `libmicrotel_leaf.a` against a header from a dif
 | Macro, enumerator | `MICROTEL_LEAF_` + SCREAMING_SNAKE_CASE | `MICROTEL_LEAF_ERR_NO_SPACE` |
 
 - **Every external symbol starts with `microtel_leaf_`** (design §1.9). The leaf's `symbol-scan` pass fails on any other global, apart from vendored upb, which ships renamed (`microtel_upb_*` per ICP 0020). The pass also fails on any C++ runtime symbol.
-- **Encoder headers are confined.** No `upb_*` type or symbol appears in the public header. `src/backend_upb.c` is the only file that includes upb headers; `src/backend_wire.c` includes no third-party header.
+- **Encoder headers are confined.** No `upb_*` type or symbol appears in the public header. Only the upb backend's own files (`src/backend_upb*`) include upb headers (ICP 0049 Decision 4); the wire backend's files include no third-party header.
 
 ### 15.6 Static analysis
 

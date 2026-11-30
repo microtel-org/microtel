@@ -18,6 +18,10 @@
 # set of random builder programs, the deterministic half of the
 # leaf_backend_diff_fuzz target (tests/fuzz/).
 #
+# microtel_leaf_no_traces_test links `microtel_leaf_no_traces`, the core with
+# MICROTEL_LEAF_TRACES=0 and MICROTEL_LEAF_METRICS=1
+# (docs/leaf-metrics-logs-design.md §1.1): what a leaf without traces keeps.
+#
 # The golden-vector scenarios (tests/leaf/vectors/) are C11 and are compiled as
 # such, with the same no-extensions posture as the leaf itself.
 #
@@ -81,6 +85,10 @@ microtel_leaf_test(microtel_leaf_backend_diff_test
 # It also calls both backends directly, through the internal contract.
 target_include_directories(microtel_leaf_backend_diff_test PRIVATE
     ${MICROTEL_LEAF_TEST_REPO}/leaf/src)
+
+microtel_leaf_test(microtel_leaf_no_traces_test
+    SOURCES leaf_no_traces_test.cpp
+    LIBS    microtel_leaf_no_traces)
 
 include(${MICROTEL_LEAF_TEST_REPO}/tests/leaf/target/leaf_target.cmake)
 foreach(backend upb wire)

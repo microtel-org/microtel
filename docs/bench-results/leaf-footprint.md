@@ -63,6 +63,36 @@ the Cortex-M4 board.
 Totals for a firmware are flash as above; RAM = leaf static RAM + caller RAM +
 the stack of the deepest entry point on the calling thread.
 
+### After the shared-core split (#565, unreleased)
+
+#565 split `leaf_core.c` and each backend into per-signal files
+([`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §1.1, §1.4).
+The trace-only default build, measured 2026-11-29 with the same image and
+toolchains as above, against v1.4.0:
+
+| Target | Backend | Flash | .bss | Caller RAM | Worst-case stack (static) | Stack measured, probe encode |
+|---|---|---:|---:|---:|---:|---:|
+| Cortex-M0+ | wire | **6,575** (−54) | 0 | 512 | 800 (−8) | 808 (−8) |
+| Cortex-M0+ | upb | **15,004** (+414) | 1 | 2,560 | 3,240 (−24) | — |
+| Cortex-M4 | wire | **6,469** (+14) | 0 | 512 | 776 (−16) | 764 (−16) |
+| Cortex-M4 | upb | **14,740** (+456) | 1 | 2,560 | 2,920 (−24) | 1,876 (−24) |
+| aarch64 Linux | wire | **11,625** (+420) | 0 | 512 | 1,360 (+16) | 1,316 (+16) |
+| aarch64 Linux | upb | **24,918** (+1,300) | 1 | 2,560 | 5,312 (+16) | 3,236 (+16) |
+
+- **The gate holds.** The trace-only gate of the design's §5 is Cortex-M0+
+  `wire` flash ≤ 6,700 bytes, caller RAM 512 and a static encode stack no
+  deeper than v1.4.0's 808. The golden vectors and every public global are
+  unchanged.
+- **What a file boundary costs.** A call between two files is a real call,
+  and the compiler can no longer inline or specialise across it. On Cortex-M
+  that is a few bytes a boundary, and the helpers each signal calls once stay
+  `static inline` in the private headers. aarch64's prologues are larger,
+  hence +420 bytes for `wire`.
+- **upb pays more.** upb's generated accessors and its message helpers are
+  `static inline` in its headers. Each of the backend's two files now keeps
+  its own out-of-line copy of the ones the compiler does not inline. upb is
+  not gated.
+
 ## What is measured
 
 [`examples/leaf/size_probe.c`](../../examples/leaf/size_probe.c) is a minimal

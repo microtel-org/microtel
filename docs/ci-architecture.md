@@ -25,6 +25,7 @@ it is the job's `name:` field, which for matrix jobs is expanded per cell.
 | `ci.yml` | `regen-check` | `regen-check` | ✅ |
 | `ci.yml` | `symbol-scan` | `symbol-scan` | ✅ |
 | `ci.yml` | `leaf-standalone` | `leaf-standalone / wire`, `leaf-standalone / upb` | ❌ |
+| `ci.yml` | `leaf-config-matrix` | `leaf-config-matrix` (the leaf's signal switches: 16 builds, one `MICROTEL_LEAF_CONFIG_FILE` build and the negative compile tests; `ci/scripts/leaf-config-matrix.sh`) | ❌ |
 | `ci.yml` | `leaf-footprint` | `leaf-footprint / <cortex-m0plus, cortex-m4, aarch64> / <wire, upb>` (six cells) | ❌ |
 | `ci.yml` | `leaf-target` | `leaf-target / cortex-m0plus`, `leaf-target / cortex-m4`, `leaf-target / aarch64`, `leaf-target / i686` | ❌ |
 | `ci.yml` | `version-drift-check` | `version-drift-check` | ✅ |
@@ -233,9 +234,17 @@ its archive nor the C archives it links (upb runtime, generated upb accessors,
 utf8_range) may define or reference a C++ runtime symbol (`_Z*`, `__cxa_*`,
 `__gxx_personality*`); every global the leaf archive defines must start with
 `microtel_leaf_`; and a wire leaf (one whose archive defines
-`microtel_leaf_internal_encode_wire`) must not reference `malloc`, `calloc`,
+`microtel_leaf_internal_wire_put_len_field`, which the wire backend's common
+file defines whatever signals are on) must not reference `malloc`, `calloc`,
 `realloc`, `free`, `aligned_alloc` or `posix_memalign` — the mechanical form
-of "the wire leaf needs no heap" (design §7.6, ICP 0051 Decision 3).
+of "the wire leaf needs no heap" (design §7.6, ICP 0051 Decision 3). A leaf
+built with traces (its archive defines `microtel_leaf_span_start`) must define
+exactly v1.4.0's public globals, listed in
+[`ci/scripts/leaf-public-symbols.txt`](../ci/scripts/leaf-public-symbols.txt),
+plus `microtel_leaf_features` ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md)
+§6, "Trace-only invariance"). A leaf built without traces must define that set
+less the trace API (the span and encode functions); the `leaf-config-matrix`
+job runs this script on every configuration it builds.
 
 The `symbol-scan` job runs this pass on the default wire leaf. The
 `leaf-standalone` job, a matrix over the two backends, builds the leaf the way a
@@ -294,10 +303,13 @@ closure checks (no C++ runtime, prefixed globals, and for wire no heap) run on
 the target's objects.
 
 **Pass condition:** the build, the link, the stack analysis (every indirect
-call resolved, no undeclared recursion) and the closure scan succeed. The
-flash figures are compared with ICP 0051's target (< 7,500 bytes wire) and
-ICP 0031's (< 30 KB upb) and printed as OVER or UNDER, but do not fail the job:
-they are targets. Release figures are recorded in
+call resolved, no undeclared recursion) and the closure scan succeed, and the
+trace-only `cortex-m0plus / wire` cell is within its gate
+([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §5, ICP 0049
+Decision 3): at most 6,700 bytes of flash and an 808-byte worst-case static
+stack. Every cell's flash is also compared with ICP 0051's target (< 7,500
+bytes wire) or ICP 0031's (< 30 KB upb) and printed as OVER or UNDER; those
+do not fail the job: they are targets. Release figures are recorded in
 [`bench-results/leaf-footprint.md`](bench-results/leaf-footprint.md).
 
 ### `leaf-target` (job in `.github/workflows/ci.yml`)

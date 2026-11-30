@@ -502,9 +502,11 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/microtel
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.hpp")
 
-# The leaf's one public header, a C header beside the C++ ones.
+# The leaf's public headers, C headers beside the C++ ones: leaf.h and the
+# switches it includes first.
 if(TARGET microtel_leaf)
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/leaf/include/microtel/leaf.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/leaf/include/microtel/leaf_config.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/microtel)
 endif()
 

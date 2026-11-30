@@ -106,8 +106,9 @@ components behind it. Which track owns which directory is in
 
 ### `leaf/` — the C library for microcontrollers
 
-A C11 span builder and OTLP encoder for constrained devices: one public header
-(`leaf/include/microtel/leaf.h`) and sources in `leaf/src/`. It builds
+A C11 span builder and OTLP encoder for constrained devices: the public header
+`leaf/include/microtel/leaf.h`, the signal switches in
+`leaf/include/microtel/leaf_config.h`, and sources in `leaf/src/`. It builds
 standalone with only a C compiler (`cmake -S leaf …`) or in-tree with
 `MICROTEL_BUILD_LEAF=ON`, and is exported
 as `microtel::leaf`. Experimental in v1.2. See
