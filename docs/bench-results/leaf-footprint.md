@@ -105,11 +105,11 @@ with the same image and toolchains as above:
 | Target | Backend | Flash | Leaf static RAM (.data + .bss) | Caller RAM | Encode stack (static) | Record-call stack (static) | Encode measured | Record call measured |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | Cortex-M0+ | wire | **4,666** | 0 | 512 | 744 | 288 | 752 | 304 |
-| Cortex-M0+ | upb | **13,709** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
+| Cortex-M0+ | upb | **13,807** ¹ | 101 | 2,560 | 3,464 | 288 | — ² | — ² |
 | Cortex-M4 | wire | **4,722** | 0 | 512 | 744 | 272 | 728 | 284 |
-| Cortex-M4 | upb | **13,593** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
+| Cortex-M4 | upb | **13,683** | 101 | 2,560 | 3,092 | 272 | 2,044 | 284 |
 | aarch64 Linux | wire | **7,848** | 0 | 512 | 1,312 | 384 | 1,300 | 372 |
-| aarch64 Linux | upb | **21,879** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
+| aarch64 Linux | upb | **22,131** | 1,185 | 2,560 | 5,728 | 384 | 3,636 | 372 |
 
 - **Within the design's budget.** §5 sets the metrics-only `wire` target on
   Cortex-M0+ at ≤ 6,000 bytes of flash and ≤ 640 of caller RAM (a target,
@@ -129,10 +129,14 @@ with the same image and toolchains as above:
   attributes (`metrics_encode_to_rich`): 752 on Cortex-M0+ `wire`, 728 on
   Cortex-M4 `wire`, 2,024 on Cortex-M4 upb. On i686 the measured encode is
   980 `wire` and 2,992 upb, and the record call 420.
-- **The trace-only build is unchanged** by #566: measured again on
-  Cortex-M0+ `wire` (6,575 bytes, 800 static, the same size for every
-  symbol) and Cortex-M4 `wire` and upb (6,469 and 14,740), with the same
-  public symbols and golden vectors.
+- **The trace-only `wire` build is unchanged** by #566: Cortex-M0+ 6,575
+  bytes and 800 static, the same size for every symbol, and Cortex-M4 6,469,
+  with the same public symbols and golden vectors.
+- **upb now sets every double from its bit pattern** (#566): passed by value
+  on i686, an x87 load quiets a signalling NaN, and upb's bytes then differed
+  from `wire`'s. The trace-only upb leaf grows by the mini-table field lookup
+  that does it: Cortex-M0+ 15,110 (+106), Cortex-M4 14,830 (+90), aarch64
+  25,178 (+260); its stack is unchanged.
 
 ## What is measured
 
