@@ -362,6 +362,14 @@ TEST_F(LeafMetricsTest, Attach_BadArguments_AreErrArg_AndTouchNothing)
 TEST_F(LeafMetricsTest, Attach_InvalidDescriptor_IsErrArg)
 {
     ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+#if !MICROTEL_LEAF_METRIC_HISTOGRAM
+    // A histogram valid in every other way, so only its kind is wrong.
+    static constexpr std::array<std::int64_t, 3> kValidBounds = {0, 10, 100};
+    microtel_leaf_instrument_desc_t histogram =
+        Desc("h", nullptr, MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64);
+    histogram.bounds = kValidBounds.data();
+    histogram.bound_count = kValidBounds.size();
+#endif
     const std::vector<microtel_leaf_instrument_desc_t> bad = {
         Desc("", nullptr, MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
         // a double counter and up-down counter: only a gauge may be DOUBLE
@@ -371,7 +379,7 @@ TEST_F(LeafMetricsTest, Attach_InvalidDescriptor_IsErrArg)
         Desc("g", nullptr, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_BOOL),
 #if !MICROTEL_LEAF_METRIC_HISTOGRAM
         // a kind compiled out: the histogram, in this build
-        Desc("h", nullptr, MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64),
+        histogram,
 #endif
         UnknownKind(),
     };
