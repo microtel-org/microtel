@@ -349,11 +349,8 @@ the release PR, against the snapshots §5 just refreshed:
      site's own fonts). Edit the figures in the HTML and re-render; never edit
      the PNG. `version_test` holds the card's `og:image:alt` text to the flash
      figure in `og.html`.
-   - `docs/assets/microtel-hero.png`, the README hero, has **no in-repo
-     source**: its typeface is not in the repository. Check its two figures
-     ("~3×" faster spans, "~9 KB" flash) by eye. As of v1.4.0 the flash figure
-     is stale (the leaf is 6.5 KB on a Cortex-M4). Until it gets an in-repo
-     source like the social card's, say so in the release PR.
+   - The README's hero is the same `og.png`. Its `alt` text repeats the
+     card's figures, so a re-rendered card means an edited `alt`.
 
 The page counts visits and three calls to action with GoatCounter (no
 cookies; it ignores localhost and `file://`). A call to action that is added
@@ -434,7 +431,7 @@ long-term-support window for a major line is in
 [ ] README (Status, git clone, FetchContent GIT_TAG, CPM @version) and CONTRIBUTING.md
 [ ] tests/consumer_fetchcontent GIT_TAG and tests/consumer_cpm @version
 [ ] site/: install and status, headline numbers, architecture and dependency copy, baked-in image numbers (§5, landing page)
-[ ] site/assets/og.png re-rendered from og.html if a figure on it changed; microtel-hero.png checked by eye
+[ ] site/assets/og.png re-rendered from og.html if a figure on it changed; README hero alt text matches it
 [ ] ci/scripts/version-drift-check.sh passes locally
 [ ] test-presence satisfied by a real test, not the [refactor] label
 [ ] COMPATIBILITY mode still right (major bumps only)
