@@ -17,8 +17,9 @@
  * The header is the signal's own state, kept here so the 256-byte leaf
  * state does not grow; the leaf state holds only a pointer to the buffer.
  * Each series is a series_hdr followed by its attributes, packed as
- * leaf_core.c packs every attribute. A series is never freed during a boot:
- * values are cumulative since the attach (§2.2 question 9).
+ * leaf_core.c packs every attribute, and for a histogram by its aggregate
+ * (leaf_metrics_histogram.c). A series is never freed during a boot: values
+ * are cumulative since the attach (§2.2 question 9).
  *
  * Every multi-byte field in the buffer is read and written through memcpy,
  * so the buffer needs no alignment (§1.2): Cortex-M0 and M0+ have no
@@ -53,21 +54,31 @@
 #define METRICS_ENTRY(base) METRICS_ENTRY_(base)
 #define BACKEND_ENCODE_METRICS METRICS_ENTRY(MICROTEL_LEAF_BACKEND_ENCODE)
 
-/* The kinds whose values are numbers: counter, up-down counter, gauge. */
-#define NUMBER_KINDS                                                                               \
-    (MICROTEL_LEAF_METRIC_COUNTER || MICROTEL_LEAF_METRIC_UPDOWN_COUNTER ||                        \
-     MICROTEL_LEAF_METRIC_GAUGE)
-
 #define DEFAULT_MAX_ATTRS 4u
 #define MAX_INSTRUMENTS 0xffffu
 #define MAX_BUFFER 0xfffffff0u
 
 static const char k_key_dropped_measurements[] = "microtel.leaf.dropped_measurements";
 
-/* The kinds compiled in, by microtel_leaf_metric_kind_t value. The histogram
- * (3) arrives with #567. */
+/* The kinds compiled in, by microtel_leaf_metric_kind_t value. Without the
+ * histogram the table stops before it, and its kind is past the end. */
 static const uint8_t k_kind_enabled[] = {
-    MICROTEL_LEAF_METRIC_COUNTER, MICROTEL_LEAF_METRIC_UPDOWN_COUNTER, MICROTEL_LEAF_METRIC_GAUGE};
+    MICROTEL_LEAF_METRIC_COUNTER,
+    MICROTEL_LEAF_METRIC_UPDOWN_COUNTER,
+    MICROTEL_LEAF_METRIC_GAUGE,
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    MICROTEL_LEAF_METRIC_HISTOGRAM,
+#endif
+};
+
+/* The kinds whose measurements may not be negative (design §2.1, §2.2
+ * question 2). */
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+#define NON_NEGATIVE(kind)                                                                         \
+    ((kind) == MICROTEL_LEAF_METRIC_KIND_COUNTER || (kind) == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
+#else
+#define NON_NEGATIVE(kind) ((kind) == MICROTEL_LEAF_METRIC_KIND_COUNTER)
+#endif
 
 /* The signal's state, at the start of the series buffer. */
 typedef struct metrics_hdr
@@ -80,10 +91,11 @@ typedef struct metrics_hdr
     uint16_t max_attrs;
 } metrics_hdr;
 
-/* One series, followed by `attr_count` packed attributes. */
+/* One series, followed by `attr_count` packed attributes and, for a
+ * histogram, its aggregate. */
 typedef struct series_hdr
 {
-    uint64_t value; /* int64 sum or gauge value, or a double gauge's bits */
+    uint64_t value; /* a sum (a histogram's is a uint64) or gauge value, or a double gauge's bits */
     uint32_t size;  /* the whole record, this header included */
     uint16_t instrument;
     uint16_t attr_count;
@@ -137,6 +149,13 @@ static int desc_valid(const microtel_leaf_instrument_desc_t* d)
     {
         return 0;
     }
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (d->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM &&
+        !microtel_leaf_internal_histogram_bounds_valid(d->bounds, d->bound_count))
+    {
+        return 0;
+    }
+#endif
     return d->value_type == MICROTEL_LEAF_VALUE_INT64 ||
            (d->value_type == MICROTEL_LEAF_VALUE_DOUBLE &&
             d->kind == MICROTEL_LEAF_METRIC_KIND_GAUGE);
@@ -198,8 +217,6 @@ microtel_leaf_status_t microtel_leaf_metrics_attach(microtel_leaf_t* leaf,
     put_hdr(st, &h);
     return MICROTEL_LEAF_OK;
 }
-
-#if NUMBER_KINDS
 
 /* ------------------------------------------------------------------------ */
 /* Attributes                                                               */
@@ -328,14 +345,32 @@ static uint32_t find_series(const leaf_state* st,
     return NONE32;
 }
 
-/* Applies the measurement to the series at `off`: a sum adds, wrapping, and
- * a gauge keeps the last value. */
+/* Applies the measurement to the series at `off`: a sum (a histogram's
+ * too) adds, wrapping, and a gauge keeps the last value. */
 static void update_series(leaf_state* st, uint32_t off, const measurement* m)
 {
     series_hdr s = get_series(st->metrics, off);
     s.value = m->kind == MICROTEL_LEAF_METRIC_KIND_GAUGE ? m->value : s.value + m->value;
     memcpy(st->metrics + off + offsetof(series_hdr, value), &s.value, sizeof(s.value));
 }
+
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* A histogram measurement's aggregate: its bucket, min and max. The series'
+ * sum has been added by update_series. */
+static void update_histogram(leaf_state* st,
+                             const metrics_hdr* h,
+                             uint32_t off,
+                             const measurement* m)
+{
+    const microtel_leaf_instrument_desc_t* d = &h->instruments[m->inst];
+    const series_hdr s = get_series(st->metrics, off);
+    microtel_leaf_internal_histogram_record(
+        st->metrics + off + s.size - microtel_leaf_internal_histogram_size(d->bound_count),
+        d->bounds,
+        d->bound_count,
+        (int64_t)m->value);
+}
+#endif
 
 /* Appends a series for the call's set, holding the measurement. */
 static microtel_leaf_status_t create_series(leaf_state* st,
@@ -350,6 +385,13 @@ static microtel_leaf_status_t create_series(leaf_state* st,
     uint8_t* p;
     uint32_t off;
     size_t i;
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    const microtel_leaf_instrument_desc_t* d = &h->instruments[m->inst];
+    if (m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
+    {
+        size += microtel_leaf_internal_histogram_size(d->bound_count);
+    }
+#endif
     for (i = 0; i < count; ++i)
     {
         size += superseded(attrs, count, i) ? 0u : microtel_leaf_internal_kv_size(&attrs[i]);
@@ -375,6 +417,12 @@ static microtel_leaf_status_t create_series(leaf_state* st,
             p += microtel_leaf_internal_pack_kv(p, &attrs[i]);
         }
     }
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
+    {
+        microtel_leaf_internal_histogram_init(p, d->bounds, d->bound_count, (int64_t)m->value);
+    }
+#endif
     put_hdr(st, h);
     return MICROTEL_LEAF_OK;
 }
@@ -396,7 +444,7 @@ static microtel_leaf_status_t check_measurement(leaf_state* st,
     {
         return MICROTEL_LEAF_ERR_ARG;
     }
-    if (m->kind == MICROTEL_LEAF_METRIC_KIND_COUNTER && (int64_t)m->value < 0)
+    if (NON_NEGATIVE(m->kind) && (int64_t)m->value < 0)
     {
         ++st->counters.dropped_measurements;
         return MICROTEL_LEAF_ERR_ARG;
@@ -450,6 +498,12 @@ static microtel_leaf_status_t record(microtel_leaf_t* leaf,
         return create_series(st, &h, m, attrs, count, distinct);
     }
     update_series(st, off, m);
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
+    {
+        update_histogram(st, &h, off, m);
+    }
+#endif
     return MICROTEL_LEAF_OK;
 }
 
@@ -516,7 +570,16 @@ microtel_leaf_status_t microtel_leaf_gauge_set_f64(microtel_leaf_t* leaf,
 }
 #endif
 
-#endif /* NUMBER_KINDS */
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+microtel_leaf_status_t microtel_leaf_histogram_record(microtel_leaf_t* leaf,
+                                                      microtel_leaf_instrument_t inst,
+                                                      int64_t value,
+                                                      const microtel_leaf_kv_t* attrs,
+                                                      size_t attr_count)
+{
+    return record_int(leaf, inst, MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, value, attrs, attr_count);
+}
+#endif
 
 /* ------------------------------------------------------------------------ */
 /* The batch view (§1.4)                                                    */
@@ -606,6 +669,24 @@ int microtel_leaf_internal_next_point(const microtel_leaf_internal_metrics_batch
     ++cursor->index;
     return 0;
 }
+
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+void microtel_leaf_internal_point_histogram(const microtel_leaf_internal_metrics_batch* batch,
+                                            const microtel_leaf_internal_metric* metric,
+                                            const microtel_leaf_internal_point* point,
+                                            microtel_leaf_internal_histogram* out)
+{
+    const microtel_leaf_instrument_desc_t* d =
+        &((const microtel_leaf_instrument_desc_t*)batch->instruments)[metric->instrument];
+    /* The point's attributes follow its series header (next_point), and
+     * the aggregate ends the series. */
+    const uint8_t* series = point->attrs - sizeof(series_hdr);
+    out->bounds = d->bounds;
+    out->bucket_count = d->bound_count + 1u;
+    out->aggregate = series + get_series(series, 0u).size -
+                     microtel_leaf_internal_histogram_size(d->bound_count);
+}
+#endif
 
 int microtel_leaf_internal_next_point_attr(const microtel_leaf_internal_point* point,
                                            microtel_leaf_internal_cursor* cursor,
@@ -716,7 +797,22 @@ static size_t bound_point(const microtel_leaf_internal_point* p)
     return microtel_leaf_internal_bound_field(n);
 }
 
-/* A Metric: name, unit, and its Sum or Gauge with temporality and monotonicity. */
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* What a HistogramDataPoint adds to bound_point's: count, sum, min, max and
+ * the two packed arrays. */
+static size_t bound_histogram(const microtel_leaf_internal_metrics_batch* b,
+                              const microtel_leaf_internal_metric* m)
+{
+    const size_t bounds =
+        ((const microtel_leaf_instrument_desc_t*)b->instruments)[m->instrument].bound_count;
+    return ((size_t)4u * (BOUND_TAG + BOUND_FIXED64)) +
+           microtel_leaf_internal_bound_field(BOUND_FIXED64 * (bounds + 1u)) +
+           microtel_leaf_internal_bound_field(BOUND_FIXED64 * bounds);
+}
+#endif
+
+/* A Metric: name, unit, and its Sum, Gauge or Histogram with temporality and
+ * monotonicity. */
 static size_t bound_metric(const microtel_leaf_internal_metrics_batch* b,
                            const microtel_leaf_internal_metric* m)
 {
@@ -726,6 +822,9 @@ static size_t bound_metric(const microtel_leaf_internal_metrics_batch* b,
     while (microtel_leaf_internal_next_point(b, m, &c, &p))
     {
         data += bound_point(&p);
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+        data += m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM ? bound_histogram(b, m) : 0u;
+#endif
     }
     return microtel_leaf_internal_bound_field(microtel_leaf_internal_bound_field(m->name_len) +
                                               microtel_leaf_internal_bound_field(m->unit_len) +

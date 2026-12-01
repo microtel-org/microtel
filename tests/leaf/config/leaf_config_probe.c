@@ -8,13 +8,12 @@
  * the leaf it links, it calls every function those switches enable and
  * exits non-zero if one fails. The core is always called, with no random
  * source when traces are off; the trace API only with traces on; the metrics
- * API with metrics on, each record call with its kind on. With metrics on and
- * none of the counter, up-down counter and gauge kinds (a histogram-only
- * build: the histogram arrives with #567), the attach must refuse a counter.
+ * API with metrics on, each record call with its kind on. With metrics on,
+ * the attach must also refuse an instrument of each kind compiled out.
  *
- * LEAF_CONFIG_PROBE_CALL_TRACES, _METRICS, _COUNTER, _UPDOWN_COUNTER and
- * _GAUGE call that API whatever the switches, for the negative tests that a
- * call to a disabled function does not compile.
+ * LEAF_CONFIG_PROBE_CALL_TRACES, _METRICS, _COUNTER, _UPDOWN_COUNTER, _GAUGE
+ * and _HISTOGRAM call that API whatever the switches, for the negative tests
+ * that a call to a disabled function does not compile.
  */
 
 #include "microtel/leaf.h"
@@ -39,7 +38,7 @@
  * one asks for the metrics calls too. */
 #if MICROTEL_LEAF_METRICS || defined(LEAF_CONFIG_PROBE_CALL_METRICS) ||                            \
     defined(LEAF_CONFIG_PROBE_CALL_COUNTER) || defined(LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER) ||   \
-    defined(LEAF_CONFIG_PROBE_CALL_GAUGE)
+    defined(LEAF_CONFIG_PROBE_CALL_GAUGE) || defined(LEAF_CONFIG_PROBE_CALL_HISTOGRAM)
 #define PROBE_METRICS 1
 #else
 #define PROBE_METRICS 0
@@ -59,6 +58,12 @@
 #else
 #define PROBE_GAUGE 0
 #endif
+#if MICROTEL_LEAF_METRIC_HISTOGRAM || defined(LEAF_CONFIG_PROBE_CALL_HISTOGRAM)
+#define PROBE_HISTOGRAM 1
+#else
+#define PROBE_HISTOGRAM 0
+#endif
+#define PROBE_HISTOGRAM_VALUE 7
 
 static microtel_leaf_t g_leaf;
 static uint8_t g_records[PROBE_RECORD_BYTES];
@@ -154,8 +159,12 @@ static microtel_leaf_instrument_desc_t make_desc(const char* name,
     return d;
 }
 
+/* A histogram's bounds, for the instrument or for the attach that must
+ * refuse it. */
+static const int64_t k_bounds[] = {0, 10, 100};
+
 /* The instruments of the kinds compiled in, borrowed until the leaf is freed;
- * returns how many. With none, a counter, which the attach must refuse. */
+ * returns how many. */
 static size_t probe_instruments(microtel_leaf_instrument_desc_t* table)
 {
     size_t n = 0;
@@ -170,11 +179,43 @@ static size_t probe_instruments(microtel_leaf_instrument_desc_t* table)
     table[n++] = make_desc("g", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE);
     table[n++] = make_desc("gi", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64);
 #endif
-    if (n == 0u)
-    {
-        table[0] = make_desc("c", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64);
-    }
+#if PROBE_HISTOGRAM
+    table[n] = make_desc("h", MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64);
+    table[n].bounds = k_bounds;
+    table[n++].bound_count = sizeof(k_bounds) / sizeof(k_bounds[0]);
+#endif
     return n;
+}
+
+/* The attach refuses an instrument of each kind compiled out, alone. */
+static void check_disabled_kinds(microtel_leaf_metrics_config_t* config,
+                                 uint8_t* series,
+                                 size_t size)
+{
+    static microtel_leaf_instrument_desc_t off[4];
+    size_t n = 0;
+    size_t i;
+#if !PROBE_COUNTER
+    off[n++] = make_desc("c", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+#endif
+#if !PROBE_UPDOWN_COUNTER
+    off[n++] = make_desc("u", MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER, MICROTEL_LEAF_VALUE_INT64);
+#endif
+#if !PROBE_GAUGE
+    off[n++] = make_desc("g", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64);
+#endif
+#if !PROBE_HISTOGRAM
+    off[n] = make_desc("h", MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64);
+    off[n].bounds = k_bounds;
+    off[n++].bound_count = sizeof(k_bounds) / sizeof(k_bounds[0]);
+#endif
+    for (i = 0; i < n; ++i)
+    {
+        config->instruments = &off[i];
+        config->instrument_count = 1u;
+        check(microtel_leaf_metrics_attach(&g_leaf, config, series, size) == MICROTEL_LEAF_ERR_ARG,
+              "metrics_attach refuses a kind compiled out");
+    }
 }
 
 /* Every record call of the kinds compiled in, once, on the instruments of
@@ -199,38 +240,36 @@ static void call_record(const microtel_leaf_kv_t* attr)
     check(microtel_leaf_gauge_set_i64(&g_leaf, inst++, 1, attr, 1u) == MICROTEL_LEAF_OK,
           "gauge_set_i64");
 #endif
+#if PROBE_HISTOGRAM
+    check(microtel_leaf_histogram_record(&g_leaf, inst++, PROBE_HISTOGRAM_VALUE, attr, 1u) ==
+              MICROTEL_LEAF_OK,
+          "histogram_record");
+#endif
 }
 
 /* Every metrics function, once. */
 static void call_metrics(void)
 {
-    static microtel_leaf_instrument_desc_t table[4];
+    static microtel_leaf_instrument_desc_t table[5];
     static uint8_t series[PROBE_SERIES_BYTES];
     static uint8_t out[PROBE_OUT_BYTES];
     microtel_leaf_metrics_config_t config;
     microtel_leaf_kv_t attr;
     size_t written = 0;
     size_t streamed = 0;
-    const size_t kinds = probe_instruments(table);
     memset(&config, 0, sizeof(config));
     config.struct_size = sizeof(config);
-    config.instruments = table;
-    config.instrument_count = kinds > 0u ? kinds : 1u;
     memset(&attr, 0, sizeof(attr));
     attr.key = "k";
     attr.key_len = 1u;
     attr.type = MICROTEL_LEAF_VALUE_INT64;
     attr.value.i = 1;
-    if (kinds == 0u)
-    {
-        check(microtel_leaf_metrics_attach(&g_leaf, &config, series, sizeof(series)) ==
-                  MICROTEL_LEAF_ERR_ARG,
-              "metrics_attach refuses a kind compiled out");
-        check(microtel_leaf_metrics_encode(&g_leaf, out, sizeof(out), &written) ==
-                  MICROTEL_LEAF_ERR_STATE,
-              "metrics_encode before an attach");
-        return;
-    }
+    check_disabled_kinds(&config, series, sizeof(series));
+    check(microtel_leaf_metrics_encode(&g_leaf, out, sizeof(out), &written) ==
+              MICROTEL_LEAF_ERR_STATE,
+          "metrics_encode before an attach");
+    config.instruments = table;
+    config.instrument_count = probe_instruments(table);
     check(microtel_leaf_metrics_attach(&g_leaf, &config, series, sizeof(series)) ==
               MICROTEL_LEAF_OK,
           "metrics_attach");

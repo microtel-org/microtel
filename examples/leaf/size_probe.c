@@ -11,7 +11,8 @@
  *
  *   - traces: builds one span with one attribute and streams the payload;
  *   - metrics: attaches three instruments (a counter, an up-down counter and
- *     a gauge), records one series each with one attribute, and streams the
+ *     a gauge), and with the histogram kind a fourth (a histogram with four
+ *     bounds), records one series each with one attribute, and streams the
  *     payload.
  *
  * The CI job `leaf-footprint` links it with each backend for Cortex-M0+,
@@ -39,8 +40,13 @@
 
 /* The series buffer the three series need: a header of at most 32 bytes and,
  * per series, 16 bytes and the packed attribute (24 plus its key): at most
- * 188 bytes. */
+ * 188 bytes. A histogram series with four bounds adds its min and max (16)
+ * and five bucket counts (20): 88 bytes, at most 276 in all. */
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+#define PROBE_SERIES_BUFFER_BYTES 288u
+#else
 #define PROBE_SERIES_BUFFER_BYTES 208u
+#endif
 
 /* upb only (build with -DPROBE_WITH_SCRATCH): the encode arena for the same
  * payload, which needs a little over 1.25 KiB on a 64-bit target. wire
@@ -161,6 +167,11 @@ static microtel_leaf_status_t probe_traces(const microtel_leaf_kv_t* attr)
 #endif
 
 #if MICROTEL_LEAF_METRICS
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* Latency bounds in microseconds: integers, as the histogram takes them. */
+static const int64_t kLatencyBounds[] = {100, 1000, 10000, 100000};
+#endif
+
 /* The instrument table, borrowed: in flash, as firmware declares it. */
 static const microtel_leaf_instrument_desc_t kInstruments[] = {
     {"requests",
@@ -186,7 +197,18 @@ static const microtel_leaf_instrument_desc_t kInstruments[] = {
      MICROTEL_LEAF_METRIC_KIND_GAUGE,
      MICROTEL_LEAF_VALUE_DOUBLE,
      NULL,
-     0u}};
+     0u},
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    {"latency",
+     7u,
+     "us",
+     2u,
+     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+     MICROTEL_LEAF_VALUE_INT64,
+     kLatencyBounds,
+     sizeof(kLatencyBounds) / sizeof(kLatencyBounds[0])},
+#endif
+};
 
 /* One series of each kind with one attribute, streamed. */
 static microtel_leaf_status_t probe_metrics(const microtel_leaf_kv_t* attr)
@@ -210,6 +232,12 @@ static microtel_leaf_status_t probe_metrics(const microtel_leaf_kv_t* attr)
     {
         st = microtel_leaf_gauge_set_f64(&g_leaf, 2u, 21.5, attr, 1u);
     }
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(&g_leaf, 3u, 1500, attr, 1u);
+    }
+#endif
     if (st == MICROTEL_LEAF_OK)
     {
         st = microtel_leaf_metrics_encode_to(&g_leaf, probe_write, NULL, &written);

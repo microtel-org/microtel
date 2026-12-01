@@ -24,10 +24,11 @@
 #                                   [work-dir]   (default build-target-<target>-<profile>)
 #
 # --profile is which signals the leaf is built with (docs/leaf-metrics-logs-
-# design.md §6): traces (the default) or metrics (the counter, up-down counter
-# and gauge kinds); logs and all land with #569. The metrics profile runs the
-# C runner alone on aarch64 and i686: the gtest suite needs traces, and runs
-# against every signal in the traces profile.
+# design.md §6): traces (the default), metrics (the counter, up-down counter
+# and gauge kinds) or metrics-histogram (the same and the histogram kind);
+# logs and all land with #569. The metrics profiles run the C runner alone on
+# aarch64 and i686: the gtest suite needs traces, and runs against every
+# signal and kind in the traces profile.
 #
 # Needs CMake, Ninja and, per target: gcc-arm-none-eabi libnewlib-arm-none-eabi
 # qemu-system-arm (Cortex-M); gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
@@ -49,12 +50,16 @@ case "$PROFILE" in
     metrics)
         PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF)
         ;;
+    metrics-histogram)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=ON)
+        ;;
     logs | all)
         echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf logs (#569)" >&2
         exit 2
         ;;
     *)
-        echo "leaf-target: unknown profile '$PROFILE' (traces, metrics, logs or all)" >&2
+        echo "leaf-target: unknown profile '$PROFILE' (traces, metrics, metrics-histogram, logs or all)" >&2
         exit 2
         ;;
 esac
@@ -156,7 +161,7 @@ SUMMARY="### leaf-target / ${TARGET} / ${PROFILE}
 Stack used per public entry point, measured by painting (bytes; the probe
 scenario of \`examples/leaf/size_probe.c\`, \`encode_to_nested\` for a span
 with an event with attributes, the deepest trace nesting, and
-\`metrics_encode_to_rich\` for every metric kind with attributes):
+\`metrics_encode_to_rich\` for every metric kind built in, with attributes):
 
 \`\`\`
 $(grep -E '^(# microtel|stack )' "$LOG")

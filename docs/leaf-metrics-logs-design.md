@@ -133,7 +133,7 @@ A use of an undeclared identifier is an error in every C compiler (unlike an imp
 
 - **The new batch types share the header part:** the Resource cursor, the scope, and the reserved-attribute writer, which takes a capacity.
 - **Each has its own item cursors:**
-  - metrics: `next_metric`, `next_point`, `next_point_attr`, `next_bucket`;
+  - metrics: `next_metric`, `next_point`, `next_point_attr`; a histogram point adds `point_histogram`, which locates its aggregate, and indexed accessors for its count, min, max and each bucket (`histogram_bucket(h, i)`), not a cursor;
   - logs: `next_log`, `next_log_attr`.
 - **Why not raise the shared capacity?** The batch lives on the encode caller's stack, and one more `microtel_leaf_kv_t` is 24 bytes on a 32-bit target. Raising the shared capacity to 9 would add 48 bytes to the trace encode's stack, which ICP 0049 promises not to change.
 - **The test-only `dual` backend** gets the same two entry points, for byte identity (§6).
@@ -213,7 +213,7 @@ size_t microtel_leaf_metrics_encoded_size(const microtel_leaf_t *leaf);
 
 The hot-path rule of §1.7 holds: a failed record call drops the measurement, counts it and returns an error the caller may ignore. `attach` rejects with `MICROTEL_LEAF_ERR_ARG`:
 - a descriptor whose kind is compiled out;
-- a histogram with bounds unsorted, repeated, or more than 15;
+- a histogram with bounds absent (`NULL` or none), unsorted, repeated, negative, more than 15, or two of them one double (strictly ascending as `int64_t` but not as the doubles they are sent as, §2.2 question 2);
 - a `DOUBLE` value type on anything but a gauge.
 
 **Attribute lifetime.**
@@ -253,17 +253,17 @@ A failed encode resets none.
 **1. Aggregation on the leaf, or raw measurements?** *Answer: aggregate on the leaf*, in a series table in the metrics buffer. Raw measurements are too heavy for slow links.
 - **A series record holds:** its instrument index, its attribute count, its packed attributes, and its aggregate.
   - A sum or gauge: 8 bytes (plus a type byte for a gauge).
-  - A histogram: `4 × (bounds + 1) + 4 + 8 + 16` bytes (bucket counts, count, sum, min, max).
+  - A histogram: `4 × (bounds + 1) + 8 + 16` bytes (bucket counts, sum, min, max). The count is the buckets' sum, in 64 bits, so it is not stored and always agrees with them.
 - **When the table is full,** a measurement for a new series is dropped and counted (`dropped_measurements`), exactly as a span is at start. Existing series keep aggregating.
 - **There is no overflow series.** An `otel.metric.overflow` series per instrument would cost a reserved slot per instrument on a leaf that is sized for a known set of series.
 - **The instrument table is borrowed, not copied** (§2.1), a deliberate exception to §1.4's copy rule. It is configuration, written once as a `static const` array, and copying names into RAM would cost the scarcest resource for no safety gain. The header says so.
 
 **2. Histograms.** *Answer: in scope as an optional kind* (`MICROTEL_LEAF_METRIC_HISTOGRAM`, default off).
-- **Bounds:** bucket boundaries are a build-time table per instrument, an `int64_t` array in the descriptor, in flash, at most 15 bounds (16 buckets), checked at attach.
-- **Integers only.** Values and bounds are integers, so a Cortex-M0+ (no FPU) does no soft-float arithmetic on the hot path:
+- **Bounds:** bucket boundaries are a build-time table per instrument, an `int64_t` array in the descriptor, in flash, at most 15 bounds (16 buckets), strictly ascending and none negative (0 is a bound), and strictly ascending as doubles too, checked at attach. A negative value is dropped, so a negative bound could only bound empty buckets. OTLP's `explicit_bounds` must increase strictly, and above 2^53 distinct integers can be one double (2^53 and 2^53 + 1; `INT64_MAX - 1` and `INT64_MAX`), so the attach also compares the converted bounds.
+- **Integers only.** Values and bounds are integers, so a Cortex-M0+ (no FPU) does no soft-float arithmetic, on the hot path or at encode:
   - bucket search is a linear integer comparison;
-  - sum, min and max are `int64_t`, converted to `double` once per point at encode.
-- **The conversion costs flash.** On Cortex-M0+ it links `__aeabi_l2d`, estimated at 300–500 bytes (§5). PR 3 measures it with and without histograms.
+  - min and max are `int64_t` and the sum a `uint64_t` (the values are not negative, so it wraps only at 2^64), converted to `double` once per point at encode.
+- **The conversion is integer-only.** The leaf builds each double's IEEE 754 bit pattern itself (sign, leading-bit search, round to nearest, ties to even, bit for bit what C's `(double)` gives), so it links no soft-float routine on any core, which CI checks. PR 3 measured the alternative: on Cortex-M0+ the compiler's conversion links `__aeabi_l2d`, libgcc's generic `__floatdidf` on ARMv6-M, which pulls in the double-precision add and multiply, 3,540 bytes, not the 300–500 estimated. The integer conversion is 132 bytes there, and the `wire` histogram profile is 5,918 bytes instead of 9,300 (§5), the attach's check of the bounds as doubles included.
 - **Negative values** are dropped and counted, as ICP 0047 does for the SDK.
 - **Exponential histograms are excluded** from the leaf. They need `log2` and scale arithmetic in floating point and a downscale path, which is flash and soft-float the leaf cannot afford. A leaf that wants distribution data uses explicit buckets.
 
@@ -345,7 +345,7 @@ At most 8 keys on a metrics payload and 9 on a logs payload (§1.4). The concent
 **Packed repeated fields, single-pass.** `bucket_counts` (`repeated fixed64`) and `explicit_bounds` (`repeated double`) are written packed, which both backends must do and the golden vectors pin.
 - **`wire` writes each in one pass with no temporary buffer:** the tag, then `varint(n × 8)`, which is known from the bound count, then the `n` elements streamed as 8 little-endian bytes each.
   - A bucket count widens from the series' `uint32_t` to 64 bits.
-  - A bound or sum converts from `int64_t` to `double` and is copied out bit for bit.
+  - A bound converts from `int64_t` to a double's bit pattern, in integer arithmetic, and is copied out bit for bit. The point's min and max convert the same way, and its sum, a `uint64_t`, through the unsigned entry point, so a sum past `INT64_MAX` stays positive.
 - **The sizing pass** computes the same lengths without writing.
 
 The §2.3 byte-identity rules otherwise apply unchanged.
@@ -561,13 +561,13 @@ Late payloads never re-anchor anything.
 |---|---:|---:|---:|---|
 | traces only | 6,629 (measured) | 512 | 808 (measured) | **≤ 6,700 / 512**: a gate from PR 1 (ICP 0049 promises no change) |
 | metrics only (counter, up-down, gauge) | 4,800–5,400 | 512–640 | about 800 | **≤ 6,000 / 640** |
-| metrics only, with histogram | 5,800–6,400 (with `__aeabi_l2d`) | 640–768 | about 800 | **≤ 7,000 / 768** |
+| metrics only, with histogram | 5,800–6,400; 5,918 measured (no soft float) | 640–768 | about 800 | **≤ 7,000 / 768** |
 | logs only | 4,300–4,700 | 512–640 | about 750 | **≤ 5,500 / 640** |
 | all on, histogram included | 10,400–11,500 | 1,280 | about 850 | **≤ 12,500 / 1,536** |
 
 - **Caller RAM** is `microtel_leaf_t` (256 bytes) plus each signal's buffer as the probe sizes it.
 - **Record-call stack.** The append-only path (§1.2) has no compaction, so a metrics or log record call should use less stack than `span_set_attribute` (528 bytes static on M0+). Each PR measures it.
-- **`__aeabi_l2d`** (int64 to double, histograms only) is estimated at 300–500 bytes on M0+. PR 3 measures with and without histograms and records the delta.
+- **No `__aeabi_l2d`.** The int64-to-double conversion (histograms only) was estimated at 300–500 bytes on M0+. PR 3 measured libgcc's at 3,540 (9,300 bytes for the histogram profile), so the leaf converts in integer arithmetic instead (132 bytes) and links no soft-float routine: the profile measures 5,918 bytes, 1,252 more than without the kind (4,666), with 592 of caller RAM ([`leaf-footprint.md`](bench-results/leaf-footprint.md)).
 - **The upb backend's** budgets per profile on Cortex-M4 are set from PR 2's and PR 5's first measurements. Trace-only upb is 14,284 bytes today.
 - **The 7,500-byte target is trace-only.** ICP 0051's `wire` target on Cortex-M0+ (roadmap §6, a gate from v2.1) applies to traces only. "All on" exceeds it, and its budget says so.
 - **Targets, not gates.** Budgets are checked by the `leaf-footprint` job per profile and are targets until v2.1, as the trace target is today. The trace-only budget is the exception: it is a gate from PR 1.
@@ -644,7 +644,7 @@ Each lands as its own PR with its acceptance tests and a footprint measurement. 
 1. **Shared-core split, traces made optional** (#565): §1.1's file split, the append-only region, `leaf_config.h`, the switches and their errors, the disabled-function macros, `microtel_leaf_features()`, the per-signal backend contract (§1.4), the `leaf-config-matrix` job and the negative compile tests, and the four-profile plumbing in the footprint and target jobs.
    - *Accepts when:* the trace-only golden vectors, symbols, footprint and static stack are unchanged; a no-signal build fails with its message; the matrix compiles.
 2. **Metrics: counter, up-down counter, gauge** (#566): the leaf API, the series table on the append-only region, attribute matching and deduplication, both backends (the wire metrics encoder and upb metrics generation), golden vectors, the new reserved attributes and the sequence number, the appended counters, unit and QEMU tests, and the metrics-only footprint.
-3. **Histogram** (#567): integer bounds, bucket search, single-pass packed encoding in both backends, golden vectors, the `__aeabi_l2d` delta measured with and without the kind, and the kind-off compile check.
+3. **Histogram** (#567): integer bounds, bucket search, single-pass packed encoding in both backends, golden vectors, the int64-to-double conversion measured with and without the kind (libgcc's `__aeabi_l2d`, 3,540 bytes on M0+, replaced by an integer-only conversion: no soft float linked), and the kind-off compile check.
 4. **Concentrator metrics ingest** (#568), in two PRs:
    - **4a:** `IngestRequest::signal`, the metrics decoder, envelope and payload validation, the leaf-table sequence and boot state with the start cache (§4.3), stats, config keys, and a fuzz target including envelope mismatches.
    - **4b:** the composite producer and the leaf metrics queue (§4.2), and collector conformance per backend and protocol, including the lost-payload repair test.

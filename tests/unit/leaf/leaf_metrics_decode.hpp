@@ -37,7 +37,28 @@ struct DecodedPoint
     std::vector<DecodedKv> attrs;
 };
 
-/// One Metric. `is_sum` / `is_gauge` say which data member was set.
+/// One HistogramDataPoint. `has_*` say which optional member was set; the
+/// doubles are also kept as their bits, for byte-exact checks.
+struct DecodedHistogramPoint
+{
+    std::uint64_t start = 0;
+    std::uint64_t time = 0;
+    std::uint64_t count = 0;
+    bool has_sum = false;
+    bool has_min = false;
+    bool has_max = false;
+    double sum = 0.0;
+    double min = 0.0;
+    double max = 0.0;
+    std::uint32_t flags = 0;
+    std::size_t exemplars = 0;
+    std::vector<std::uint64_t> bucket_counts;
+    std::vector<double> explicit_bounds;
+    std::vector<DecodedKv> attrs;
+};
+
+/// One Metric. `is_sum` / `is_gauge` / `is_histogram` say which data member
+/// was set.
 struct DecodedMetric
 {
     std::string name;
@@ -45,9 +66,11 @@ struct DecodedMetric
     std::string unit;
     bool is_sum = false;
     bool is_gauge = false;
+    bool is_histogram = false;
     bool is_monotonic = false;
     int temporality = 0;
     std::vector<DecodedPoint> points;
+    std::vector<DecodedHistogramPoint> histogram_points;
 };
 
 struct DecodedMetricsPayload
@@ -125,6 +148,35 @@ inline std::vector<DecodedPoint> DecodePoints(
     return out;
 }
 
+inline DecodedHistogramPoint DecodeHistogramPoint(
+    const opentelemetry_proto_metrics_v1_HistogramDataPoint* p)
+{
+    DecodedHistogramPoint out;
+    out.start = opentelemetry_proto_metrics_v1_HistogramDataPoint_start_time_unix_nano(p);
+    out.time = opentelemetry_proto_metrics_v1_HistogramDataPoint_time_unix_nano(p);
+    out.count = opentelemetry_proto_metrics_v1_HistogramDataPoint_count(p);
+    out.has_sum = opentelemetry_proto_metrics_v1_HistogramDataPoint_has_sum(p);
+    out.has_min = opentelemetry_proto_metrics_v1_HistogramDataPoint_has_min(p);
+    out.has_max = opentelemetry_proto_metrics_v1_HistogramDataPoint_has_max(p);
+    out.sum = opentelemetry_proto_metrics_v1_HistogramDataPoint_sum(p);
+    out.min = opentelemetry_proto_metrics_v1_HistogramDataPoint_min(p);
+    out.max = opentelemetry_proto_metrics_v1_HistogramDataPoint_max(p);
+    out.flags = opentelemetry_proto_metrics_v1_HistogramDataPoint_flags(p);
+    // Each call that sets `n` on a line of its own: argument evaluation
+    // order is unspecified (GCC goes right to left).
+    std::size_t n = 0;
+    (void)opentelemetry_proto_metrics_v1_HistogramDataPoint_exemplars(p, &n);
+    out.exemplars = n;
+    const std::uint64_t* counts =
+        opentelemetry_proto_metrics_v1_HistogramDataPoint_bucket_counts(p, &n);
+    out.bucket_counts.assign(counts, counts + n);
+    const double* bounds = opentelemetry_proto_metrics_v1_HistogramDataPoint_explicit_bounds(p, &n);
+    out.explicit_bounds.assign(bounds, bounds + n);
+    const auto* attrs = opentelemetry_proto_metrics_v1_HistogramDataPoint_attributes(p, &n);
+    out.attrs = DecodeKvs(attrs, n);
+    return out;
+}
+
 inline DecodedMetric DecodeMetric(const opentelemetry_proto_metrics_v1_Metric* m)
 {
     DecodedMetric out;
@@ -149,6 +201,18 @@ inline DecodedMetric DecodeMetric(const opentelemetry_proto_metrics_v1_Metric* m
         out.is_gauge = true;
         const auto* points = opentelemetry_proto_metrics_v1_Gauge_data_points(gauge, &n);
         out.points = DecodePoints(points, n);
+    }
+    if (opentelemetry_proto_metrics_v1_Metric_has_histogram(m))
+    {
+        const auto* histogram = opentelemetry_proto_metrics_v1_Metric_histogram(m);
+        out.is_histogram = true;
+        out.temporality =
+            opentelemetry_proto_metrics_v1_Histogram_aggregation_temporality(histogram);
+        const auto* points = opentelemetry_proto_metrics_v1_Histogram_data_points(histogram, &n);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            out.histogram_points.push_back(DecodeHistogramPoint(points[i]));
+        }
     }
     return out;
 }

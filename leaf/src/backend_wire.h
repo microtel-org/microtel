@@ -44,16 +44,18 @@ extern "C"
 
 /* Which list of attributes an attribute walk reads: a batch's Resource, or
  * the attributes of a signal's item. Every value exists in every build; a
- * list whose signal is compiled out is never walked. The trace lists read the
- * trace batch; the metrics lists read only their `owner`, the metrics batch
- * (its Resource) or a point. */
+ * list whose signal or kind is compiled out is never walked. The trace lists
+ * read the trace batch; the metrics lists read only their `owner`, the
+ * metrics batch (its Resource) or a point, a NumberDataPoint's or a
+ * HistogramDataPoint's (the same list in another field). */
 typedef enum attr_kind
 {
     ATTRS_RESOURCE,
     ATTRS_SPAN,
     ATTRS_EVENT,
     ATTRS_METRICS_RESOURCE,
-    ATTRS_POINT
+    ATTRS_POINT,
+    ATTRS_HISTOGRAM_POINT
 } attr_kind;
 
 /* Where the bytes go. Buffer mode has been sized to fit before the first
@@ -128,6 +130,10 @@ void microtel_leaf_internal_wire_put_varint_field(wire_out* out, uint8_t tag, ui
 
 /** A tag and a little-endian fixed64. */
 void microtel_leaf_internal_wire_put_fixed64_field(wire_out* out, uint8_t tag, uint64_t v);
+
+/** A little-endian fixed64 with no tag: one element of a packed repeated
+ *  field. Defined with the histogram kind, its one user. */
+void microtel_leaf_internal_wire_put_fixed64(wire_out* out, uint64_t v);
 
 /** A tag, a length and `len` bytes. */
 void microtel_leaf_internal_wire_put_len_field(wire_out* out,

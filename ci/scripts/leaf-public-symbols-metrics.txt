@@ -1,5 +1,5 @@
 # The public globals a leaf built with metrics defines beyond
-# leaf-public-symbols.txt (docs/leaf-metrics-logs-design.md §2.1, #566), one
+# leaf-public-symbols.txt (docs/leaf-metrics-logs-design.md §2.1, #566, #567), one
 # per line as `<group> <symbol>`. ci/scripts/symbol-scan.sh adds the `metrics`
 # group when libmicrotel_leaf.a defines microtel_leaf_metrics_attach, and a
 # kind's group, whole, when the archive defines any of its symbols: so a build
@@ -14,3 +14,4 @@ counter microtel_leaf_counter_add
 updown_counter microtel_leaf_updown_counter_add
 gauge microtel_leaf_gauge_set_i64
 gauge microtel_leaf_gauge_set_f64
+histogram microtel_leaf_histogram_record

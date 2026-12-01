@@ -32,8 +32,8 @@
 #include <utility>
 #include <vector>
 
-#if !MICROTEL_LEAF_TRACES || !MICROTEL_LEAF_METRICS
-#error "leaf_diff_program.cpp needs the dual archive's traces and metrics"
+#if !MICROTEL_LEAF_TRACES || !MICROTEL_LEAF_METRICS || !MICROTEL_LEAF_METRIC_HISTOGRAM
+#error "leaf_diff_program.cpp needs the dual archive's traces and metrics with every kind"
 #endif
 
 namespace microtel::leaf_diff
@@ -61,7 +61,8 @@ constexpr unsigned kOpCount = 13;
 constexpr std::size_t kSeriesBase = 64;
 constexpr std::size_t kSeriesStep = 96;
 constexpr unsigned kMaxPointAttrs = 6;
-constexpr unsigned kRecordKinds = 4;  // counter, up-down counter, gauge i64, gauge f64
+// counter, up-down counter, gauge i64, gauge f64, histogram
+constexpr unsigned kRecordKinds = 5;
 constexpr unsigned kBitsPerByte = 8;
 constexpr std::uint64_t kSplitMixGamma = 0x9E3779B97F4A7C15ULL;
 constexpr std::uint64_t kSplitMixMul1 = 0xBF58476D1CE4E5B9ULL;
@@ -102,14 +103,59 @@ constexpr microtel_leaf_instrument_desc_t Instrument(const char* name,
             0};
 }
 
+constexpr microtel_leaf_instrument_desc_t Histogram(const char* name,
+                                                    const std::int64_t* bounds,
+                                                    std::size_t bound_count)
+{
+    return {name,
+            std::char_traits<char>::length(name),
+            "ms",
+            2,
+            MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+            MICROTEL_LEAF_VALUE_INT64,
+            bounds,
+            bound_count};
+}
+
+constexpr auto kTwo53 = static_cast<std::int64_t>(std::uint64_t{1} << 53U);
+constexpr auto kTwo54 = static_cast<std::int64_t>(std::uint64_t{1} << 54U);
+constexpr auto kTwo60 = static_cast<std::int64_t>(std::uint64_t{1} << 60U);
+constexpr auto kTwo62 = static_cast<std::int64_t>(std::uint64_t{1} << 62U);
+// Bounds small values reach, and bounds whose doubles round (2^53 + 1 and
+// up, ties to even both ways at 2^54 + 2 and 2^54 + 6 and below 2^63, and
+// INT64_MAX to 2^63), so a backend that converted otherwise would differ.
+// Bounds are never negative, and no two are one double (the attach refuses
+// both): below 2^63 the ulp is 2^10, so INT64_MAX - 1535 (2^63 - 1536, a tie
+// that stays at 2^63 - 2048) and INT64_MAX - 1024 (up to 2^63 - 1024) are a
+// double apart, and one below INT64_MAX's.
+constexpr std::array<std::int64_t, 5> kHistogramBounds = {0, 3, 7, 100, kTwo53 + 1};
+constexpr std::array<std::int64_t, 15> kWideBounds = {0,
+                                                      1,
+                                                      2,
+                                                      4,
+                                                      16,
+                                                      kTwo53 - 1,
+                                                      kTwo53 + 1,
+                                                      kTwo53 + 3,
+                                                      kTwo54 + 2,
+                                                      kTwo54 + 6,
+                                                      kTwo60 + 1,
+                                                      kTwo62 + 1,
+                                                      INT64_MAX - 1535,
+                                                      INT64_MAX - 1024,
+                                                      INT64_MAX};
+
 // Every program attaches metrics with this table; a record call picks an index
-// one past its end too, which the leaf must refuse alike on every side.
-constexpr std::array<microtel_leaf_instrument_desc_t, 5> kInstruments = {
+// one past its end too, which the leaf must refuse alike on every side. The
+// first five are in record-kind order (Measure).
+constexpr std::array<microtel_leaf_instrument_desc_t, 7> kInstruments = {
     Instrument("c", "1", MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
     Instrument("u", nullptr, MICROTEL_LEAF_METRIC_KIND_UPDOWN_COUNTER, MICROTEL_LEAF_VALUE_INT64),
     Instrument("gi", "By", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64),
     Instrument("gd", "日本", MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE),
+    Histogram("h", kHistogramBounds.data(), kHistogramBounds.size()),
     Instrument("c2", nullptr, MICROTEL_LEAF_METRIC_KIND_COUNTER, MICROTEL_LEAF_VALUE_INT64),
+    Histogram("h2", kWideBounds.data(), kWideBounds.size()),
 };
 
 // Reads the program. Past the end every read is 0.
@@ -328,8 +374,9 @@ EncodeResult EncodeStream(microtel_leaf_t* leaf, bool fail, Payload payload)
     return r;
 }
 
-// The metric points of a successful metrics payload, or 0.
-std::size_t Points(const EncodeResult& r)
+// The metric points of a successful metrics payload, or 0; its histogram
+// points are also added to `histogram_points`.
+std::size_t Points(const EncodeResult& r, std::size_t& histogram_points)
 {
     if (r.status != MICROTEL_LEAF_OK)
     {
@@ -364,6 +411,12 @@ std::size_t Points(const EncodeResult& r)
         {
             (void)opentelemetry_proto_metrics_v1_Gauge_data_points(
                 opentelemetry_proto_metrics_v1_Metric_gauge(metrics[i]), &pn);
+        }
+        else if (opentelemetry_proto_metrics_v1_Metric_has_histogram(metrics[i]))
+        {
+            (void)opentelemetry_proto_metrics_v1_Histogram_data_points(
+                opentelemetry_proto_metrics_v1_Metric_histogram(metrics[i]), &pn);
+            histogram_points += pn;
         }
         points += pn;
     }
@@ -708,8 +761,10 @@ private:
                            return microtel_leaf_updown_counter_add(leaf, inst, v, kvs.data(), n);
                        case 2:
                            return microtel_leaf_gauge_set_i64(leaf, inst, v, kvs.data(), n);
-                       default:
+                       case 3:
                            return microtel_leaf_gauge_set_f64(leaf, inst, d, kvs.data(), n);
+                       default:
+                           return microtel_leaf_histogram_record(leaf, inst, v, kvs.data(), n);
                    }
                });
     }
@@ -719,7 +774,7 @@ private:
         ++m_out.encodes;
         if (payload == Payload::Metrics)
         {
-            m_out.metrics_points += Points(results.at(0));
+            m_out.metrics_points += Points(results.at(0), m_out.histogram_points);
         }
         const std::string diff = Compare(results, payload);
         if (!diff.empty() && m_out.mismatch.empty())

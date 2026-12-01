@@ -19,7 +19,9 @@
  *  - leaf_arena.c, with traces: the span table and chunk arena;
  *  - leaf_trace.c, with traces: spans, ids, trace cursors, the trace encode;
  *  - leaf_metrics.c, with metrics: the instrument and series tables, metric
- *    cursors, the metrics encode.
+ *    cursors, the metrics encode;
+ *  - leaf_metrics_histogram.c, with the histogram kind: bounds, buckets and a
+ *    histogram series' aggregate.
  */
 
 #ifndef MICROTEL_LEAF_CORE_H
@@ -238,6 +240,37 @@ typedef struct microtel_leaf_internal_region
 /** Takes the next `size` bytes. Returns their offset, or NONE32 when they do
  *  not fit; the region is then unchanged. */
 uint32_t microtel_leaf_internal_region_alloc(microtel_leaf_internal_region* region, uint64_t size);
+
+/* ------------------------------------------------------------------------ */
+/* leaf_metrics_histogram.c: a histogram series' aggregate                  */
+/* ------------------------------------------------------------------------ */
+
+/** The most explicit bounds an instrument has (design §2.2 question 2). */
+#define MICROTEL_LEAF_INTERNAL_MAX_BOUNDS 15u
+
+/** Bytes of a histogram series' aggregate with `bound_count` bounds: min and
+ *  max (int64), then a uint32 count per bucket. The sum is the series
+ *  header's value, and the count the buckets' sum, so neither is here. */
+static inline uint32_t microtel_leaf_internal_histogram_size(size_t bound_count)
+{
+    return (uint32_t)((2u * sizeof(int64_t)) + (sizeof(uint32_t) * (bound_count + 1u)));
+}
+
+/** 1 to MICROTEL_LEAF_INTERNAL_MAX_BOUNDS bounds, strictly ascending as
+ *  int64s and as doubles, none negative. */
+int microtel_leaf_internal_histogram_bounds_valid(const int64_t* bounds, size_t bound_count);
+
+/** Writes a new series' aggregate at `aggregate`, holding `value`. */
+void microtel_leaf_internal_histogram_init(uint8_t* aggregate,
+                                           const int64_t* bounds,
+                                           size_t bound_count,
+                                           int64_t value);
+
+/** Adds `value` to the aggregate at `aggregate`: its bucket, min and max. */
+void microtel_leaf_internal_histogram_record(uint8_t* aggregate,
+                                             const int64_t* bounds,
+                                             size_t bound_count,
+                                             int64_t value);
 
 /* ------------------------------------------------------------------------ */
 /* leaf_trace.c                                                             */

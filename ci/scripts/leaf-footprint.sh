@@ -16,10 +16,11 @@
 #
 #   --profile                  which signals the leaf is built with
 #                              (docs/leaf-metrics-logs-design.md §5, §6):
-#                              traces (the default) or metrics (counter,
-#                              up-down counter and gauge); logs and all land
-#                              with #569. The probe exercises the profile's
-#                              signals (size_probe.c).
+#                              traces (the default), metrics (counter,
+#                              up-down counter and gauge) or
+#                              metrics-histogram (the same and the histogram
+#                              kind); logs and all land with #569. The probe
+#                              exercises the profile's signals (size_probe.c).
 #
 #   cortex-m0plus, cortex-m4   arm-none-eabi-gcc with newlib-nano (apt
 #                              gcc-arm-none-eabi libnewlib-arm-none-eabi);
@@ -32,11 +33,18 @@
 #
 # The flash figures are targets, not gates (< 7,500 bytes wire per ICP 0051
 # Decision 3, < 30 KB upb; for the metrics profile the design's < 6,000 bytes
-# wire, §5): the script prints OVER or UNDER. One budget is a gate (docs/leaf-metrics-logs-design.md §5, ICP 0049 Decision 3): the
+# wire, and with the histogram < 7,000, §5): the script prints OVER or UNDER. One budget is a gate (docs/leaf-metrics-logs-design.md §5, ICP 0049 Decision 3): the
 # trace-only wire leaf on Cortex-M0+ keeps v1.4.0's footprint, at most 6,700
 # bytes of flash and an 808-byte worst-case static stack. The script fails if
 # that cell is over either, or if the build, the link, the stack analysis or
 # the closure scan fails. The report is printed either way.
+#
+# Soft-float (design §2.2 question 2): the leaf does no floating point; a
+# histogram builds its doubles' bit patterns in integer arithmetic. The
+# script fails if the probe links any soft-float routine (libgcc's
+# __aeabi_l2d, __aeabi_dadd, ...: the target's nm on the linked image) or
+# if leaf-stack.py finds one reachable from any entry point, in every
+# profile and on every target.
 set -euo pipefail
 
 PROFILE=traces
@@ -59,12 +67,18 @@ case "$PROFILE" in
         PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF)
         PROFILE_DEFINES=(-DMICROTEL_LEAF_TRACES=0 -DMICROTEL_LEAF_METRICS=1 -DMICROTEL_LEAF_LOGS=0)
         ;;
+    metrics-histogram)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=ON)
+        PROFILE_DEFINES=(-DMICROTEL_LEAF_TRACES=0 -DMICROTEL_LEAF_METRICS=1 -DMICROTEL_LEAF_LOGS=0
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=1)
+        ;;
     logs | all)
         echo "leaf-footprint: profile '$PROFILE' has no probe yet: it lands with leaf logs (#569)" >&2
         exit 2
         ;;
     *)
-        echo "leaf-footprint: unknown profile '$PROFILE' (traces, metrics, logs or all)" >&2
+        echo "leaf-footprint: unknown profile '$PROFILE' (traces, metrics, metrics-histogram, logs or all)" >&2
         exit 2
         ;;
 esac
@@ -75,8 +89,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly UPB_TARGET_BYTES=$((30 * 1024))
 readonly WIRE_TARGET_BYTES=7500
 # The metrics-only profile's wire budget (docs/leaf-metrics-logs-design.md §5),
-# a target.
+# a target, and the same with the histogram kind.
 readonly METRICS_WIRE_TARGET_BYTES=6000
+readonly METRICS_HISTOGRAM_WIRE_TARGET_BYTES=7000
 # The trace-only gate: v1.4.0 measured 6,629 bytes and 808.
 readonly TRACES_M0PLUS_FLASH_GATE=6700
 readonly TRACES_M0PLUS_STACK_GATE=808
@@ -118,6 +133,8 @@ case "$ENCODER" in
         TARGET_BYTES=$WIRE_TARGET_BYTES
         if [[ "$PROFILE" == metrics ]]; then
             TARGET_BYTES=$METRICS_WIRE_TARGET_BYTES
+        elif [[ "$PROFILE" == metrics-histogram ]]; then
+            TARGET_BYTES=$METRICS_HISTOGRAM_WIRE_TARGET_BYTES
         fi
         ;;
     *)
@@ -179,6 +196,29 @@ REPORT="$(python3 "${REPO_ROOT}/ci/scripts/leaf-footprint.py" "$MAP" \
     "$TARGET ($ENCODER, $PROFILE)" "$TARGET_BYTES" "${FLASH_GATE[@]}")" || GATE_FAILED=1
 STACK="$(python3 "${REPO_ROOT}/ci/scripts/leaf-stack.py" "$BUILD_DIR" "$ENCODER" \
     "$TARGET ($ENCODER, $PROFILE)" "--profile=$PROFILE" "${STACK_GATE[@]}")" || GATE_FAILED=1
+# The soft-float routines linked into the probe (leaf-stack.py's list):
+# none, in every profile.
+SOFT_FLOAT_RE='^__aeabi_(d|f|cd|cf|i2d|ui2d|l2d|ul2d|i2f|ui2f|l2f|ul2f)|^__(add|sub|mul|div|neg|eq|ne|lt|le|gt|ge|cmp|unord|extend|trunc|float|fix)[a-z]*[sdtx]f[0-9]?$'
+SOFT_FLOAT="$("${PREFIX}-nm" "$PROBE" | awk '{print $NF}' | grep -E "$SOFT_FLOAT_RE" | sort -u | tr '\n' ' ' || true)"
+SOFT_FLOAT="${SOFT_FLOAT% }"
+if [[ -n "$SOFT_FLOAT" ]]; then
+    echo "leaf-footprint: FAIL: profile $PROFILE links soft-float routines: $SOFT_FLOAT" >&2
+    GATE_FAILED=1
+    SOFT_FLOAT_LINE="Soft-float routines linked: \`${SOFT_FLOAT}\` (**none expected**)."
+else
+    SOFT_FLOAT_LINE="Soft-float routines linked: none."
+fi
+# With the histogram the probe must link its conversions, or the check above
+# would prove nothing.
+# Not grep -q: it would stop reading early, and pipefail would then see nm
+# killed by SIGPIPE (the upb probe's symbol list outruns the pipe buffer).
+if [[ "$PROFILE" == metrics-histogram ]] &&
+    ! "${PREFIX}-nm" "$PROBE" | awk '{print $NF}' |
+    grep -x microtel_leaf_internal_u64_double_bits >/dev/null; then
+    echo "leaf-footprint: FAIL: the histogram probe does not link the int-to-double conversion," \
+        "so the soft-float check proves nothing" >&2
+    GATE_FAILED=1
+fi
 IMAGE="$("${PREFIX}-size" "$PROBE")"
 # The caller-owned RAM: leaf state, record buffer, (metrics) series buffer
 # and (upb) scratch.
@@ -194,9 +234,12 @@ CALLER_RAM="$("${PREFIX}-nm" --print-size --size-sort "$PROBE" |
 SUMMARY="${REPORT}
 ${STACK}
 
+${SOFT_FLOAT_LINE}
+
 Caller-owned RAM in the probe (\`sizeof(microtel_leaf_t)\`, the record buffer
 its one span needs, or its Resource and scope alone without traces, the series
-buffer of its three metric series, and the upb encode scratch):
+buffer of its three metric series, or four with the histogram, and the upb
+encode scratch):
 
 ${CALLER_RAM}
 
@@ -216,8 +259,8 @@ fi
 NM="${PREFIX}-nm" "${REPO_ROOT}/ci/scripts/symbol-scan.sh" --prefix "$INSTALL_DIR"
 
 if [[ $GATE_FAILED -ne 0 ]]; then
-    echo "leaf-footprint: FAIL: $TARGET ($ENCODER): the footprint report or the stack analysis failed" \
-        "(see above; for the trace-only Cortex-M0+ wire leaf, flash ≤ $TRACES_M0PLUS_FLASH_GATE" \
-        "and stack ≤ $TRACES_M0PLUS_STACK_GATE bytes are gates)" >&2
+    echo "leaf-footprint: FAIL: $TARGET ($ENCODER): the footprint report, the stack analysis" \
+        "or the soft-float check failed (see above; for the trace-only Cortex-M0+ wire leaf," \
+        "flash ≤ $TRACES_M0PLUS_FLASH_GATE and stack ≤ $TRACES_M0PLUS_STACK_GATE bytes are gates)" >&2
     exit 1
 fi
