@@ -276,9 +276,11 @@ echo "leaf-config-matrix: without metrics the metrics objects define nothing, an
 # Without the histogram kind its file defines nothing, and no probe links a
 # histogram symbol; with it, the probe does link the histogram (the check is
 # not vacuous). No probe links a soft-float routine.
-# The histogram's own functions; not the upb mini-tables of the Histogram
-# messages, which the Metric message's table links in every metrics build.
-readonly HISTOGRAM_SYMBOLS='^microtel_leaf_(histogram_|internal_histogram_|internal_point_histogram|internal_(u64_)?double_bits)'
+# The histogram's own functions, and the wire backend's bare fixed64 writer
+# (backend_wire.c, for the packed arrays; not _field, which every build
+# links); not the upb mini-tables of the Histogram messages, which the
+# Metric message's table links in every metrics build.
+readonly HISTOGRAM_SYMBOLS='^microtel_leaf_(histogram_|internal_histogram_|internal_point_histogram|internal_(u64_)?double_bits|internal_wire_put_fixed64$)'
 # libgcc's floating-point routines (ci/scripts/leaf-stack.py's list).
 readonly SOFT_FLOAT_SYMBOLS='^__aeabi_(d|f|cd|cf|i2d|ui2d|l2d|ul2d|i2f|ui2f|l2f|ul2f)|^__(add|sub|mul|div|neg|eq|ne|lt|le|gt|ge|cmp|unord|extend|trunc|float|fix)[a-z]*[sdtx]f[0-9]?$'
 for backend in wire upb; do
