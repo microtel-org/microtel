@@ -600,6 +600,8 @@ turns it on. In a build without the option, a source that enables it fails
 | `enabled` | `.enabled` (implied by `WithLeafReceiver`) | `MICROTEL_CONCENTRATOR_ENABLED` (`true`/`1`/`false`/`0`) | `false` |
 | `max_payload_bytes` | `.max_payload_bytes` | `MICROTEL_CONCENTRATOR_MAX_PAYLOAD_BYTES` | 64 KiB |
 | `max_spans_per_payload` | `.max_spans_per_payload` | — | 512 |
+| `max_metric_points_per_payload` | `.max_metric_points_per_payload` | — | 512 |
+| `max_queued_leaf_metric_points` | `.max_queued_leaf_metric_points` | — | 8192 |
 | `max_leaves` | `.max_leaves` | `MICROTEL_CONCENTRATOR_MAX_LEAVES` | 1024 |
 | `max_leaf_resource_bytes` | `.max_leaf_resource_bytes` | — | 2 KiB |
 | `max_node_resource_bytes` | `.max_node_resource_bytes` | — | 16 KiB |
@@ -633,6 +635,17 @@ time_mode = "boot_relative"
 [concentrator.leaves."192.168.7.20:40001"]     # a full C++ node (ICP 0036)
 time_mode = "unix"
 ```
+
+**Leaf metrics** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
+[`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4).
+`max_metric_points_per_payload` bounds the data points one metrics payload
+may decode to, across every metric and `Summary` points included; a payload
+over it is rejected as `TooLarge` and counted `leaf_payload_too_large`.
+`max_queued_leaf_metric_points` bounds the leaf points held between two
+metric collections, across every leaf (design §4.2). Both must be greater than
+zero. The queue the second bounds is not built yet, so until it is, a live
+receiver answers every metrics payload `IngestStatus::Disabled`, as it does a
+logs payload.
 
 **Values.** A byte size is an integer number of bytes or a string with a `B`,
 `KiB` or `MiB` suffix (`"64KiB"`); the environment takes the same strings. A

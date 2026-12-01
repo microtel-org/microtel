@@ -164,6 +164,12 @@ IngestResult SdkLeafReceiver::Ingest(const IngestRequest& request) noexcept
         late.fetch_add(1, std::memory_order_relaxed);  // NOSONAR(cpp:S8417)
         return IngestResult{.status = IngestStatus::ShutDown};
     }
+    if (request.signal != LeafSignal::Traces)
+    {
+        // No pipeline for leaf metrics or logs yet (ICP 0050; design §4.1):
+        // refused before the decode, and counted as nothing.
+        return IngestResult{.status = IngestStatus::Disabled};
+    }
     IngestResult result{.status = IngestStatus::Accepted};
     try
     {

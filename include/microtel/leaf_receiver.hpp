@@ -46,6 +46,16 @@ enum class LeafTimeMode : std::uint8_t
     Unix = 3,
 };
 
+/// @brief The signal of one payload handed to `LeafReceiver::Ingest`
+///        (ICP 0050 Decision 5). The value is the payload's
+///        `microtel.leaf.signal` on the wire; trace payloads carry no such key.
+enum class LeafSignal : std::uint8_t
+{
+    Traces = 0,   ///< an OTLP ExportTraceServiceRequest
+    Metrics = 1,  ///< an OTLP ExportMetricsServiceRequest
+    Logs = 2,     ///< an OTLP ExportLogsServiceRequest; not ingested yet
+};
+
 /// @brief One leaf payload handed to the receiver.
 struct IngestRequest
 {
@@ -53,37 +63,56 @@ struct IngestRequest
     /// which case the payload's `leaf_id_attribute` value is used. Whichever
     /// id is used is also exported as that attribute (§4.4).
     std::string_view leaf_id;
-    /// The OTLP ExportTraceServiceRequest bytes. Borrowed for the call only.
+    /// The OTLP request bytes, of the type `signal` names. Borrowed for the
+    /// call only.
     std::span<const std::byte> payload;
     /// When the application received the payload. Unset means "now" (read
     /// from the Provider's clock at the start of the call).
     std::optional<std::chrono::system_clock::time_point> received_at;
+    /// What `payload` is. It, the payload's `microtel.leaf.signal` and the
+    /// request type the payload decodes as must all agree, or the payload is
+    /// `IngestStatus::Malformed` (ICP 0050 Decision 5). A signal the Provider
+    /// has no pipeline for is `IngestStatus::Disabled`.
+    LeafSignal signal = LeafSignal::Traces;
 };
 
 /// @brief What `LeafReceiver::Ingest` did with one payload (§3.3).
 enum class IngestStatus : std::uint8_t
 {
-    Accepted = 0,           ///< every span entered the pipeline
-    PartiallyAccepted = 1,  ///< decoded, but the pipeline dropped some spans
-    Malformed = 2,          ///< not decodable, or failed validation (§3.4)
-    TooLarge = 3,           ///< over a size limit (§3.7)
-    UnknownLeaf = 4,        ///< leaf not configured and unknown_leaf = reject
-    ShutDown = 5,           ///< Provider shut down
-    Disabled = 6,           ///< concentrator not enabled or not compiled in
-    OutOfMemory = 7,        ///< allocation failed while processing (§3.3)
+    Accepted = 0,  ///< every span or point entered the pipeline
+    /// decoded and valid, but some of its spans or points were dropped: by
+    /// the pipeline, or, for a leaf's metrics, the whole payload as a
+    /// duplicate or late one (`docs/leaf-metrics-logs-design.md` §4.3)
+    PartiallyAccepted = 1,
+    Malformed = 2,    ///< not decodable, or failed validation (§3.4)
+    TooLarge = 3,     ///< over a size limit (§3.7)
+    UnknownLeaf = 4,  ///< leaf not configured and unknown_leaf = reject
+    ShutDown = 5,     ///< Provider shut down
+    /// concentrator not enabled or not compiled in, or no pipeline for the
+    /// payload's signal
+    Disabled = 6,
+    OutOfMemory = 7,  ///< allocation failed while processing (§3.3)
 };
 
 /// @brief The result of one `Ingest` call. A small value; reporting a failure
 ///        never allocates.
 ///
-/// For an accepted payload the three counts add up to the number of spans it
-/// decoded to. For a rejected one they are all zero.
+/// Only the counts of the payload's own signal move. For an accepted trace
+/// payload the three span counts add up to the number of spans it decoded to;
+/// for an accepted metrics payload the two point counts add up to the number
+/// of data points it decoded to. For a rejected payload every count is zero.
 struct IngestResult
 {
     IngestStatus status = IngestStatus::Disabled;
     std::uint32_t spans_accepted = 0;  ///< entered the span processor
     std::uint32_t spans_sampled_out = 0;
-    std::uint32_t spans_dropped = 0;  ///< dropped by limits or the processor
+    std::uint32_t spans_dropped = 0;           ///< dropped by limits or the processor
+    std::uint32_t metric_points_accepted = 0;  ///< entered the metrics pipeline
+    /// dropped: `Summary` points from a full node, every point of a duplicate
+    /// or late leaf payload, or points the metrics pipeline had no room for
+    std::uint32_t metric_points_dropped = 0;
+    std::uint32_t log_records_accepted = 0;  ///< always 0 until logs are ingested
+    std::uint32_t log_records_dropped = 0;   ///< always 0 until logs are ingested
 };
 
 /// @brief Counters that describe the receiver, not the export pipeline.
@@ -96,6 +125,7 @@ struct IngestResult
 /// `payloads_post_shutdown` (ICP 0035).
 struct LeafReceiverStats
 {
+    /// Every signal: the sum of the three per-signal counts below.
     std::uint64_t payloads_accepted = 0;
     std::uint64_t payloads_rejected = 0;
     std::uint64_t leaves_tracked = 0;  ///< current size of the leaf table
@@ -106,6 +136,24 @@ struct LeafReceiverStats
     std::uint64_t resource_attributes_dropped = 0;  ///< over the entry's Resource budget (§4.5)
     std::uint64_t leaf_id_conflicts = 0;            ///< payload declared a different id (§4.4)
     std::uint64_t payloads_post_shutdown = 0;       ///< Ingest after Shutdown; not decoded
+    std::uint64_t trace_payloads_accepted = 0;
+    /// Metrics payloads whose points were offered to the metrics pipeline. A
+    /// duplicate, late or stale one is counted below instead.
+    std::uint64_t metric_payloads_accepted = 0;
+    std::uint64_t log_payloads_accepted = 0;  ///< always 0 until logs are ingested
+    /// Sequence numbers a leaf skipped: payloads lost on the link
+    /// (`docs/leaf-metrics-logs-design.md` §4.3, as for the counts below).
+    std::uint64_t payloads_lost = 0;
+    /// Payloads whose sequence number was already accepted.
+    std::uint64_t payloads_duplicate = 0;
+    /// Metrics payloads older than one already accepted, and payloads of a
+    /// leaf's previous boot that arrived after it rebooted.
+    std::uint64_t payloads_stale = 0;
+    /// Leaf reboots seen: boot epochs after a leaf's first.
+    std::uint64_t leaf_restarts = 0;
+    /// Cached per-boot metrics start times lost to leaf-table eviction; the
+    /// leaf's next metrics payload starts a new one.
+    std::uint64_t metric_starts_remapped = 0;
 };
 
 /// @brief What the receiver does with a leaf that has no configuration (§4.4).
@@ -167,6 +215,13 @@ struct LeafReceiverOptions
     std::uint32_t max_payload_bytes = 64U * 1024U;
     /// Payloads decoding to more spans than this are rejected (§3.7).
     std::uint32_t max_spans_per_payload = 512;
+    /// Metrics payloads decoding to more data points than this, across every
+    /// metric, are rejected as `TooLarge` (ICP 0050 Decision 7).
+    std::uint32_t max_metric_points_per_payload = 512;
+    /// Bound on the leaf metric points held between two collections, across
+    /// every leaf (ICP 0050 Decision 7). Validated now; the queue it bounds
+    /// arrives with the leaf metrics pipeline.
+    std::uint32_t max_queued_leaf_metric_points = 8192;
     /// Bound on the leaf table; the least recently seen entry is evicted (§4.5).
     std::uint32_t max_leaves = 1024;
     /// Bound on one leaf's resolved Resource, keys plus values (§4.5), for
@@ -204,8 +259,9 @@ struct LeafReceiverOptions
     std::uint32_t max_node_resource_bytes = 16U * 1024U;
 };
 
-/// @brief Receives OTLP trace payloads from leaves and feeds their spans into
-///        the Provider's pipeline (§3).
+/// @brief Receives OTLP payloads from leaves and feeds their spans, and their
+///        metric points once a metrics pipeline is attached, into the
+///        Provider's pipelines (§3; `docs/leaf-metrics-logs-design.md` §4).
 ///
 /// Obtained from `Provider::GetLeafReceiver()`. microtel opens no socket: the
 /// application owns the transport and hands each payload to `Ingest`.

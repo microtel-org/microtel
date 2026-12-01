@@ -156,10 +156,31 @@ TEST(LeafReceiverBuilderTest, WithLeafReceiverBuildsALiveReceiver)
     EXPECT_EQ(receiver->Stats().payloads_rejected, 1U);
 }
 
+// The leaf metrics queue and the logs ingest arrive in later PRs (design §7
+// items 4b and 6b); until then a built Provider has no pipeline for either, so
+// the live receiver refuses those signals as Disabled before decoding them.
+TEST(LeafReceiverBuilderTest, MetricsAndLogsPayloadsAreDisabledWithoutTheirPipelines)
+{
+    auto provider = BuildWith(mt::LeafReceiverOptions{});
+    ASSERT_TRUE(provider.has_value()) << provider.error().message;
+    const auto receiver = (*provider)->GetLeafReceiver();
+    for (const auto signal : {mt::LeafSignal::Metrics, mt::LeafSignal::Logs})
+    {
+        const auto r = receiver->Ingest(
+            mt::IngestRequest{.leaf_id = "a", .payload = kPayload, .signal = signal});
+        EXPECT_EQ(r.status, mt::IngestStatus::Disabled);
+    }
+    const auto stats = receiver->Stats();
+    EXPECT_EQ(stats.payloads_accepted, 0U);
+    EXPECT_EQ(stats.payloads_rejected, 0U);
+}
+
 TEST(LeafReceiverBuilderTest, ZeroLimitsAreRejected)
 {
     for (const auto& opts : {mt::LeafReceiverOptions{.max_payload_bytes = 0},
                              mt::LeafReceiverOptions{.max_spans_per_payload = 0},
+                             mt::LeafReceiverOptions{.max_metric_points_per_payload = 0},
+                             mt::LeafReceiverOptions{.max_queued_leaf_metric_points = 0},
                              mt::LeafReceiverOptions{.max_leaves = 0}})
     {
         const auto r = BuildWith(opts);

@@ -69,17 +69,19 @@ namespace
 
 [[nodiscard]] std::optional<ConfigError> CheckLimits(const LeafReceiverOptions& o)
 {
-    if (o.max_payload_bytes == 0)
+    const std::pair<const char*, std::uint32_t> counts[] = {
+        {"concentrator.max_payload_bytes", o.max_payload_bytes},
+        {"concentrator.max_spans_per_payload", o.max_spans_per_payload},
+        {"concentrator.max_metric_points_per_payload", o.max_metric_points_per_payload},
+        {"concentrator.max_queued_leaf_metric_points", o.max_queued_leaf_metric_points},
+        {"concentrator.max_leaves", o.max_leaves},
+    };
+    for (const auto& [field, value] : counts)
     {
-        return Invalid("concentrator.max_payload_bytes", "must be greater than zero");
-    }
-    if (o.max_spans_per_payload == 0)
-    {
-        return Invalid("concentrator.max_spans_per_payload", "must be greater than zero");
-    }
-    if (o.max_leaves == 0)
-    {
-        return Invalid("concentrator.max_leaves", "must be greater than zero");
+        if (value == 0)
+        {
+            return Invalid(field, "must be greater than zero");
+        }
     }
     const std::pair<const char*, std::chrono::seconds> durations[] = {
         {"concentrator.leaf_idle_timeout", o.leaf_idle_timeout},
