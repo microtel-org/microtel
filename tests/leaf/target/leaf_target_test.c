@@ -11,7 +11,11 @@
  * under qemu-system-arm. The same source also runs as a process (the host
  * build, 32-bit i686, qemu-aarch64); ci/scripts/leaf-target.sh drives every
  * form. It tests the signals the leaf it links is built with: traces, metrics,
- * or both.
+ * or both, and with metrics the histogram kind when it is on. A histogram's
+ * bucket search is integer-only, and its doubles' bit patterns are built at
+ * encode in integer arithmetic (no soft float, even on a Cortex-M0+ with no
+ * FPU), which the golden vectors and the bucket test below check bit for
+ * bit on each core.
  *
  * Every record, series and output buffer is used at byte offsets 0 to 3 as
  * well as aligned: an ARMv6-M core (Cortex-M0 / M0+) faults on an unaligned
@@ -599,8 +603,17 @@ enum
     INST_COUNTER = 0,
     INST_UPDOWN = 1,
     INST_GAUGE_DOUBLE = 2,
-    INST_GAUGE_INT = 3
+    INST_GAUGE_INT = 3,
+    INST_HISTOGRAM = 4,
+    INST_HISTOGRAM_WIDE = 5
 };
+
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* 2^53 + 1, whose double rounds to 2^53. */
+#define TWO_53_PLUS_1 9007199254740993LL
+static const int64_t k_bounds[] = {0, 5, 10, 25};
+static const int64_t k_wide_bounds[] = {1, TWO_53_PLUS_1, INT64_MAX};
+#endif
 
 /* The instrument table, borrowed by the leaf: static const, as in firmware. */
 static const microtel_leaf_instrument_desc_t k_instruments[] = {
@@ -614,7 +627,26 @@ static const microtel_leaf_instrument_desc_t k_instruments[] = {
      NULL,
      0u},
     {"g.t", 3u, "Cel", 3u, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_DOUBLE, NULL, 0u},
-    {"g.r", 3u, NULL, 0u, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64, NULL, 0u}};
+    {"g.r", 3u, NULL, 0u, MICROTEL_LEAF_METRIC_KIND_GAUGE, MICROTEL_LEAF_VALUE_INT64, NULL, 0u},
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    {"h.l",
+     3u,
+     "ms",
+     2u,
+     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+     MICROTEL_LEAF_VALUE_INT64,
+     k_bounds,
+     sizeof(k_bounds) / sizeof(k_bounds[0])},
+    {"h.w",
+     3u,
+     NULL,
+     0u,
+     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+     MICROTEL_LEAF_VALUE_INT64,
+     k_wide_bounds,
+     sizeof(k_wide_bounds) / sizeof(k_wide_bounds[0])},
+#endif
+};
 
 static microtel_leaf_metrics_config_t g_metrics;
 
@@ -716,10 +748,56 @@ static microtel_leaf_status_t record_rich_others(int tidy)
     return st;
 }
 
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* The histograms: a series reached with its attributes reordered and a key
+ * given twice, and values whose doubles round. Both forms record the same
+ * values: a histogram's buckets, min and max are not sums. */
+static microtel_leaf_status_t record_rich_histograms(int tidy)
+{
+    microtel_leaf_kv_t kv[3];
+    microtel_leaf_status_t st;
+    /* A negative value: refused and counted in both forms. */
+    (void)microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, -1, NULL, 0u);
+    kv[0] = str_kv("kkk", 3u, "a", 1u);
+    kv[1] = str_kv("kkkkkkk", 7u, "abcde", 5u);
+    st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, 5, kv, 2u);
+    kv[2] = kv[0];
+    if (!tidy)
+    {
+        kv[0] = kv[1];
+        kv[1] = str_kv("kkk", 3u, "x", 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        /* Untidy: {kkkkkkk, kkk=x, kkk=a}, which is {kkkkkkk, kkk=a}. */
+        st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, 26, kv, tidy ? 2u : 3u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM_WIDE, TWO_53_PLUS_1, NULL, 0u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM_WIDE, INT64_MAX, NULL, 0u);
+    }
+    return st;
+}
+#endif
+
 static microtel_leaf_status_t record_rich_metrics(int tidy)
 {
-    const microtel_leaf_status_t st = record_rich_counter(tidy);
-    return st == MICROTEL_LEAF_OK ? record_rich_others(tidy) : st;
+    microtel_leaf_status_t st = record_rich_counter(tidy);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = record_rich_others(tidy);
+    }
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = record_rich_histograms(tidy);
+    }
+#endif
+    return st;
 }
 
 /* Attaches at the offsets, records the rich set and encodes it into `out`. */
@@ -789,7 +867,8 @@ static void test_metrics_buffer_too_small(void)
     check(untouched(g_out, needed), "metrics short buffer: wire writes nothing to the buffer");
 #endif
     microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
-    check(counters.dropped_measurements == 1u, "metrics short buffer: counters kept");
+    check(counters.dropped_measurements == 1u + MICROTEL_LEAF_METRIC_HISTOGRAM,
+          "metrics short buffer: counters kept");
     check(microtel_leaf_metrics_encode(&g_leaf, g_out, needed, &written) == MICROTEL_LEAF_OK &&
               written == needed,
           "metrics short buffer: nothing was consumed");
@@ -884,6 +963,137 @@ static void test_metrics_guards(void)
     check(microtel_leaf_counter_add(&g_leaf, INST_COUNTER, 1, NULL, 0u) == MICROTEL_LEAF_ERR_STATE,
           "metrics guards: a freed leaf is ERR_STATE");
 }
+
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* `n` bytes of `needle` somewhere in the `len` bytes of `hay`. */
+static int contains(const uint8_t* hay, size_t len, const uint8_t* needle, size_t n)
+{
+    size_t i;
+    for (i = 0u; i + n <= len; ++i)
+    {
+        if (memcmp(hay + i, needle, n) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A packed repeated field: its tag, its length and `count` 64-bit values, as
+ * the encoder writes them. Returns the bytes written to `out`. */
+static size_t packed(uint8_t* out, uint8_t tag, const uint64_t* values, size_t count)
+{
+    size_t i;
+    size_t b;
+    size_t n = 0u;
+    out[n++] = tag;
+    out[n++] = (uint8_t)(count * 8u);
+    for (i = 0u; i < count; ++i)
+    {
+        for (b = 0u; b < 8u; ++b)
+        {
+            out[n++] = (uint8_t)(values[i] >> (8u * b));
+        }
+    }
+    return n;
+}
+
+enum
+{
+    TAG_BUCKET_COUNTS = 0x32,   /* HistogramDataPoint.bucket_counts, packed */
+    TAG_EXPLICIT_BOUNDS = 0x3a, /* .explicit_bounds, packed */
+    PACKED_BYTES = 2 + (8 * 5)
+};
+
+/* Upper-inclusive bucket edges, searched in integers, and the bounds as the
+ * doubles the encode converts them to, against constant bit patterns: the
+ * values below were worked out on the host, so a target on which the
+ * integer-only conversion differs fails here. */
+static void test_histogram_buckets(void)
+{
+    static const int64_t k_values[] = {0, 5, 6, 10, 25, 26, 1000};
+    static const uint64_t k_counts[] = {1u, 1u, 2u, 1u, 2u};
+    static const uint64_t k_bounds_bits[] = {
+        0x0000000000000000ull, 0x4014000000000000ull, 0x4024000000000000ull, 0x4039000000000000ull};
+    /* 1.0, 2^53 (2^53 + 1 rounded to even) and 2^63 (INT64_MAX rounded). */
+    static const uint64_t k_wide_bits[] = {
+        0x3ff0000000000000ull, 0x4340000000000000ull, 0x43e0000000000000ull};
+    uint8_t expect[PACKED_BYTES];
+    size_t written = 0;
+    size_t n;
+    size_t i;
+    microtel_leaf_status_t st = metrics_init(1u, 3u, SERIES_BYTES);
+    for (i = 0u; st == MICROTEL_LEAF_OK && i < sizeof(k_values) / sizeof(k_values[0]); ++i)
+    {
+        st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, k_values[i], NULL, 0u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM_WIDE, 0, NULL, 0u);
+    }
+    check(st == MICROTEL_LEAF_OK, "histogram: values record");
+    check(microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, -1, NULL, 0u) ==
+              MICROTEL_LEAF_ERR_ARG,
+          "histogram: a negative value is ERR_ARG");
+    check(microtel_leaf_metrics_encode(&g_leaf, g_out, HALF_OUT_BYTES, &written) ==
+              MICROTEL_LEAF_OK,
+          "histogram: encodes");
+    n = packed(expect, TAG_BUCKET_COUNTS, k_counts, 5u);
+    check(contains(g_out, written, expect, n), "histogram: bucket edges are upper-inclusive");
+    n = packed(expect, TAG_EXPLICIT_BOUNDS, k_bounds_bits, 4u);
+    check(contains(g_out, written, expect, n), "histogram: bounds convert to their doubles");
+    n = packed(expect, TAG_EXPLICIT_BOUNDS, k_wide_bits, 3u);
+    check(contains(g_out, written, expect, n),
+          "histogram: bounds that round convert to the nearest double");
+    microtel_leaf_free(&g_leaf);
+}
+
+/* Unsorted, repeated, negative, zero and sixteen bounds are refused at the
+ * attach; a bound of 0 is not. */
+static void test_histogram_attach_guards(void)
+{
+    static const int64_t k_unsorted[] = {1, 3, 2};
+    static const int64_t k_repeated[] = {1, 1};
+    static const int64_t k_negative[] = {-1, 5};
+    static const int64_t k_sixteen[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    microtel_leaf_instrument_desc_t d = k_instruments[INST_HISTOGRAM];
+    size_t i;
+    const struct
+    {
+        const int64_t* bounds;
+        size_t count;
+    } bad[] = {
+        {k_unsorted, 3u}, {k_repeated, 2u}, {k_negative, 2u}, {k_bounds, 0u}, {k_sixteen, 16u}};
+    check(fixture_init(0u, SMALL_RECORD_BYTES) == MICROTEL_LEAF_OK, "histogram guards: init");
+    metrics_config();
+    g_metrics.instruments = &d;
+    g_metrics.instrument_count = 1u;
+    for (i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i)
+    {
+        d.bounds = bad[i].bounds;
+        d.bound_count = bad[i].count;
+        check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(1u), SERIES_BYTES) ==
+                  MICROTEL_LEAF_ERR_ARG,
+              "histogram guards: bad bounds are ERR_ARG");
+    }
+    d.bounds = k_sixteen;
+    d.bound_count = 15u;
+    check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(1u), SERIES_BYTES) ==
+              MICROTEL_LEAF_OK,
+          "histogram guards: fifteen bounds attach");
+    microtel_leaf_free(&g_leaf);
+    check(fixture_init(0u, SMALL_RECORD_BYTES) == MICROTEL_LEAF_OK, "histogram guards: init");
+    metrics_config();
+    g_metrics.instruments = &d;
+    g_metrics.instrument_count = 1u;
+    d.bounds = k_bounds; /* {0, ...} */
+    d.bound_count = 1u;
+    check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(1u), SERIES_BYTES) ==
+              MICROTEL_LEAF_OK,
+          "histogram guards: a bound of 0 attaches");
+    microtel_leaf_free(&g_leaf);
+}
+#endif /* MICROTEL_LEAF_METRIC_HISTOGRAM */
 
 #endif /* MICROTEL_LEAF_METRICS */
 
@@ -1071,6 +1281,14 @@ static void step_gauge_set_i64(void)
     g_step_status = microtel_leaf_gauge_set_i64(&g_leaf, INST_GAUGE_INT, 1, &g_probe_attribute, 1u);
 }
 
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+static void step_histogram_record(void)
+{
+    g_step_status =
+        microtel_leaf_histogram_record(&g_leaf, INST_HISTOGRAM, 7, &g_probe_attribute, 1u);
+}
+#endif
+
 static void step_metrics_encode_to(void)
 {
     g_step_status = microtel_leaf_metrics_encode_to(&g_leaf, probe_write, NULL, &g_step_written);
@@ -1140,6 +1358,9 @@ static void measure_metrics_stack(void)
     (void)measure("updown_counter_add", step_updown_counter_add);
     (void)measure("gauge_set_f64", step_gauge_set_f64);
     (void)measure("gauge_set_i64", step_gauge_set_i64);
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    (void)measure("histogram_record", step_histogram_record);
+#endif
     (void)measure("metrics_encode_to", step_metrics_encode_to);
     (void)measure("metrics_encode", step_metrics_encode);
     microtel_leaf_free(&g_leaf);
@@ -1212,6 +1433,10 @@ int main(void)
     test_metrics_encode_to();
     test_metrics_table_full();
     test_metrics_guards();
+#endif
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    test_histogram_buckets();
+    test_histogram_attach_guards();
 #endif
 #ifdef LEAF_TARGET_MEASURE_STACK
     check_run_stack();

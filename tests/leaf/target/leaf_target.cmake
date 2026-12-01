@@ -16,8 +16,9 @@ get_filename_component(MICROTEL_LEAF_TARGET_REPO ${CMAKE_CURRENT_LIST_DIR}/../..
 
 # Writes <binary dir>/leaf_target_golden_<signals>.c from the committed
 # tests/leaf/vectors/*.bin of the signals a runner's leaf is built with (the
-# trace vectors, and the metrics_*.bin ones), once per directory and set, and
-# returns its path. <signals> is a list of `traces` and `metrics`.
+# trace vectors, the metrics_*.bin ones, and with the histogram kind the
+# metrics_histogram*.bin ones), once per directory and set, and returns its
+# path. <signals> is a list of `traces`, `metrics` and `histogram`.
 function(microtel_leaf_target_golden out_var signals)
     string(REPLACE ";" "_" set_name "${signals}")
     set(out ${CMAKE_CURRENT_BINARY_DIR}/leaf_target_golden_${set_name}.c)
@@ -25,7 +26,9 @@ function(microtel_leaf_target_golden out_var signals)
     set(bins "")
     foreach(bin IN LISTS all_bins)
         get_filename_component(stem ${bin} NAME_WE)
-        if(stem MATCHES "^metrics_")
+        if(stem MATCHES "^metrics_histogram")
+            set(signal histogram)
+        elseif(stem MATCHES "^metrics_")
             set(signal metrics)
         else()
             set(signal traces)
@@ -61,7 +64,7 @@ endfunction()
 
 # The signals `lib` is built with, from the switches it passes on (leaf/
 # CMakeLists.txt makes them PUBLIC compile definitions), as a list of
-# `traces` and `metrics`.
+# `traces`, `metrics` and, for the histogram kind, `histogram`.
 function(microtel_leaf_target_signals out_var lib)
     get_target_property(defs ${lib} INTERFACE_COMPILE_DEFINITIONS)
     set(signals "")
@@ -70,6 +73,9 @@ function(microtel_leaf_target_signals out_var lib)
     endif()
     if("MICROTEL_LEAF_METRICS=1" IN_LIST defs)
         list(APPEND signals metrics)
+        if("MICROTEL_LEAF_METRIC_HISTOGRAM=1" IN_LIST defs)
+            list(APPEND signals histogram)
+        endif()
     endif()
     set(${out_var} ${signals} PARENT_SCOPE)
 endfunction()

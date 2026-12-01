@@ -200,6 +200,71 @@ static microtel_leaf_status_t build_reserved(microtel_leaf_t* leaf, uint8_t* out
     return st;
 }
 
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/* 2^53 + 1: its double rounds to 2^53. */
+#define TWO_53_PLUS_1 9007199254740993LL
+
+static const int64_t k_duration_bounds[] = {0, 5, 10, 25, 50};
+static const int64_t k_size_bounds[] = {0, TWO_53_PLUS_1, INT64_MAX};
+
+static const microtel_leaf_instrument_desc_t k_histograms[] = {
+    {"http.duration",
+     13u,
+     "ms",
+     2u,
+     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+     MICROTEL_LEAF_VALUE_INT64,
+     k_duration_bounds,
+     sizeof(k_duration_bounds) / sizeof(k_duration_bounds[0])},
+    {"payload.size",
+     12u,
+     "By",
+     2u,
+     MICROTEL_LEAF_METRIC_KIND_HISTOGRAM,
+     MICROTEL_LEAF_VALUE_INT64,
+     k_size_bounds,
+     sizeof(k_size_bounds) / sizeof(k_size_bounds[0])}};
+
+/* A duration series reached with its attributes reordered and a key given
+ * twice, with values on a bound, above it and past the last; a second series
+ * at 0; a negative value, dropped and counted; and sizes whose bounds, sum,
+ * min and max round as doubles, the sum past INT64_MAX (it converts as a
+ * uint64). */
+static microtel_leaf_status_t build_histograms(microtel_leaf_t* leaf)
+{
+    static const int64_t k_durations[] = {3, 5, 51, 10};
+    microtel_leaf_kv_t kvs[3];
+    microtel_leaf_status_t st = MICROTEL_LEAF_OK;
+    size_t i;
+    for (i = 0; st == MICROTEL_LEAF_OK && i < sizeof(k_durations) / sizeof(k_durations[0]); ++i)
+    {
+        kvs[i % 2u] = str_kv("method", "GET");
+        kvs[(i + 1u) % 2u] = int_kv("code", 200);
+        kvs[2] = str_kv("method", "GET");
+        st = microtel_leaf_histogram_record(leaf, 0u, k_durations[i], kvs, (i == 3u) ? 3u : 2u);
+    }
+    kvs[0] = str_kv("method", "POST");
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(leaf, 0u, 0, kvs, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK &&
+        microtel_leaf_histogram_record(leaf, 0u, -1, kvs, 1u) != MICROTEL_LEAF_ERR_ARG)
+    {
+        st = MICROTEL_LEAF_ERR_STATE;
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(leaf, 1u, TWO_53_PLUS_1, NULL, 0u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_histogram_record(leaf, 1u, INT64_MAX, NULL, 0u);
+    }
+    return st;
+}
+#endif /* MICROTEL_LEAF_METRIC_HISTOGRAM */
+
 /* One series of each kind, with no clock. */
 static microtel_leaf_status_t build_no_clock(microtel_leaf_t* leaf)
 {
@@ -251,6 +316,15 @@ static const metrics_vector k_vectors[] = {
      MAX_INSTRUMENTS,
      build_no_clock,
      NULL},
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    {"metrics_histogram",
+     MICROTEL_LEAF_TIME_CONCENTRATOR_STAMPED,
+     1,
+     k_histograms,
+     sizeof(k_histograms) / sizeof(k_histograms[0]),
+     build_histograms,
+     NULL},
+#endif
 };
 
 enum

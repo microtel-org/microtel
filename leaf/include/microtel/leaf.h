@@ -261,8 +261,12 @@ typedef struct microtel_leaf_instrument_desc
     microtel_leaf_metric_kind_t kind;
     /** MICROTEL_LEAF_VALUE_INT64, or MICROTEL_LEAF_VALUE_DOUBLE for a gauge. */
     microtel_leaf_value_type_t value_type;
-    const int64_t* bounds; /**< histogram: strictly ascending explicit bounds */
-    size_t bound_count;    /**< histogram: 1 to 15 */
+    /** histogram: the explicit bucket bounds, strictly ascending and none
+     *  negative (0 is a bound; a negative value is never recorded); a value
+     *  v falls in the first bucket i with v <= bounds[i], else in the last.
+     *  Ignored for the other kinds. */
+    const int64_t* bounds;
+    size_t bound_count; /**< histogram: 1 to 15, so 2 to 16 buckets */
 } microtel_leaf_instrument_desc_t;
 
 /** @brief An instrument: its index in the instrument table. */
@@ -453,8 +457,8 @@ size_t microtel_leaf_encoded_size(const microtel_leaf_t* leaf);
  * carries every series. A record call that fails drops the measurement; the
  * failures counted in `dropped_measurements` are a new series that does not
  * fit (MICROTEL_LEAF_ERR_NO_SPACE), too many attributes
- * (MICROTEL_LEAF_ERR_LIMIT) and a negative counter increment
- * (MICROTEL_LEAF_ERR_ARG). Other argument errors are not counted.
+ * (MICROTEL_LEAF_ERR_LIMIT) and a negative counter increment or histogram
+ * value (MICROTEL_LEAF_ERR_ARG). Other argument errors are not counted.
  *
  * **Attributes.** A record call's attributes are an unordered set: `{a=1,
  * b=2}` and `{b=2, a=1}` are one series. A key given twice keeps its last
@@ -476,7 +480,8 @@ size_t microtel_leaf_encoded_size(const microtel_leaf_t* leaf);
  *                      until microtel_leaf_free; no alignment needed
  * @return MICROTEL_LEAF_OK; MICROTEL_LEAF_ERR_ARG for a NULL argument, an
  *         empty or oversized table, or a descriptor that is invalid or whose
- *         kind is compiled out; MICROTEL_LEAF_ERR_STATE when the leaf is not
+ *         kind is compiled out (a histogram's bounds must be 1 to 15,
+ *         strictly ascending, none negative); MICROTEL_LEAF_ERR_STATE when the leaf is not
  *         initialised or metrics are already attached;
  *         MICROTEL_LEAF_ERR_NO_SPACE when the buffer cannot hold the table's
  *         header
@@ -531,12 +536,33 @@ microtel_leaf_status_t microtel_leaf_gauge_set_f64(microtel_leaf_t* leaf,
     (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
 #endif
 
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+/**
+ * @brief Records `value` (>= 0) in a histogram's series: its count, its sum,
+ *        its min and max, and one bucket of the instrument's bounds.
+ *
+ * Integers only: the leaf does no floating point, so a core with no FPU
+ * links no soft-float routine. The sum (a uint64, wrapping at 2^64), min,
+ * max and bounds become doubles only when a payload is encoded, rounded to
+ * nearest, their bit patterns built in integer arithmetic.
+ */
+microtel_leaf_status_t microtel_leaf_histogram_record(microtel_leaf_t* leaf,
+                                                      microtel_leaf_instrument_t inst,
+                                                      int64_t value,
+                                                      const microtel_leaf_kv_t* attrs,
+                                                      size_t attr_count);
+#else
+#define microtel_leaf_histogram_record(...)                                                        \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1)
+#endif
+
 /**
  * @brief Encodes every series into one ExportMetricsServiceRequest in `out`.
  *
  * One Metric per instrument with at least one series, in table order, its
  * points in series-creation order; counters and up-down counters as
- * cumulative Sums, gauges as Gauges. Series are not released. On
+ * cumulative Sums, gauges as Gauges, histograms as cumulative Histograms
+ * with explicit bounds. Series are not released. On
  * MICROTEL_LEAF_OK the sequence number advances and `dropped_measurements`
  * resets; on MICROTEL_LEAF_ERR_BUFFER_SMALL nothing changes and `*written` is
  * the size needed.
@@ -575,6 +601,8 @@ size_t microtel_leaf_metrics_encoded_size(const microtel_leaf_t* leaf);
     (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
 #define microtel_leaf_gauge_set_f64(...)                                                           \
     (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1)
+#define microtel_leaf_histogram_record(...)                                                        \
+    (microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1)
 #define microtel_leaf_metrics_encode(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)
 #define microtel_leaf_metrics_encode_to(...)                                                       \
     (microtel_leaf_disabled__set_MICROTEL_LEAF_METRICS_to_1)

@@ -110,20 +110,44 @@ typedef struct microtel_leaf_internal_metric
     size_t name_len;
     const char* unit; /**< emit only when unit_len > 0 */
     size_t unit_len;
-    uint32_t kind;       /**< microtel_leaf_metric_kind_t: Sum or Gauge */
+    uint32_t kind;       /**< microtel_leaf_metric_kind_t: Sum, Gauge or Histogram */
     uint32_t instrument; /**< private to the core */
 } microtel_leaf_internal_metric;
 
-/** @brief One NumberDataPoint, with every value final: times already converted. */
+/** @brief One NumberDataPoint, or the common part of a HistogramDataPoint,
+ *         with every value final: times already converted. */
 typedef struct microtel_leaf_internal_point
 {
     uint64_t start_time_unix_nano;
     uint64_t time_unix_nano;
-    uint64_t value; /**< `as_int` (two's complement), or `as_double`'s bits when is_double */
+    /** `as_int` (two's complement), or `as_double`'s bits when is_double; a
+     *  histogram's sum, as a uint64 (microtel_leaf_internal_histogram). */
+    uint64_t value;
     int is_double;
     size_t attr_count;
     const uint8_t* attrs; /**< private to the core */
 } microtel_leaf_internal_point;
+
+/**
+ * @brief Where a histogram point's aggregate is (docs/leaf-metrics-logs-
+ *        design.md §2.2 question 2), from
+ *        microtel_leaf_internal_point_histogram. Its count, min, max and
+ *        bucket counts are read through the accessors below, so an encode
+ *        frame holds three words, not the values; the sum is the point's
+ *        `value`, a uint64 that wraps at 2^64 (the values are not negative).
+ *
+ * Integers, as the leaf keeps them: a backend converts the sum, min, max and
+ * each bound to a double's bits as it writes it, through
+ * microtel_leaf_internal_u64_double_bits (the sum) and
+ * microtel_leaf_internal_double_bits (the rest), so the conversion happens
+ * only at encode.
+ */
+typedef struct microtel_leaf_internal_histogram
+{
+    const int64_t* bounds;    /**< the instrument's, `bucket_count - 1` of them */
+    size_t bucket_count;      /**< bounds + 1: 2 to 16 */
+    const uint8_t* aggregate; /**< private to the core */
+} microtel_leaf_internal_histogram;
 
 /**
  * @brief The read-only view of one metrics payload (§1.4). It shares the
@@ -137,7 +161,11 @@ typedef struct microtel_leaf_internal_point
  * `unit` only when non-empty; a counter or up-down counter as a `Sum` with
  * AGGREGATION_TEMPORALITY_CUMULATIVE and `is_monotonic` for a counter, a gauge
  * as a `Gauge`; the point value, a oneof, always written, as `as_int`
- * (sfixed64) or `as_double`.
+ * (sfixed64) or `as_double`. A histogram is a `Histogram` with
+ * AGGREGATION_TEMPORALITY_CUMULATIVE whose HistogramDataPoint has `count`
+ * (omitted when 0), `sum`, `min` and `max` (proto3 `optional`, always
+ * written), and `bucket_counts` and `explicit_bounds` packed, never
+ * `exemplars` or `flags`.
  */
 typedef struct microtel_leaf_internal_metrics_batch
 {
@@ -219,6 +247,43 @@ int microtel_leaf_internal_next_point(const microtel_leaf_internal_metrics_batch
 int microtel_leaf_internal_next_point_attr(const microtel_leaf_internal_point* point,
                                            microtel_leaf_internal_cursor* cursor,
                                            microtel_leaf_kv_t* out);
+
+/** @brief The aggregate of `point`, a series of the histogram `metric`
+ *         (leaf_metrics.c). This and the accessors below are defined when
+ *         the histogram kind is on. */
+void microtel_leaf_internal_point_histogram(const microtel_leaf_internal_metrics_batch* batch,
+                                            const microtel_leaf_internal_metric* metric,
+                                            const microtel_leaf_internal_point* point,
+                                            microtel_leaf_internal_histogram* out);
+
+/** @brief Bucket `i`'s count, i < bucket_count (leaf_metrics_histogram.c). */
+uint64_t microtel_leaf_internal_histogram_bucket(const microtel_leaf_internal_histogram* h,
+                                                 size_t i);
+
+/** @brief The point's count: the sum of its bucket counts. */
+uint64_t microtel_leaf_internal_histogram_count(const microtel_leaf_internal_histogram* h);
+
+/** @brief The smallest value recorded. */
+int64_t microtel_leaf_internal_histogram_min(const microtel_leaf_internal_histogram* h);
+
+/** @brief The largest value recorded. */
+int64_t microtel_leaf_internal_histogram_max(const microtel_leaf_internal_histogram* h);
+
+/**
+ * @brief The IEEE 754 binary64 bit pattern of `(double)v`, rounded to
+ *        nearest, ties to even (leaf_metrics_histogram.c), computed in
+ *        integer arithmetic: the leaf links no soft-float routine, on any
+ *        core (ci/scripts/leaf-footprint.sh checks). The backends call it as
+ *        they write a histogram's min, max and bounds.
+ */
+uint64_t microtel_leaf_internal_double_bits(int64_t v);
+
+/**
+ * @brief The same for an unsigned `v`: the bits of `(double)v`. A
+ *        histogram's sum, which adds non-negative values modulo 2^64, is
+ *        written through it, so a sum past INT64_MAX stays positive.
+ */
+uint64_t microtel_leaf_internal_u64_double_bits(uint64_t v);
 
 /**
  * @brief The upb backend's trace request (backend_upb_trace.c), defined when

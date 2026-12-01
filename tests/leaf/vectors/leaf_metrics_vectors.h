@@ -7,7 +7,8 @@
  * §2.3, §6), as leaf_vectors.h is for traces: each builds one scenario with a
  * fixed clock and encodes it, and every backend's bytes are compared with the
  * committed `<name>.bin` beside this file. Defined when metrics, with the
- * counter, up-down counter and gauge kinds, are compiled in.
+ * counter, up-down counter and gauge kinds, are compiled in; the
+ * `metrics_histogram` vector only when the histogram kind is too.
  */
 
 #ifndef MICROTEL_LEAF_TEST_METRICS_VECTORS_H

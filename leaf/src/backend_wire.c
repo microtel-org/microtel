@@ -35,11 +35,12 @@
 #include <string.h>
 
 /* Each attribute list's repeated KeyValue field: Resource, Span, Span.Event,
- * NumberDataPoint. */
+ * NumberDataPoint, HistogramDataPoint. */
 #define TAG_RESOURCE_ATTRIBUTES TAG(1u, WT_LEN)
 #define TAG_SPAN_ATTRIBUTES TAG(9u, WT_LEN)
 #define TAG_EVENT_ATTRIBUTES TAG(3u, WT_LEN)
 #define TAG_POINT_ATTRIBUTES TAG(7u, WT_LEN)
+#define TAG_HISTOGRAM_POINT_ATTRIBUTES TAG(9u, WT_LEN)
 /* KeyValue, AnyValue */
 #define TAG_KV_KEY TAG(1u, WT_LEN)
 #define TAG_KV_VALUE TAG(2u, WT_LEN)
@@ -78,7 +79,11 @@ static int next_attr(attr_kind kind,
         return microtel_leaf_internal_next_metrics_resource_attr(
             (const microtel_leaf_internal_metrics_batch*)owner, &w->cursor, &w->kv);
     }
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+    if (kind == ATTRS_POINT || kind == ATTRS_HISTOGRAM_POINT)
+#else
     if (kind == ATTRS_POINT)
+#endif
     {
         return microtel_leaf_internal_next_point_attr(
             (const microtel_leaf_internal_point*)owner, &w->cursor, &w->kv);
@@ -198,6 +203,20 @@ void microtel_leaf_internal_wire_put_fixed64_field(wire_out* out, uint8_t tag, u
     wire_put(out, b, sizeof(b));
 }
 
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+void microtel_leaf_internal_wire_put_fixed64(wire_out* out, uint64_t v)
+{
+    uint8_t b[FIXED64_BYTES];
+    size_t i;
+    for (i = 0u; i < sizeof(b); ++i)
+    {
+        b[i] = (uint8_t)(v & BYTE_MASK);
+        v >>= BYTE_SHIFT;
+    }
+    wire_put(out, b, sizeof(b));
+}
+#endif
+
 void microtel_leaf_internal_wire_put_len_field(wire_out* out,
                                                uint8_t tag,
                                                const void* bytes,
@@ -256,7 +275,10 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
                                    TAG_EVENT_ATTRIBUTES,
 #if MICROTEL_LEAF_METRICS
                                    TAG_RESOURCE_ATTRIBUTES,
-                                   TAG_POINT_ATTRIBUTES
+                                   TAG_POINT_ATTRIBUTES,
+#endif
+#if MICROTEL_LEAF_METRIC_HISTOGRAM
+                                   TAG_HISTOGRAM_POINT_ATTRIBUTES
 #endif
     };
     attr_walk w;

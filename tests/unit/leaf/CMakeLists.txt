@@ -21,8 +21,9 @@
 #
 # microtel_leaf_metrics_<backend>_test runs the metrics tests
 # (docs/leaf-metrics-logs-design.md §2) against the metrics-only profile with
-# each backend, and microtel_leaf_metrics_dual_test against traces with
-# metrics, for what the two signals share.
+# each backend, microtel_leaf_metrics_histogram_<backend>_test against the
+# same profile with the histogram kind on, and microtel_leaf_metrics_dual_test
+# against traces with metrics (every kind), for what the two signals share.
 #
 # microtel_leaf_no_traces_test links `microtel_leaf_no_traces`, the core with
 # MICROTEL_LEAF_TRACES=0 and MICROTEL_LEAF_METRICS=1
@@ -34,8 +35,9 @@
 # microtel_leaf_target_<backend>_test is the C runner of tests/leaf/target/ (no
 # gtest, no heap), which ci/scripts/leaf-target.sh also runs on bare-metal
 # Cortex-M under QEMU; here it runs on the host, like the rest of the suite.
-# microtel_leaf_target_metrics_<backend>_test is the same runner built against
-# the metrics-only profile.
+# microtel_leaf_target_metrics_<backend>_test and
+# microtel_leaf_target_metrics_histogram_<backend>_test are the same runner
+# built against the metrics-only profile, without and with the histogram.
 #
 # Paths are relative to this directory, not CMAKE_SOURCE_DIR, because
 # tests/leaf/target/CMakeLists.txt also adds this directory to a project of its
@@ -111,11 +113,23 @@ foreach(backend upb wire)
         SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
         LIBS    microtel_leaf_metrics_${backend}
         DEFINES MICROTEL_LEAF_TEST_BACKEND_${backend_upper}=1)
+    microtel_leaf_test(microtel_leaf_metrics_histogram_${backend}_test
+        SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
+        LIBS    microtel_leaf_metrics_histogram_${backend}
+        DEFINES MICROTEL_LEAF_TEST_BACKEND_${backend_upper}=1)
 endforeach()
 microtel_leaf_test(microtel_leaf_metrics_dual_test
     SOURCES leaf_metrics_test.cpp ${MICROTEL_LEAF_METRICS_VECTORS_SOURCE}
     LIBS    microtel_leaf_dual
     DEFINES MICROTEL_LEAF_TEST_BACKEND_DUAL=1)
+# The histogram kind's internal helpers, through the internal contract: the
+# integer-only int64 / uint64 to double conversions, bit for bit against the
+# C conversion, and the count derived from the buckets.
+microtel_leaf_test(microtel_leaf_histogram_internal_test
+    SOURCES leaf_histogram_internal_test.cpp
+    LIBS    microtel_leaf_metrics_histogram_wire)
+target_include_directories(microtel_leaf_histogram_internal_test PRIVATE
+    ${MICROTEL_LEAF_TEST_REPO}/leaf/src)
 
 include(${MICROTEL_LEAF_TEST_REPO}/tests/leaf/target/leaf_target.cmake)
 foreach(backend upb wire)
@@ -129,11 +143,15 @@ foreach(backend upb wire)
     add_test(NAME microtel_leaf_target_${backend}_test COMMAND microtel_leaf_target_${backend}_test)
     set_tests_properties(microtel_leaf_target_${backend}_test PROPERTIES LABELS "unit")
 endforeach()
-# The same runner for the metrics-only profile.
+# The same runner for the metrics-only profile, without and with the
+# histogram kind.
 foreach(backend upb wire)
-    microtel_leaf_target_runner(microtel_leaf_target_metrics_${backend}_test
-        BACKEND ${backend} LIB microtel_leaf_metrics_${backend} PLATFORM hosted)
-    add_test(NAME microtel_leaf_target_metrics_${backend}_test
-        COMMAND microtel_leaf_target_metrics_${backend}_test)
-    set_tests_properties(microtel_leaf_target_metrics_${backend}_test PROPERTIES LABELS "unit")
+    foreach(profile metrics metrics_histogram)
+        microtel_leaf_target_runner(microtel_leaf_target_${profile}_${backend}_test
+            BACKEND ${backend} LIB microtel_leaf_${profile}_${backend} PLATFORM hosted)
+        add_test(NAME microtel_leaf_target_${profile}_${backend}_test
+            COMMAND microtel_leaf_target_${profile}_${backend}_test)
+        set_tests_properties(microtel_leaf_target_${profile}_${backend}_test
+            PROPERTIES LABELS "unit")
+    endforeach()
 endforeach()

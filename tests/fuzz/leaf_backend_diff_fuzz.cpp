@@ -11,7 +11,8 @@
 // per-point caps, Resource, scope), then a stream of builder calls — span
 // start (local and remote parent), attributes of every type, events, status,
 // end, measurements of every metric kind (with repeated keys and instruments
-// of the wrong kind), clock sync, clock advance, and for each signal a buffer
+// of the wrong kind; histograms with int64 bounds and values whose doubles
+// round), clock sync, clock advance, and for each signal a buffer
 // encode (size query, exact, one byte short, ample) and a streaming encode
 // (with a sink that may refuse). tests/leaf/diff/ runs it on two leaves built
 // from identical inputs and linked through microtel_leaf_dual; at every encode

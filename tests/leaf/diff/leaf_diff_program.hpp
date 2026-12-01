@@ -6,7 +6,8 @@
 // leaf_backend_diff_fuzz target and microtel_leaf_backend_diff_test.
 //
 // Both link `microtel_leaf_dual` (tests/leaf/dual/): the leaf core, with
-// traces and metrics, and the upb and wire backends behind a run-time switch.
+// traces and metrics of every kind (the histogram included), and the upb and
+// wire backends behind a run-time switch.
 // A program is any byte string, read as a leaf configuration followed by
 // builder calls of both signals and encodes of either. It is run on
 // two leaves with identical inputs; at every encode the first leaf is encoded
@@ -26,8 +27,9 @@ namespace microtel::leaf_diff
 struct Outcome
 {
     std::string mismatch;
-    std::size_t encodes = 0;         ///< encodes compared (successful or not)
-    std::size_t metrics_points = 0;  ///< metric points in successful metrics payloads
+    std::size_t encodes = 0;           ///< encodes compared (successful or not)
+    std::size_t metrics_points = 0;    ///< metric points in successful metrics payloads
+    std::size_t histogram_points = 0;  ///< the histogram points among them
 };
 
 /// Runs `data` as a builder program on two leaves and compares every encode.

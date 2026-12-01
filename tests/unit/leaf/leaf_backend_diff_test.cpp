@@ -66,6 +66,7 @@ TEST(LeafBackendDiffTest, RandomPrograms_AreByteIdentical)
     std::uniform_int_distribution<int> byte(0, UINT8_MAX);
     std::size_t encodes = 0;
     std::size_t points = 0;
+    std::size_t histogram_points = 0;
     for (int p = 0; p < kPrograms; ++p)
     {
         std::vector<std::uint8_t> program(length(rng));
@@ -77,11 +78,13 @@ TEST(LeafBackendDiffTest, RandomPrograms_AreByteIdentical)
         ASSERT_TRUE(out.mismatch.empty()) << "program " << p << ": " << out.mismatch;
         encodes += out.encodes;
         points += out.metrics_points;
+        histogram_points += out.histogram_points;
     }
     // The programs must actually reach the encoder, or this proves nothing;
-    // and for metrics, with series in the payloads.
+    // and for metrics, with series in the payloads, histograms among them.
     EXPECT_GT(encodes, static_cast<std::size_t>(kPrograms));
     EXPECT_GT(points, static_cast<std::size_t>(kPrograms));
+    EXPECT_GT(histogram_points, static_cast<std::size_t>(kPrograms) / 8);
 }
 
 // ---------------------------------------------------------------------------
