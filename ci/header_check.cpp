@@ -50,6 +50,7 @@
 #include "microtel/internal/metric_producer.hpp"
 #include "microtel/internal/metric_reader.hpp"
 #include "microtel/internal/otlp_encoder.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
 #include "microtel/internal/reactor.hpp"

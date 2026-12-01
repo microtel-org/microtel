@@ -8,10 +8,14 @@ add_library(microtel_encoder STATIC
     otlp_encoder.cpp
     trace_request_concat.cpp)
 
-# The upb decoder behind the leaf receiver (ICP 0031 Decision 5, design §6.2):
-# the only other upb user in the runtime, and only in a concentrator build.
+# The upb decoders behind the leaf receiver (ICP 0031 Decision 5, design §6.2;
+# metrics: ICP 0050): the only other upb users in the runtime, and only in a
+# concentrator build.
 if(MICROTEL_WITH_CONCENTRATOR)
-    target_sources(microtel_encoder PRIVATE otlp_trace_decoder.cpp)
+    target_sources(microtel_encoder PRIVATE
+        otlp_metrics_decoder.cpp
+        otlp_trace_decoder.cpp
+        upb_decode.cpp)
 endif()
 
 # microtel_api: TraceState::ToHeader(), for span and link trace_state (#451).
