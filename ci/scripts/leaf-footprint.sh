@@ -210,8 +210,11 @@ else
 fi
 # With the histogram the probe must link its conversions, or the check above
 # would prove nothing.
+# Not grep -q: it would stop reading early, and pipefail would then see nm
+# killed by SIGPIPE (the upb probe's symbol list outruns the pipe buffer).
 if [[ "$PROFILE" == metrics-histogram ]] &&
-    ! "${PREFIX}-nm" "$PROBE" | awk '{print $NF}' | grep -qx microtel_leaf_internal_u64_double_bits; then
+    ! "${PREFIX}-nm" "$PROBE" | awk '{print $NF}' |
+    grep -x microtel_leaf_internal_u64_double_bits >/dev/null; then
     echo "leaf-footprint: FAIL: the histogram probe does not link the int-to-double conversion," \
         "so the soft-float check proves nothing" >&2
     GATE_FAILED=1
