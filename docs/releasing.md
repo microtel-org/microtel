@@ -302,9 +302,10 @@ wire-byte accounting (#228).
 ### The landing page (`site/`) — four parts, every release
 
 `site/index.html` repeats the release in more places than the README does,
-and two of its images have numbers baked in. v1.3.0 shipped with the site
-still pinning v1.2.6 and calling metrics experimental, and v1.4.0 nearly
-shipped with nanopb-era leaf figures in both images. Audit all four parts in
+and its social card, which the README also shows, has numbers baked in.
+v1.3.0 shipped with the site still pinning v1.2.6 and calling metrics
+experimental, and v1.4.0 nearly shipped with nanopb-era leaf figures in the
+card and in the README's old hero. Audit all four parts in
 the release PR, against the snapshots §5 just refreshed:
 
 1. **Install, packages and maturity labels.**
