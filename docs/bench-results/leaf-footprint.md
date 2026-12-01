@@ -148,16 +148,16 @@ No profile links a soft-float routine, and every figure above is unchanged.
 
 | Target | Backend | Flash | Leaf static RAM | Caller RAM | Encode stack (static) | `histogram_record` stack (static) | Encode measured | `histogram_record` measured |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Cortex-M0+ | wire | **5,890** | 0 | 592 | 784 | 296 | 792 | 328 |
-| Cortex-M0+ | upb | **15,402** ¹ | 101 | 2,640 | 3,520 | 296 | — ² | — ² |
-| Cortex-M4 | wire | **5,788** | 0 | 592 | 784 | 272 | 768 | 284 |
-| Cortex-M4 | upb | **15,144** | 101 | 2,640 | 3,148 | 272 | 2,040 | 284 |
-| aarch64 Linux | wire | **9,446** | 0 | 592 | 1,424 | 384 | 1,412 | 372 |
-| aarch64 Linux | upb | **24,148** | 1,185 | 2,640 | 5,840 | 384 | 3,660 | 372 |
+| Cortex-M0+ | wire | **5,918** | 0 | 592 | 784 | 296 | 792 | 328 |
+| Cortex-M0+ | upb | **15,430** ¹ | 101 | 2,640 | 3,520 | 296 | — ² | — ² |
+| Cortex-M4 | wire | **5,812** | 0 | 592 | 784 | 272 | 768 | 284 |
+| Cortex-M4 | upb | **15,168** | 101 | 2,640 | 3,148 | 272 | 2,040 | 284 |
+| aarch64 Linux | wire | **9,530** | 0 | 592 | 1,424 | 384 | 1,412 | 372 |
+| aarch64 Linux | upb | **24,232** | 1,185 | 2,640 | 5,840 | 384 | 3,660 | 372 |
 
 - **Within the design's budget.** §5 sets ≤ 7,000 bytes of flash and ≤ 768
   of caller RAM for this profile on Cortex-M0+ `wire` (a target, not a
-  gate): 5,890 and 592, 1,224 bytes over the profile without the kind.
+  gate): 5,918 and 592, 1,252 bytes over the profile without the kind.
 - **No soft float.** The leaf converts the sum, min, max and bounds to
   doubles in integer arithmetic (sign, leading-bit search, round to nearest
   even; bit for bit C's `(double)`), 132 bytes on Cortex-M0+. The first
@@ -170,6 +170,13 @@ No profile links a soft-float routine, and every figure above is unchanged.
   conversion costs 100 bytes over the instruction (9,346 and 24,048 before).
   `leaf-footprint.sh` fails if any profile links a soft-float routine, and
   `leaf-stack.py` if any entry point reaches one.
+- **The attach checks the bounds as doubles too** (OTLP's `explicit_bounds`
+  must increase strictly, and above 2^53 distinct integers can be one
+  double): 28 bytes on Cortex-M0+ (5,890 before), 24 on Cortex-M4 and 84 on
+  aarch64. `metrics_attach` now calls the conversion: 140 bytes static on
+  Cortex-M0+ (80 before) and 144 measured (96), 116 measured on Cortex-M4
+  (88), 132 on aarch64 (108) and 200 on i686 (120), all far below the
+  encode's.
 - **The record path** is integer-only: `histogram_record` is 296 bytes
   static on Cortex-M0+ (the counter's path now shows the histogram's
   creation too, 296 against 280 without the kind, since one `record` serves
@@ -337,8 +344,8 @@ write, a full series table, and the kind and attach guards. With
 `--profile metrics-histogram` it also checks the histogram's golden vector,
 histogram series in those offset and duplicate checks, the bucket edges and
 the bounds' doubles against constant bit patterns (the integer-only
-conversion on each core), and the attach's bounds checks: 88 checks on every
-target (87 with upb). On the Cortex-M0 board a control
+conversion on each core), and the attach's bounds checks: 91 checks on every
+target (90 with upb). On the Cortex-M0 board a control
 program does one unaligned word load and must fault, which shows that the
 emulated core traps what a real M0 / M0+ would. **Every test passes on every
 target; the leaf does no unaligned access.**
