@@ -1220,6 +1220,14 @@ constexpr std::array<std::int64_t, 3> kUnsortedBounds = {1, 7, 3};
 constexpr std::array<std::int64_t, 3> kRepeatedBounds = {1, 5, 5};
 constexpr std::array<std::int64_t, 2> kNegativeBounds = {-1, 5};
 constexpr std::array<std::int64_t, 1> kZeroBound = {0};
+// Distinct int64s, one double: OTLP's explicit_bounds must ascend strictly
+// as doubles, so the attach refuses them. 2^53 + 1 rounds to 2^53, and the
+// three nearest INT64_MAX all to 2^63; 2^53 + 2 is a double of its own.
+constexpr auto kTwo53 = static_cast<std::int64_t>(std::uint64_t{1} << 53U);
+constexpr std::array<std::int64_t, 2> kCollidingBounds = {kTwo53, kTwo53 + 1};
+constexpr std::array<std::int64_t, 3> kCollidingAtMaxBounds = {
+    INT64_MAX - 2, INT64_MAX - 1, INT64_MAX};
+constexpr std::array<std::int64_t, 2> kDistinctDoubleBounds = {kTwo53, kTwo53 + 2};
 
 constexpr microtel_leaf_instrument_desc_t HistDesc(const char* name,
                                                    const char* unit,
@@ -1329,6 +1337,12 @@ TEST_F(LeafHistogramTest, Attach_AcceptsOneToFifteenAscendingBounds)
     ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
     EXPECT_EQ(AttachOne(HistDesc("h", nullptr, kZeroBound.data(), kZeroBound.size())),
               MICROTEL_LEAF_OK);
+    microtel_leaf_free(&m_leaf);
+    // One ulp apart above 2^53: distinct doubles.
+    ASSERT_EQ(Init(), MICROTEL_LEAF_OK);
+    EXPECT_EQ(AttachOne(HistDesc(
+                  "h", nullptr, kDistinctDoubleBounds.data(), kDistinctDoubleBounds.size())),
+              MICROTEL_LEAF_OK);
 }
 
 TEST_F(LeafHistogramTest, Attach_RejectsBadBounds_AndTouchesNothing)
@@ -1343,6 +1357,9 @@ TEST_F(LeafHistogramTest, Attach_RejectsBadBounds_AndTouchesNothing)
         // A negative bound: a negative value is dropped, so no value could
         // fall below 0.
         HistDesc("h", nullptr, kNegativeBounds.data(), kNegativeBounds.size()),
+        // Ascending as int64s, but not as the doubles they are sent as.
+        HistDesc("h", nullptr, kCollidingBounds.data(), kCollidingBounds.size()),
+        HistDesc("h", nullptr, kCollidingAtMaxBounds.data(), kCollidingAtMaxBounds.size()),
         HistDesc("h", nullptr, kOneBound.data(), 0),
         HistDesc("h", nullptr, nullptr, 0),
         HistDesc("h", nullptr, nullptr, 1),

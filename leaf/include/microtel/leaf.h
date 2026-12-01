@@ -262,8 +262,10 @@ typedef struct microtel_leaf_instrument_desc
     /** MICROTEL_LEAF_VALUE_INT64, or MICROTEL_LEAF_VALUE_DOUBLE for a gauge. */
     microtel_leaf_value_type_t value_type;
     /** histogram: the explicit bucket bounds, strictly ascending and none
-     *  negative (0 is a bound; a negative value is never recorded); a value
-     *  v falls in the first bucket i with v <= bounds[i], else in the last.
+     *  negative (0 is a bound; a negative value is never recorded), and
+     *  strictly ascending as doubles too: above 2^53 distinct int64s can be
+     *  one double (2^53 and 2^53 + 1), which the attach refuses. A value v
+     *  falls in the first bucket i with v <= bounds[i], else in the last.
      *  Ignored for the other kinds. */
     const int64_t* bounds;
     size_t bound_count; /**< histogram: 1 to 15, so 2 to 16 buckets */
@@ -481,7 +483,8 @@ size_t microtel_leaf_encoded_size(const microtel_leaf_t* leaf);
  * @return MICROTEL_LEAF_OK; MICROTEL_LEAF_ERR_ARG for a NULL argument, an
  *         empty or oversized table, or a descriptor that is invalid or whose
  *         kind is compiled out (a histogram's bounds must be 1 to 15,
- *         strictly ascending, none negative); MICROTEL_LEAF_ERR_STATE when the leaf is not
+ *         strictly ascending as int64s and as doubles, none negative);
+ *         MICROTEL_LEAF_ERR_STATE when the leaf is not
  *         initialised or metrics are already attached;
  *         MICROTEL_LEAF_ERR_NO_SPACE when the buffer cannot hold the table's
  *         header

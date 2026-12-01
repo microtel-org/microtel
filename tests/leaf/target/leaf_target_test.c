@@ -1048,13 +1048,16 @@ static void test_histogram_buckets(void)
     microtel_leaf_free(&g_leaf);
 }
 
-/* Unsorted, repeated, negative, zero and sixteen bounds are refused at the
- * attach; a bound of 0 is not. */
+/* Unsorted, repeated, negative, zero and sixteen bounds, and bounds that
+ * are one double (2^53 and 2^53 + 1), are refused at the attach; a bound of 0
+ * is not, nor 2^53 + 2 after 2^53. */
 static void test_histogram_attach_guards(void)
 {
     static const int64_t k_unsorted[] = {1, 3, 2};
     static const int64_t k_repeated[] = {1, 1};
     static const int64_t k_negative[] = {-1, 5};
+    static const int64_t k_colliding[] = {TWO_53_PLUS_1 - 1, TWO_53_PLUS_1};
+    static const int64_t k_distinct[] = {TWO_53_PLUS_1 - 1, TWO_53_PLUS_1 + 1};
     static const int64_t k_sixteen[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     microtel_leaf_instrument_desc_t d = k_instruments[INST_HISTOGRAM];
     size_t i;
@@ -1062,8 +1065,12 @@ static void test_histogram_attach_guards(void)
     {
         const int64_t* bounds;
         size_t count;
-    } bad[] = {
-        {k_unsorted, 3u}, {k_repeated, 2u}, {k_negative, 2u}, {k_bounds, 0u}, {k_sixteen, 16u}};
+    } bad[] = {{k_unsorted, 3u},
+               {k_repeated, 2u},
+               {k_negative, 2u},
+               {k_colliding, 2u},
+               {k_bounds, 0u},
+               {k_sixteen, 16u}};
     check(fixture_init(0u, SMALL_RECORD_BYTES) == MICROTEL_LEAF_OK, "histogram guards: init");
     metrics_config();
     g_metrics.instruments = &d;
@@ -1091,6 +1098,16 @@ static void test_histogram_attach_guards(void)
     check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(1u), SERIES_BYTES) ==
               MICROTEL_LEAF_OK,
           "histogram guards: a bound of 0 attaches");
+    microtel_leaf_free(&g_leaf);
+    check(fixture_init(0u, SMALL_RECORD_BYTES) == MICROTEL_LEAF_OK, "histogram guards: init");
+    metrics_config();
+    g_metrics.instruments = &d;
+    g_metrics.instrument_count = 1u;
+    d.bounds = k_distinct;
+    d.bound_count = 2u;
+    check(microtel_leaf_metrics_attach(&g_leaf, &g_metrics, series_at(1u), SERIES_BYTES) ==
+              MICROTEL_LEAF_OK,
+          "histogram guards: bounds one double apart attach");
     microtel_leaf_free(&g_leaf);
 }
 #endif /* MICROTEL_LEAF_METRIC_HISTOGRAM */

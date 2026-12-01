@@ -225,7 +225,10 @@ microtel_leaf_histogram_record(&leaf, 0, elapsed_us, &room, 1);
 
 - **Bounds:** 1 to 15 (2 to 16 buckets), strictly ascending, from 0 up; the
   attach refuses a table with bounds unsorted, repeated, negative, absent or
-  more than 15 (`MICROTEL_LEAF_ERR_ARG`). A value `v` falls in the first
+  more than 15 (`MICROTEL_LEAF_ERR_ARG`). They must ascend strictly as the
+  doubles they are sent as too: above 2^53 distinct integers can be one
+  double (2^53 and 2^53 + 1, or `INT64_MAX - 1` and `INT64_MAX`), and the
+  attach refuses such a table. A value `v` falls in the first
   bucket `i` with `v <= bounds[i]`, or in the last bucket past every bound,
   as the OTel SDK does. A bound of 0 makes the first bucket hold the zeros.
 - **Integers only.** Values are `int64_t` and at least 0: a negative value

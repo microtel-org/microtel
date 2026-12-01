@@ -256,8 +256,8 @@ static inline uint32_t microtel_leaf_internal_histogram_size(size_t bound_count)
     return (uint32_t)((2u * sizeof(int64_t)) + (sizeof(uint32_t) * (bound_count + 1u)));
 }
 
-/** 1 to MICROTEL_LEAF_INTERNAL_MAX_BOUNDS bounds, strictly ascending, none
- *  negative. */
+/** 1 to MICROTEL_LEAF_INTERNAL_MAX_BOUNDS bounds, strictly ascending as
+ *  int64s and as doubles, none negative. */
 int microtel_leaf_internal_histogram_bounds_valid(const int64_t* bounds, size_t bound_count);
 
 /** Writes a new series' aggregate at `aggregate`, holding `value`. */

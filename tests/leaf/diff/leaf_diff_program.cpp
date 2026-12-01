@@ -122,9 +122,12 @@ constexpr auto kTwo54 = static_cast<std::int64_t>(std::uint64_t{1} << 54U);
 constexpr auto kTwo60 = static_cast<std::int64_t>(std::uint64_t{1} << 60U);
 constexpr auto kTwo62 = static_cast<std::int64_t>(std::uint64_t{1} << 62U);
 // Bounds small values reach, and bounds whose doubles round (2^53 + 1 and
-// up, ties to even both ways at 2^54 + 2 and 2^54 + 6, INT64_MAX - 1 and
-// INT64_MAX to one double), so a backend that converted otherwise would
-// differ. Bounds are never negative (the attach refuses them).
+// up, ties to even both ways at 2^54 + 2 and 2^54 + 6 and below 2^63, and
+// INT64_MAX to 2^63), so a backend that converted otherwise would differ.
+// Bounds are never negative, and no two are one double (the attach refuses
+// both): below 2^63 the ulp is 2^10, so INT64_MAX - 1535 (2^63 - 1536, a tie
+// that stays at 2^63 - 2048) and INT64_MAX - 1024 (up to 2^63 - 1024) are a
+// double apart, and one below INT64_MAX's.
 constexpr std::array<std::int64_t, 5> kHistogramBounds = {0, 3, 7, 100, kTwo53 + 1};
 constexpr std::array<std::int64_t, 15> kWideBounds = {0,
                                                       1,
@@ -138,8 +141,8 @@ constexpr std::array<std::int64_t, 15> kWideBounds = {0,
                                                       kTwo54 + 6,
                                                       kTwo60 + 1,
                                                       kTwo62 + 1,
-                                                      INT64_MAX - 2,
-                                                      INT64_MAX - 1,
+                                                      INT64_MAX - 1535,
+                                                      INT64_MAX - 1024,
                                                       INT64_MAX};
 
 // Every program attaches metrics with this table; a record call picks an index

@@ -55,7 +55,11 @@
 #define ROUNDED_HALF ((uint64_t)1u << (ROUNDED_BITS - 1u))
 
 /* 1 to 15 bounds, strictly ascending, from 0 up: a negative value is
- * dropped, so a bound below 0 would bound only empty buckets. */
+ * dropped, so a bound below 0 would bound only empty buckets. Strictly
+ * ascending as the doubles they are sent as too, as OTLP's explicit_bounds
+ * must be: above 2^53 distinct int64s can round to one double (2^53 and
+ * 2^53 + 1). The bounds are not negative, so their doubles' bit patterns
+ * order as the doubles do. */
 int microtel_leaf_internal_histogram_bounds_valid(const int64_t* bounds, size_t bound_count)
 {
     size_t i;
@@ -66,7 +70,8 @@ int microtel_leaf_internal_histogram_bounds_valid(const int64_t* bounds, size_t 
     }
     for (i = 1u; i < bound_count; ++i)
     {
-        if (bounds[i - 1u] >= bounds[i])
+        if (bounds[i - 1u] >= bounds[i] || microtel_leaf_internal_double_bits(bounds[i - 1u]) >=
+                                               microtel_leaf_internal_double_bits(bounds[i]))
         {
             return 0;
         }
