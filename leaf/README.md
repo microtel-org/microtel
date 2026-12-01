@@ -136,10 +136,10 @@ Decision 3; design:
 - **At boot,** `microtel_leaf_features()` returns the library's selection as
   the bits of `MICROTEL_LEAF_FEATURES`; compare the two to catch an archive
   built with other switches than your headers.
-- **Metrics have the counter, up-down counter and gauge** ([below](#metrics)).
-  The histogram arrives with #567: until then `microtel_leaf_metrics_attach`
-  refuses a histogram instrument whatever `MICROTEL_LEAF_METRIC_HISTOGRAM`
-  says. Logs have no functions yet; they arrive with #569.
+- **Metrics have the counter, up-down counter and gauge** ([below](#metrics)),
+  and with `MICROTEL_LEAF_METRIC_HISTOGRAM=1` the histogram
+  ([below](#histograms)). `microtel_leaf_metrics_attach` refuses an instrument
+  of a kind compiled out. Logs have no functions yet; they arrive with #569.
 
 ## Metrics
 
@@ -206,6 +206,54 @@ microtel_leaf_metrics_encode_to(&leaf, write, ctx, &written);
   counter reset (design §4.3).
 - **The concentrator does not ingest metrics payloads yet** (#568).
 
+### Histograms
+
+Off by default even with metrics on: build with
+`MICROTEL_LEAF_METRIC_HISTOGRAM=1`. A histogram has explicit bucket bounds,
+fixed at build time as an `int64_t` table in its descriptor, borrowed like the
+rest of it:
+
+```c
+static const int64_t k_latency_us[] = {100, 1000, 10000, 100000};
+static const microtel_leaf_instrument_desc_t k_instruments[] = {
+    {"latency", 7, "us", 2, MICROTEL_LEAF_METRIC_KIND_HISTOGRAM, MICROTEL_LEAF_VALUE_INT64,
+     k_latency_us, 4},
+};
+
+microtel_leaf_histogram_record(&leaf, 0, elapsed_us, &room, 1);
+```
+
+- **Bounds:** 1 to 15 (2 to 16 buckets), strictly ascending, from 0 up; the
+  attach refuses a table with bounds unsorted, repeated, negative, absent or
+  more than 15 (`MICROTEL_LEAF_ERR_ARG`). A value `v` falls in the first
+  bucket `i` with `v <= bounds[i]`, or in the last bucket past every bound,
+  as the OTel SDK does. A bound of 0 makes the first bucket hold the zeros.
+- **Integers only.** Values are `int64_t` and at least 0: a negative value
+  is dropped and counted in `dropped_measurements`
+  (`MICROTEL_LEAF_ERR_ARG`). The bucket search is an integer comparison, and
+  the sum, min and max are kept as integers. Each point's sum, min, max and
+  the bounds become doubles only as a payload is encoded, rounded to nearest
+  (ties to even) as C's conversion does: a value above 2^53 may not survive
+  exactly.
+- **On the wire** a histogram is a cumulative `Histogram`, its points with
+  `count`, `sum`, `min`, `max`, and `bucket_counts` and `explicit_bounds`
+  packed; no exemplars.
+- **Overflow wraps,** as a counter's sum does: the sum, of values that are
+  never negative, as a `uint64_t` (so a sum past 2^63 − 1 is sent as the
+  positive double it is, and wraps only at 2^64), each bucket count past
+  2^32 − 1. The count is the buckets' sum, in 64 bits, so it always agrees
+  with them.
+- **Sizing the series buffer:** a histogram series takes, beyond a counter's
+  16 bytes and attributes, 16 bytes for its min and max and 4 per bucket:
+  52 bytes with 4 bounds and no attribute.
+- **No floating point, on any core.** The leaf builds each double's IEEE 754
+  bit pattern in integer arithmetic, so a core with no FPU links no
+  soft-float routine: on Cortex-M0+ the compiler's int64-to-double
+  conversion (`__aeabi_l2d` and the double-precision add and multiply it
+  calls) would be about 3.5 KB of flash. The `leaf-footprint` job checks that
+  no profile links one
+  ([footprint](../docs/bench-results/leaf-footprint.md)).
+
 ## Building
 
 Standalone, with only a C compiler (wire by default):
@@ -251,6 +299,7 @@ compiling all of them is always correct:
 | `leaf_region.c` | the append-only region | metrics or logs |
 | `leaf_arena.c`, `leaf_trace.c` | spans and their record buffer | traces |
 | `leaf_metrics.c` | the instrument and series tables | metrics |
+| `leaf_metrics_histogram.c` | histogram bounds, buckets and conversion | the histogram kind |
 | `backend_<backend>.c` | the backend's shared writers | always |
 | `backend_<backend>_trace.c` | the backend's trace request | traces |
 | `backend_<backend>_metrics.c` | the backend's metrics request | metrics |
@@ -314,8 +363,9 @@ flash, encode stack 3,552 on Cortex-M0+, where wire's is 808.
 has the release figures: `.text`, `.rodata`, `.data` and `.bss` and the
 worst-case stack of every public entry point, for each backend on every
 target, and the metrics-only profile's (about 4.7 KB of flash and 512 bytes
-of caller RAM with `wire` on a Cortex-M0+, for three series). To measure on
-your own toolchain, see [`DEVELOPMENT.md`](DEVELOPMENT.md#footprint).
+of caller RAM with `wire` on a Cortex-M0+, for three series), without and with
+the histogram kind. To measure on your own toolchain, see
+[`DEVELOPMENT.md`](DEVELOPMENT.md#footprint).
 
 ## Examples
 

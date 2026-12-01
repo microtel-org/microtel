@@ -138,6 +138,55 @@ with the same image and toolchains as above:
   that does it: Cortex-M0+ 15,110 (+106), Cortex-M4 14,830 (+90), aarch64
   25,178 (+260); its stack is unchanged.
 
+### The histogram kind (#567, unreleased)
+
+The metrics-only profile with `MICROTEL_LEAF_METRIC_HISTOGRAM=1`
+(`--profile metrics-histogram`): the probe adds a fourth instrument, a
+histogram with four bounds, and records one series of it with the same
+attribute. Measured 2026-12-01 with the same image and toolchains as above.
+No profile links a soft-float routine, and every figure above is unchanged.
+
+| Target | Backend | Flash | Leaf static RAM | Caller RAM | Encode stack (static) | `histogram_record` stack (static) | Encode measured | `histogram_record` measured |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Cortex-M0+ | wire | **5,890** | 0 | 592 | 784 | 296 | 792 | 328 |
+| Cortex-M0+ | upb | **15,402** ¹ | 101 | 2,640 | 3,520 | 296 | — ² | — ² |
+| Cortex-M4 | wire | **5,788** | 0 | 592 | 784 | 272 | 768 | 284 |
+| Cortex-M4 | upb | **15,144** | 101 | 2,640 | 3,148 | 272 | 2,040 | 284 |
+| aarch64 Linux | wire | **9,446** | 0 | 592 | 1,424 | 384 | 1,412 | 372 |
+| aarch64 Linux | upb | **24,148** | 1,185 | 2,640 | 5,840 | 384 | 3,660 | 372 |
+
+- **Within the design's budget.** §5 sets ≤ 7,000 bytes of flash and ≤ 768
+  of caller RAM for this profile on Cortex-M0+ `wire` (a target, not a
+  gate): 5,890 and 592, 1,224 bytes over the profile without the kind.
+- **No soft float.** The leaf converts the sum, min, max and bounds to
+  doubles in integer arithmetic (sign, leading-bit search, round to nearest
+  even; bit for bit C's `(double)`), 132 bytes on Cortex-M0+. The first
+  measurement used the compiler's conversion: on ARMv6-M libgcc's
+  `__aeabi_l2d` is the generic `__floatdidf`, which converts through
+  `__aeabi_i2d`, `__aeabi_ui2d`, `__aeabi_dmul` and `__aeabi_dadd`, 3,540
+  bytes, and the profile was 9,300 bytes, over target (Cortex-M0+ upb
+  18,768; Cortex-M4, where libgcc's assembly `_arm_addsubdf3` is 888 bytes,
+  6,568 `wire` and 15,936 upb). On aarch64, which has an FPU, the integer
+  conversion costs 100 bytes over the instruction (9,346 and 24,048 before).
+  `leaf-footprint.sh` fails if any profile links a soft-float routine, and
+  `leaf-stack.py` if any entry point reaches one.
+- **The record path** is integer-only: `histogram_record` is 296 bytes
+  static on Cortex-M0+ (the counter's path now shows the histogram's
+  creation too, 296 against 280 without the kind, since one `record` serves
+  every kind).
+- **The encode** holds three words of histogram view per frame, not the
+  values: 784 static on Cortex-M0+ `wire`, 40 more than without the kind,
+  and within the 808 of the trace-only gate. On i686 the measured encode is
+  1,044 `wire` and 3,024 upb, and `histogram_record` 420.
+- **Series size.** A histogram series is a counter's 16 bytes and
+  attributes plus 16 for its min and max and 4 per bucket: 36 bytes of
+  aggregate with four bounds. The count is not stored: it is the buckets'
+  sum, in 64 bits, so it always agrees with them. The sum is the series'
+  8-byte value, a `uint64_t` (the values are not negative).
+- **Without the kind nothing changes:** with `MICROTEL_LEAF_METRIC_HISTOGRAM=0`
+  every object of the trace-only and the metrics-only Cortex-M0+ builds
+  disassembles identically to #566's, and every figure above is the same.
+
 ## What is measured
 
 [`examples/leaf/size_probe.c`](../../examples/leaf/size_probe.c) is a minimal
@@ -284,7 +333,12 @@ the 5 metrics golden vectors instead, and the metrics tests: attribute keys
 and string values of 1, 3, 5 and 7 bytes with repeated and reordered keys, in
 record, series and output buffers at every offset 0 to 3 (the same bytes as
 the plain calls into aligned buffers), a short buffer, streaming and a failing
-write, a full series table, and the kind and attach guards. On the Cortex-M0 board a control
+write, a full series table, and the kind and attach guards. With
+`--profile metrics-histogram` it also checks the histogram's golden vector,
+histogram series in those offset and duplicate checks, the bucket edges and
+the bounds' doubles against constant bit patterns (the integer-only
+conversion on each core), and the attach's bounds checks: 88 checks on every
+target (87 with upb). On the Cortex-M0 board a control
 program does one unaligned word load and must fault, which shows that the
 emulated core traps what a real M0 / M0+ would. **Every test passes on every
 target; the leaf does no unaligned access.**
@@ -299,8 +353,8 @@ archives with the target's `nm`: no C++ runtime symbol, every global prefixed
 ## Reproducing
 
 ```bash
-ci/scripts/leaf-footprint.sh [--profile metrics] cortex-m0plus [wire|upb]  # or cortex-m4, aarch64
-ci/scripts/leaf-target.sh [--profile metrics] cortex-m0plus               # or cortex-m4, aarch64, i686
+ci/scripts/leaf-footprint.sh [--profile metrics|metrics-histogram] cortex-m0plus [wire|upb]  # or cortex-m4, aarch64
+ci/scripts/leaf-target.sh [--profile metrics|metrics-histogram] cortex-m0plus               # or cortex-m4, aarch64, i686
 ```
 
 `leaf-footprint.sh` needs `arm-none-eabi-gcc` with newlib (apt

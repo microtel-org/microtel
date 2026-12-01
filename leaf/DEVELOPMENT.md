@@ -23,6 +23,7 @@ Design: [`docs/leaf-concentrator-design.md`](../docs/leaf-concentrator-design.md
 | `src/leaf_arena.h`, `src/leaf_arena.c` | traces: the record buffer's span table, chunk heap and compaction |
 | `src/leaf_trace.c` | traces: the span API, ids, chunk lists, the trace batch cursors and the trace encode |
 | `src/leaf_metrics.c` | metrics: attach, the series table on the append-only region, attribute matching and deduplication, the metric cursors and the metrics encode |
+| `src/leaf_metrics_histogram.c` | the histogram kind: bounds validation, the integer bucket search, a series' aggregate (min, max, bucket counts) and the encode-time int64 / uint64 to double conversion, in integer arithmetic (the leaf does no floating point) |
 | `src/leaf_internal.h` | the core / backend contract (§2.2), with a batch type per signal ([design](../docs/leaf-metrics-logs-design.md) §1.4); not installed |
 | `src/backend_upb.h`, `src/backend_upb.c` | the upb backend's shared part: arena, KeyValue, Resource, scope, delivery. Only the upb backend's files include upb headers |
 | `src/backend_upb_trace.c` | traces: the upb ExportTraceServiceRequest |
@@ -53,11 +54,12 @@ With tests or fuzz harnesses on, the in-tree build also compiles test-only
 archives that are never installed: the leaf with each other backend
 (`microtel_leaf_upb` or `microtel_leaf_wire`), `microtel_leaf_dual`,
 which links both behind a run-time switch
-(`tests/leaf/dual/`) and is built with traces and metrics whatever the
-configured switches, `microtel_leaf_no_traces`, the core with
-`MICROTEL_LEAF_TRACES=0` and `MICROTEL_LEAF_METRICS=1`, and
+(`tests/leaf/dual/`) and is built with traces and metrics of every kind
+whatever the configured switches, `microtel_leaf_no_traces`, the core with
+`MICROTEL_LEAF_TRACES=0` and `MICROTEL_LEAF_METRICS=1`,
 `microtel_leaf_metrics_wire` and `microtel_leaf_metrics_upb`, the metrics-only
-profile with each backend. The in-tree tests use traces, so the in-tree build
+profile with each backend, and `microtel_leaf_metrics_histogram_wire` and
+`_upb`, the same with the histogram kind. The in-tree tests use traces, so the in-tree build
 refuses `MICROTEL_LEAF_TRACES=OFF` with tests on.
 
 ## Tests
@@ -88,26 +90,40 @@ run `leaf_metrics_test.cpp` against the metrics-only profile, and
 counters each signal's encode resets): each kind's aggregation, attribute
 matching and deduplication, the caps and a full table, the reserved keys,
 `seq`, cumulative values and a failed encode consuming nothing, with every
-payload decoded with upb; and the metrics golden vectors
+payload decoded with upb; `microtel_leaf_metrics_histogram_upb_test` and
+`_wire_test` run the same source with the histogram kind, which adds the
+histogram tests (bucket edges, empty buckets, min and max, a negative value,
+the attach's bounds checks, packed fields, int64 bounds and values whose
+doubles round, the series size), and the histogram's golden vector; without
+the kind, the attach must refuse a histogram; `microtel_leaf_histogram_internal_test`
+checks the integer-only conversions bit for bit against C's `(double)` (zero,
+±1, the int64 limits, ±(2^53 − 1) to ±(2^53 + 3), ties to even both ways at
+every exponent that rounds, carries into the next exponent, `UINT64_MAX`, and
+a million random values) and the count summed from the buckets in 64 bits;
+and the metrics golden vectors
 (`tests/leaf/vectors/leaf_metrics_vectors.c`, `metrics_*.bin`), regenerated as
 the trace ones with `MICROTEL_LEAF_WRITE_VECTORS=1
 build/tests/unit/leaf/microtel_leaf_metrics_upb_test`. The diff test and
 `leaf_backend_diff_fuzz` compare the backends on the metrics vectors and on
-programs that mix measurements of every kind with spans. A leaf with metrics
+programs that mix measurements of every kind, histograms with int64 bounds
+whose doubles round among them, with spans. A leaf with metrics
 may define, beyond the trace list, exactly the metrics API of the kinds it
 has (`ci/scripts/leaf-public-symbols-metrics.txt`).
 
 `ci/scripts/leaf-config-matrix.sh` (the `leaf-config-matrix` CI job; runs
 locally with a host C compiler, CMake and Ninja) builds the design's eight
-covering configurations of the switches, and five more so that every subset
-of the counter, up-down counter and gauge kinds builds, with both backends,
-26 builds, from
+covering configurations of the switches, five more so that every subset
+of the counter, up-down counter and gauge kinds builds, and two more with the
+histogram beside the gauge and beside traces, with both backends, 30 builds,
+from
 every file under `leaf/src/` with `-std=c11 -pedantic-errors -Werror`. Each
 links `tests/leaf/config/leaf_config_probe.c`, which calls every enabled
 function, and is archived and run through `ci/scripts/symbol-scan.sh`. Without
 traces, the trace files' objects must define nothing and the probe must link
 nothing they define; without metrics, the metrics files' objects must define
-nothing and the probe must link no metrics mini-table. One more build takes its switches from a header named by
+nothing and the probe must link no metrics mini-table; without the histogram
+kind, its file's object must define nothing and the probe must link no
+histogram symbol; and no probe may link a soft-float routine. One more build takes its switches from a header named by
 `MICROTEL_LEAF_CONFIG_FILE`. Then each invalid selection, and a call to each
 disabled signal and metric kind, must fail to compile with its message.
 
@@ -121,22 +137,30 @@ each entry point's stack. `--profile metrics` builds the leaf metrics-only:
 the runner then checks the metrics golden vectors, odd-length keys and values
 with repeated and reordered attributes at every buffer offset, a full series
 table and a failed encode, and measures the metrics entry points (the gtest
-suite runs with the traces profile only).
+suite runs with the traces profile only). `--profile metrics-histogram` adds
+the histogram kind: its golden vector, histogram series in the odd-offset
+and duplicate-attribute checks, the bucket edges and the bounds' doubles
+against constant bit patterns (so the integer-only conversion is checked on
+each core), and the attach's bounds checks.
 
 `tests/conformance/leaf/` runs the [`examples/leaf/`](../examples/leaf/) path
 against a real collector with each backend.
 
 ## Footprint
 
-`ci/scripts/leaf-footprint.sh [--profile traces|metrics] <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
+`ci/scripts/leaf-footprint.sh [--profile traces|metrics|metrics-histogram] <cortex-m0plus|cortex-m4|aarch64> [wire|upb]`
 cross-builds this directory with the toolchain files in `cmake/toolchains/`,
 links `examples/leaf/size_probe.c`, and reports the leaf's `.text`, `.rodata`,
 `.data` and `.bss` and the worst-case stack of every public entry point
 (`ci/scripts/leaf-stack.py`, from GCC's `-fcallgraph-info=su` call graph); the
 `leaf-footprint` CI job runs it for every backend on every target, for the
-traces-only and the metrics-only profile, on every PR,
-and [`docs/bench-results/leaf-footprint.md`](../docs/bench-results/leaf-footprint.md)
-has the release figures.
+traces-only and the metrics-only profile, without and with the histogram, on
+every PR, and [`docs/bench-results/leaf-footprint.md`](../docs/bench-results/leaf-footprint.md)
+has the release figures. The job also fails if the probe links a libgcc
+soft-float routine (`__aeabi_l2d`, `__aeabi_dadd`, ...: the target's `nm`) or
+one is reachable from any entry point (`leaf-stack.py`, from the call graph),
+in any profile: the leaf does no floating point. A histogram probe must link
+the integer-only conversion, so the check is not vacuous.
 
 ## Style
 
