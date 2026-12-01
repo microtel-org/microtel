@@ -29,8 +29,16 @@ With --gate=<bytes> (the trace-only Cortex-M0+ wire budget,
 docs/leaf-metrics-logs-design.md §5, which leaf-footprint.sh passes), any entry
 point deeper than the gate exits 1 after the table.
 
---profile=<traces|metrics> (traces by default) names the signals the leaf was
-built with, and so its public entry points and its deepest message nesting.
+--profile=<traces|metrics|metrics-histogram> (traces by default) names the
+signals the leaf was built with, and so its public entry points and its
+deepest message nesting.
+
+Soft-float: on a core with no FPU (Cortex-M0+) GCC calls libgcc routines for
+floating point (__aeabi_l2d, __aeabi_dadd, ...), which the call graph lists as
+callees. The leaf does no floating point: the histogram builds its doubles'
+bit patterns in integer arithmetic (design §2.2 question 2). An entry point
+that reaches a soft-float routine exits 1, and the routines are listed with
+their callers.
 
 Usage: leaf-stack.py <build-dir> <upb|wire> [label] [--gate=<bytes>] [--profile=<profile>]
 """
@@ -78,7 +86,30 @@ PROFILES = {
         ),
         8,
     ),
+    # Request > ResourceMetrics > ScopeMetrics > Metric > Histogram >
+    # HistogramDataPoint > KeyValue > AnyValue (8)
+    "metrics-histogram": (
+        (
+            "microtel_leaf_metrics_attach",
+            "microtel_leaf_counter_add",
+            "microtel_leaf_updown_counter_add",
+            "microtel_leaf_gauge_set_i64",
+            "microtel_leaf_gauge_set_f64",
+            "microtel_leaf_histogram_record",
+            "microtel_leaf_metrics_encode",
+            "microtel_leaf_metrics_encode_to",
+            "microtel_leaf_metrics_encoded_size",
+        ),
+        8,
+    ),
 }
+
+# libgcc's floating-point routines: the ARM EABI names (__aeabi_dadd,
+# __aeabi_l2d, __aeabi_cdcmple, __aeabi_f2d, ...) and the generic ones
+# (__adddf3, __floatdidf, __fixdfdi, __extendsfdf2, ...).
+SOFT_FLOAT_RE = re.compile(
+    r"^__aeabi_(d|f|cd|cf|i2d|ui2d|l2d|ul2d|i2f|ui2f|l2f|ul2f)"
+    r"|^__(add|sub|mul|div|neg|eq|ne|lt|le|gt|ge|cmp|unord|extend|trunc|float|fix)[a-z]*[sdtx]f\d?$")
 
 USER = "user"  # an application callback: not counted
 
@@ -220,6 +251,45 @@ class Walker:
         return result
 
 
+def soft_float_reached(graph, walker, entry):
+    """The soft-float routines reachable from `entry`, and the functions
+    calling each."""
+    seen = set()
+    todo = [entry]
+    reached = {}
+    while todo:
+        title = todo.pop()
+        if title in seen:
+            continue
+        seen.add(title)
+        for callee in graph.edges.get(title, []):
+            for target in walker.targets(title, callee):
+                if SOFT_FLOAT_RE.match(base_name(target)):
+                    reached.setdefault(base_name(target), set()).add(base_name(title))
+                elif target not in seen:
+                    todo.append(target)
+    return reached
+
+
+def soft_float_report(graph, walker, entries):
+    """Report lines, and the entry points that reach soft float: any is one
+    too many."""
+    callers = {}
+    offenders = []
+    for entry in entries:
+        reached = soft_float_reached(graph, walker, entry)
+        for routine, by in reached.items():
+            callers.setdefault(routine, set()).update(by)
+        if reached:
+            offenders.append(f"{entry} ({', '.join(sorted(reached))})")
+    if not callers:
+        return ["Soft-float: no entry point reaches a soft-float routine."], offenders
+    called = "; ".join(f"`{r}` from {', '.join(f'`{c}`' for c in sorted(by))}"
+                       for r, by in sorted(callers.items()))
+    return [f"**Soft-float routines the leaf calls** (none expected): {called}; "
+            "reached from " + ", ".join(offenders) + "."], offenders
+
+
 def summarise(path):
     """The deepest path as the leaf's own frames, plus the frame count."""
     own = [base_name(t) for t in path[1:] if "/leaf/src/" in t or t.startswith("microtel_leaf")]
@@ -284,13 +354,22 @@ def main(argv):
     for entry, depth, path in rows:
         print(f"| `{entry}` | {depth:,} | {summarise(path)} |")
     print()
+    soft_lines, soft_offenders = soft_float_report(graph, walker, CORE_ENTRY_POINTS + entry_points)
+    for line in soft_lines:
+        print(line)
+    print()
     print("Not counted (no call-graph data): "
           + ", ".join(f"`{n}`" for n in sorted(walker.external)) + ".")
     if graph.dynamic:
         print("Dynamic frames (the figure is a lower bound): "
               + ", ".join(sorted(base_name(t) for t in graph.dynamic)) + ".")
+    failed = 0
+    if soft_offenders:
+        print("leaf-stack: soft-float routines reached (the leaf must do no floating point): "
+              + ", ".join(soft_offenders), file=sys.stderr)
+        failed = 1
     if gate is None:
-        return 0
+        return failed
     deepest = max(depth for _, depth, _ in rows)
     verdict = "WITHIN" if deepest <= gate else "OVER"
     print(f"\n**{verdict} the {gate:,}-byte trace-only stack gate** (deepest entry point "
@@ -300,7 +379,7 @@ def main(argv):
         print(f"leaf-stack: {label}: over the {gate:,}-byte stack gate: " + ", ".join(over),
               file=sys.stderr)
         return 1
-    return 0
+    return failed
 
 
 if __name__ == "__main__":

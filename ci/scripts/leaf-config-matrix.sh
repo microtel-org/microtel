@@ -8,9 +8,10 @@
 # host C compiler and no CMake for the leaf itself, the way a firmware build
 # compiles it:
 #
-#   1. The matrix: the design's 8 configurations, and 5 more so that every
-#      subset of the counter, up-down counter and gauge kinds builds, x 2
-#      backends (wire, upb) = 26 builds. Each
+#   1. The matrix: the design's 8 configurations, 5 more so that every
+#      subset of the counter, up-down counter and gauge kinds builds, and 2
+#      more for the histogram beside one other kind and with traces, x 2
+#      backends (wire, upb) = 30 builds. Each
 #      compiles every leaf/src/leaf_*.c and the backend's backend_<b>*.c with
 #      -std=c11 -pedantic-errors -Werror, links them with
 #      tests/leaf/config/leaf_config_probe.c (which calls every enabled
@@ -24,7 +25,11 @@
 #      define in the traces-on build is in the probe, and with upb no trace
 #      mini-table. Likewise without metrics: leaf_metrics.o and
 #      backend_<b>_metrics.o define nothing, and the probe has no metrics
-#      mini-table.
+#      mini-table; and without the histogram kind leaf_metrics_histogram.o
+#      defines nothing and the probe links no histogram symbol. No probe, in
+#      any configuration, links a soft-float routine: the leaf does no
+#      floating point (the histogram converts to doubles in integer
+#      arithmetic).
 #   3. A configuration chosen by a header named by MICROTEL_LEAF_CONFIG_FILE
 #      instead of -D flags builds and reports the same features as with them.
 #   4. Negative compile tests: each must fail, and its output must name the
@@ -74,13 +79,15 @@ CONFIGS=(
     "11:no-counter:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0"
     "12:no-updown-counter:${METRICS_ONLY} MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0"
     "13:no-gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_GAUGE=0"
+    "14:histogram-gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
+    "15:traces-histogram:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
 )
 
 # The files that hold traces: none of what they define may reach a probe
 # built without traces.
 TRACE_OBJECTS=(leaf_trace leaf_arena)
 # The files that hold metrics, empty in a build without them.
-METRICS_OBJECTS=(leaf_metrics)
+METRICS_OBJECTS=(leaf_metrics leaf_metrics_histogram)
 
 defines_of() {
     local word
@@ -266,6 +273,45 @@ done
 echo "leaf-config-matrix: without metrics the metrics objects define nothing, and no probe links" \
     "a metrics mini-table"
 
+# Without the histogram kind its file defines nothing, and no probe links a
+# histogram symbol; with it, the probe does link the histogram (the check is
+# not vacuous). No probe links a soft-float routine.
+# The histogram's own functions; not the upb mini-tables of the Histogram
+# messages, which the Metric message's table links in every metrics build.
+readonly HISTOGRAM_SYMBOLS='^microtel_leaf_(histogram_|internal_histogram_|internal_point_histogram|internal_(u64_)?double_bits)'
+# libgcc's floating-point routines (ci/scripts/leaf-stack.py's list).
+readonly SOFT_FLOAT_SYMBOLS='^__aeabi_(d|f|cd|cf|i2d|ui2d|l2d|ul2d|i2f|ui2f|l2f|ul2f)|^__(add|sub|mul|div|neg|eq|ne|lt|le|gt|ge|cmp|unord|extend|trunc|float|fix)[a-z]*[sdtx]f[0-9]?$'
+for backend in wire upb; do
+    for entry in "${CONFIGS[@]}"; do
+        IFS=: read -r number name switches <<<"$entry"
+        dir="${WORK_DIR}/${backend}/${number}-${name}"
+        [[ -x "${dir}/probe" ]] || continue
+        soft="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E "$SOFT_FLOAT_SYMBOLS" || true)"
+        if [[ -n "$soft" ]]; then
+            fail "configuration $number ($name, $backend) links soft-float routines:"
+            echo "$soft" | sed 's/^/    /' >&2
+        fi
+        hits="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E "$HISTOGRAM_SYMBOLS" || true)"
+        if [[ "$switches" == *MICROTEL_LEAF_METRIC_HISTOGRAM=1* ]]; then
+            if ! grep -x microtel_leaf_histogram_record <<<"$hits" >/dev/null; then
+                fail "configuration $number ($name, $backend) does not link the histogram"
+            fi
+            continue
+        fi
+        objhits="$("$NM" --defined-only "${dir}/leaf_metrics_histogram.o" || echo "(no leaf_metrics_histogram.o)")"
+        if [[ -n "$objhits" ]]; then
+            fail "configuration $number ($name, $backend): leaf_metrics_histogram.o is not compiled out:"
+            echo "$objhits" | sed 's/^/    /' >&2
+        fi
+        if [[ -n "$hits" ]]; then
+            fail "configuration $number ($name, $backend) links histogram code:"
+            echo "$hits" | sed 's/^/    /' >&2
+        fi
+    done
+done
+echo "leaf-config-matrix: without the histogram its object defines nothing and no probe links" \
+    "histogram code; no probe links a soft-float routine"
+
 # leaf_region.c holds the metrics and logs buffers: with traces alone it is
 # empty too.
 for backend in wire upb; do
@@ -315,6 +361,8 @@ NEGATIVE=(
     "call to a counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_COUNTER_to_1"
     "call to an up-down counter without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_UPDOWN_COUNTER|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_UPDOWN_COUNTER_to_1"
     "call to a gauge without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
+    "call to a histogram, off by default|${METRICS_ONLY}|LEAF_CONFIG_PROBE_CALL_HISTOGRAM|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1"
+    "call to a histogram without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_HISTOGRAM|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1"
 )
 echo
 echo "| negative test | fails with |"

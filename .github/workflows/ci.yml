@@ -455,11 +455,14 @@ jobs:
   # .text / .rodata / .data / .bss and the worst-case stack of every public
   # entry point (ci/scripts/leaf-stack.py) to the job summary, with an OVER /
   # UNDER line against the flash target (< 7,500 bytes wire, < 30 KB upb;
-  # metrics-only wire < 6,000), for each profile: traces only and metrics only
+  # metrics-only wire < 6,000, < 7,000 with the histogram), for each profile:
+  # traces only, metrics only, and metrics with the histogram kind
   # (docs/leaf-metrics-logs-design.md §5). The targets are not gates. The
   # trace-only budget of cortex-m0plus / wire is: flash <= 6,700 bytes and
   # static stack <= 808. The job also fails if the build, the link, the stack
-  # analysis or the closure scan (target nm; wire: no heap) fails.
+  # analysis, the soft-float check (no profile links or reaches a soft-float
+  # routine: the leaf does no floating point) or the closure scan (target nm;
+  # wire: no heap) fails.
   leaf-footprint:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -470,7 +473,7 @@ jobs:
       matrix:
         target: [cortex-m0plus, cortex-m4, aarch64]
         encoder: [wire, upb]
-        profile: [traces, metrics]
+        profile: [traces, metrics, metrics-histogram]
         include:
           - { target: cortex-m0plus, packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
           - { target: cortex-m4,     packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
@@ -497,8 +500,9 @@ jobs:
   # semihosting; and the full gtest leaf suite plus the runner under
   # qemu-aarch64 and as a 32-bit i686 process. The runner also reports the
   # stack each public entry point used, to the job summary. Each target runs
-  # the traces-only and the metrics-only profile (docs/leaf-metrics-logs-
-  # design.md §6); the gtest suite runs with the traces profile.
+  # the traces-only and the metrics-only profile, the latter also with the
+  # histogram kind (docs/leaf-metrics-logs-design.md §6); the gtest suite
+  # runs with the traces profile.
   leaf-target:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -508,7 +512,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [cortex-m0plus, cortex-m4, aarch64, i686]
-        profile: [traces, metrics]
+        profile: [traces, metrics, metrics-histogram]
         include:
           - { target: cortex-m0plus, packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm }
           - { target: cortex-m4,     packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm }
