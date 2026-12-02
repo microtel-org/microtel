@@ -54,7 +54,8 @@ using microtel::testing::CountOccurrences;
 using microtel::testing::EnclosingObject;
 
 constexpr std::size_t kSeriesBufferBytes = 4096;
-constexpr std::size_t kLeafCount = 8;
+/// More leaves than the transport lets wait at once (64).
+constexpr std::size_t kLeafCount = 200;
 /// Nesting from a metric's name outward: the metric, its ScopeMetrics, its
 /// ResourceMetrics.
 constexpr std::size_t kResourceMetricsLevel = 3;
@@ -315,7 +316,8 @@ TEST_P(LeafMetricsE2e, EveryKindReachesTheCollector)
         << "reserved leaf attributes reached the collector: " << resource;
 }
 
-// Many leaves in one collection: each exported once, under its own Resource.
+// Many leaves in one collection: each exported once, under its own Resource,
+// and none of their requests refused by a busy transport.
 TEST_P(LeafMetricsE2e, ManyLeavesEachUnderItsOwnResource)
 {
     ASSERT_NE(m_receiver, nullptr) << kNoConcentrator;
@@ -337,6 +339,9 @@ TEST_P(LeafMetricsE2e, ManyLeavesEachUnderItsOwnResource)
         ExpectContains(resource, DeviceIdJson(name(i) + ".leaf"));
         EXPECT_EQ(Exports(counter), 1U);
     }
+    const auto drops = m_provider->GetExporterHealth().drop_counters;
+    EXPECT_EQ(drops.at(static_cast<std::size_t>(microtel::DropReason::TransportBusy)), 0U);
+    EXPECT_EQ(drops.at(static_cast<std::size_t>(microtel::DropReason::QueueFull)), 0U);
 }
 
 // A lost payload is repaired by the next (ICP 0050 Decision 1): it counts in
