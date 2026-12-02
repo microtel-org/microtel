@@ -22,6 +22,10 @@
 #include "mocks/mock_exporter.hpp"
 #include "mocks/mock_span_processor.hpp"
 #include "sdk/diagnostics_counters.hpp"
+#ifdef MICROTEL_WITH_CONCENTRATOR
+#include "sdk/leaf_metrics_queue.hpp"
+#include "sdk/leaf_metrics_sink.hpp"
+#endif
 #include "sdk/sdk_span.hpp"
 #include "sdk/simple_span_processor.hpp"
 #include "transport/epoll_reactor.hpp"
@@ -36,6 +40,7 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -354,3 +359,59 @@ TEST(NoexceptAllocFailureTest, CompositeSamplerRetuneSurvivesAllocationFailure)
 }
 
 }  // namespace
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+
+// The leaf metrics queue's sink contract: a batch there is no memory for is
+// not taken, its points counted as any other for which there was no room.
+TEST(NoexceptAllocFailureTest, LeafMetricsQueueOfferCountsTheBatchItCannotHold)
+{
+    microtel::sdk::DiagnosticsCounters counters;
+    microtel::sdk::LeafMetricsQueue queue{
+        microtel::sdk::LeafMetricsQueueLimits{.max_points = 8, .max_leaves = 1}, &counters};
+    microtel::sdk::LeafMetricsBatch batch;
+    batch.leaf_id = "a";
+    batch.points = 3;
+    bool taken = true;
+    {
+        const ScopedAllocFailure fail;
+        taken = queue.Offer(std::move(batch));
+    }
+    EXPECT_FALSE(taken);
+    EXPECT_EQ(queue.Points(), 0U);
+    EXPECT_EQ(counters.Snapshot().drop_counters.at(
+                  static_cast<std::size_t>(microtel::DropReason::QueueFull)),
+              3U);
+}
+
+// A drain with no memory for its handles takes nothing: the next one does.
+TEST(NoexceptAllocFailureTest, LeafMetricsQueueDrainThatFailsLeavesTheQueueAsItWas)
+{
+    microtel::sdk::LeafMetricsQueue queue{
+        microtel::sdk::LeafMetricsQueueLimits{.max_points = 8, .max_leaves = 1}, nullptr};
+    microtel::sdk::LeafMetricsBatch batch;
+    batch.leaf_id = "a";
+    batch.points = 3;
+    batch.scopes.resize(1);
+    ASSERT_TRUE(queue.Offer(std::move(batch)));
+    std::vector<microtel::internal::MetricBatchHandle> out;
+    bool threw = false;
+    {
+        const ScopedAllocFailure fail;
+        try
+        {
+            queue.DrainInto(out);
+        }
+        catch (const std::bad_alloc&)
+        {
+            threw = true;
+        }
+    }
+    EXPECT_TRUE(threw);
+    EXPECT_EQ(queue.Points(), 3U);
+    queue.DrainInto(out);
+    EXPECT_EQ(out.size(), 1U);
+    EXPECT_EQ(queue.Points(), 0U);
+}
+
+#endif

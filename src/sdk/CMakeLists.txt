@@ -41,6 +41,7 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_sources(microtel_sdk PRIVATE
         leaf_boot.cpp
         leaf_metrics.cpp
+        leaf_metrics_queue.cpp
         leaf_options.cpp
         leaf_receiver.cpp
         leaf_resource.cpp
