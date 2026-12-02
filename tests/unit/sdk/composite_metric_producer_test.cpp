@@ -21,7 +21,6 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -52,7 +51,7 @@ class MockProducer final : public mti::IMetricProducer
 {
 public:
     bool throws = false;
-    std::optional<mti::CollectRequest> last_request;
+    mti::CollectRequest last_request;
 
     [[nodiscard]] std::vector<mti::MetricBatchHandle> Collect(
         const mti::CollectRequest& request = {}) override
@@ -115,9 +114,8 @@ TEST_F(CompositeMetricProducerTest, TheRequestIsTheSdkProducersAndLeafPointsKeep
         .selector = mti::TemporalitySelector{mti::AggregationTemporality::Delta},
         .callback_deadline = std::chrono::steady_clock::time_point{std::chrono::seconds{5}}};
     const auto handles = composite.Collect(request);
-    ASSERT_TRUE(sdk.last_request.has_value());
-    EXPECT_EQ(sdk.last_request->selector, request.selector);
-    EXPECT_EQ(sdk.last_request->callback_deadline, request.callback_deadline);
+    EXPECT_EQ(sdk.last_request.selector, request.selector);
+    EXPECT_EQ(sdk.last_request.callback_deadline, request.callback_deadline);
     ASSERT_EQ(handles.size(), 2U);
     const std::span<const mti::MetricRecord> metrics = handles[1].Metrics();
     EXPECT_EQ(std::get<mti::SumData>(metrics.front().data).temporality,

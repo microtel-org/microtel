@@ -67,14 +67,11 @@ constexpr std::uint64_t kEncodeAt = 10'000;
 constexpr std::int64_t kStep = 60'000'000'000;
 
 /// The instruments every test leaf has, by index.
-enum Instrument : microtel_leaf_instrument_t
-{
-    kCounter = 0,
-    kUpDown = 1,
-    kGaugeF64 = 2,
-    kGaugeI64 = 3,
-    kHistogram = 4,
-};
+constexpr microtel_leaf_instrument_t kCounter = 0;
+constexpr microtel_leaf_instrument_t kUpDown = 1;
+constexpr microtel_leaf_instrument_t kGaugeF64 = 2;
+constexpr microtel_leaf_instrument_t kGaugeI64 = 3;
+constexpr microtel_leaf_instrument_t kHistogram = 4;
 
 constexpr std::array<std::int64_t, 2> kBounds{10, 100};
 
@@ -162,7 +159,7 @@ public:
 private:
     static constexpr std::string_view kUnit = "ms";
 
-    void Describe(Instrument which,
+    void Describe(microtel_leaf_instrument_t which,
                   microtel_leaf_metric_kind_t kind,
                   microtel_leaf_value_type_t value_type)
     {

@@ -471,56 +471,61 @@ TEST(LeafMetricsPipelineTest, AFleetOfManyLeavesIsExportedWhole)
 // Concurrency (TSAN)
 // ---------------------------------------------------------------------------
 
+constexpr int kPayloads = 400;
+
+/// Ingest `kPayloads` delta payloads of one point; how many were accepted.
+void IngestNodePayloads(const Concentrator& c, std::atomic<std::uint64_t>& accepted)
+{
+    const auto payload = NodePayload(-1);
+    for (int i = 0; i < kPayloads; ++i)
+    {
+        accepted.fetch_add(Ingest(*c.receiver, "node", payload).metric_points_accepted);
+    }
+}
+
+/// Ingest every second one of a leaf's `kPayloads` payloads.
+void IngestLeafPayloads(const Concentrator& c, int first)
+{
+    for (int i = first; i <= kPayloads; i += 2)
+    {
+        (void)Ingest(*c.receiver, "a", LeafPayload(i, i));
+    }
+}
+
+void RecordAndFlushUntil(const Concentrator& c, const std::atomic<bool>& done)
+{
+    const auto counter = c.provider->GetMeter("app")->CreateCounter<std::int64_t>("own");
+    while (!done.load())
+    {
+        counter->Add(1, {});
+        (void)c.provider->ForceFlush(kTimeout);
+    }
+}
+
 // Ingest races the periodic tick, ForceFlush, SDK recording and Shutdown:
-// every full-node point reported accepted is exported, and each leaf's
-// exported values never go backwards.
+// every full-node point reported accepted is exported, and a leaf's exported
+// values never go backwards.
 TEST(LeafMetricsPipelineTest, IngestConcurrentWithCollectionsAndShutdownLosesNothingAccepted)
 {
-    constexpr int kThreads = 3;
-    constexpr int kPayloads = 400;
+    constexpr std::size_t kNodeThreads = 3;
     const Concentrator c{{.interval = 1ms}};
-    const auto counter = c.provider->GetMeter("app")->CreateCounter<std::int64_t>("own");
     std::atomic<std::uint64_t> accepted{0};
-    std::atomic<bool> shut_down{false};
+    std::atomic<bool> done{false};
 
     std::vector<std::thread> threads;
-    for (int t = 0; t < kThreads; ++t)
+    threads.reserve(kNodeThreads + 3);
+    for (std::size_t t = 0; t < kNodeThreads; ++t)
     {
-        threads.emplace_back(
-            [&c, &accepted]
-            {
-                const auto payload = NodePayload(-1);
-                for (int i = 0; i < kPayloads; ++i)
-                {
-                    accepted.fetch_add(Ingest(*c.receiver, "node", payload).metric_points_accepted);
-                }
-            });
+        threads.emplace_back([&] { IngestNodePayloads(c, accepted); });
     }
     // Two threads carry one leaf's payloads, so its newer ones overtake its
     // older ones between the sequence check and the queue.
-    for (const int parity : {0, 1})
-    {
-        threads.emplace_back(
-            [&c, parity]
-            {
-                for (int i = 1 + parity; i <= kPayloads; i += 2)
-                {
-                    (void)Ingest(*c.receiver, "a", LeafPayload(i, i));
-                }
-            });
-    }
-    threads.emplace_back(
-        [&c, &counter, &shut_down]
-        {
-            while (!shut_down.load())
-            {
-                counter->Add(1, {});
-                (void)c.provider->ForceFlush(kTimeout);
-            }
-        });
+    threads.emplace_back([&] { IngestLeafPayloads(c, 1); });
+    threads.emplace_back([&] { IngestLeafPayloads(c, 2); });
+    threads.emplace_back([&] { RecordAndFlushUntil(c, done); });
     std::this_thread::sleep_for(20ms);
     EXPECT_EQ(c.provider->Shutdown(kTimeout), mt::Status::Completed);
-    shut_down.store(true);
+    done.store(true);
     for (auto& t : threads)
     {
         t.join();

@@ -437,74 +437,80 @@ TEST_F(LeafMetricsQueueTest, WithNoDiagnosticsSinkNothingIsCounted)
 // Concurrency (TSAN)
 // ---------------------------------------------------------------------------
 
+constexpr int kOffersPerThread = 2000;
+
+/// Offer `kOffersPerThread` one-point node payloads; how many were taken.
+void OfferNodePayloads(mts::LeafMetricsQueue& queue, std::atomic<std::uint64_t>& taken)
+{
+    for (int i = 0; i < kOffersPerThread; ++i)
+    {
+        taken.fetch_add(queue.Offer(NodePayload(i)) ? 1U : 0U);
+    }
+}
+
+/// Offer a leaf's snapshots, with evictions of another entry of it between
+/// them and of its own at the end.
+void OfferAndEvictLeaf(mts::LeafMetricsQueue& queue)
+{
+    for (int i = 1; i <= kOffersPerThread; ++i)
+    {
+        (void)queue.Offer(Snapshot({.id = "leaf", .seq = static_cast<std::uint64_t>(i)}, i));
+        queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 0});
+    }
+    queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 1});
+}
+
+/// Drain until @p done; how many node payloads came out.
+std::uint64_t DrainUntil(mts::LeafMetricsQueue& queue, const std::atomic<bool>& done)
+{
+    std::uint64_t nodes = 0;
+    while (!done.load())
+    {
+        std::vector<mti::MetricBatchHandle> out;
+        queue.DrainInto(out);
+        nodes += static_cast<std::uint64_t>(std::ranges::count_if(
+            out, [](const auto& handle) { return handle.Scope().name == "node"; }));
+    }
+    return nodes;
+}
+
 // Every full node's point taken is drained, or discarded once the queue is
 // closed, whatever the interleaving with a leaf's offers and evictions.
 TEST(LeafMetricsQueueConcurrencyTest, OffersEvictionsAndDrainsBalance)
 {
-    constexpr int kOfferers = 4;
-    constexpr int kPerThread = 2000;
+    constexpr std::size_t kOfferers = 4;
     mts::DiagnosticsCounters counters;
     mts::LeafMetricsQueue queue{mts::LeafMetricsQueueLimits{.max_points = 64, .max_leaves = 4},
                                 &counters};
     std::atomic<std::uint64_t> taken{0};
-    std::atomic<std::uint64_t> refused{0};
     std::atomic<bool> done{false};
-
-    std::vector<std::thread> threads;
-    for (int t = 0; t < kOfferers; ++t)
-    {
-        threads.emplace_back(
-            [&queue, &taken, &refused]
-            {
-                for (int i = 0; i < kPerThread; ++i)
-                {
-                    (queue.Offer(NodePayload(i)) ? taken : refused).fetch_add(1);
-                }
-            });
-    }
     std::uint64_t drained = 0;
-    std::thread drainer{
-        [&queue, &done, &drained]
-        {
-            while (!done.load())
-            {
-                std::vector<mti::MetricBatchHandle> out;
-                queue.DrainInto(out);
-                drained += static_cast<std::uint64_t>(std::ranges::count_if(
-                    out, [](const auto& handle) { return handle.Scope().name == "node"; }));
-            }
-        }};
-    std::thread leaf{[&queue]
-                     {
-                         for (int i = 1; i <= kPerThread; ++i)
-                         {
-                             (void)queue.Offer(
-                                 Snapshot({.id = "leaf", .seq = static_cast<std::uint64_t>(i)}, i));
-                             queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 0});
-                         }
-                         queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 1});
-                     }};
+
+    std::thread drainer{[&] { drained = DrainUntil(queue, done); }};
+    std::vector<std::thread> threads;
+    threads.reserve(kOfferers + 1);
+    for (std::size_t t = 0; t < kOfferers; ++t)
+    {
+        threads.emplace_back([&] { OfferNodePayloads(queue, taken); });
+    }
+    threads.emplace_back([&] { OfferAndEvictLeaf(queue); });
     for (auto& t : threads)
     {
         t.join();
     }
-    leaf.join();
     queue.Close();
     done.store(true);
     drainer.join();
     queue.DiscardRemaining();
 
-    EXPECT_EQ(taken.load() + refused.load(), static_cast<std::uint64_t>(kOfferers) * kPerThread);
     EXPECT_EQ(queue.Points(), 0U);
-    const auto snapshot = counters.Snapshot();
-    const auto queue_full =
-        snapshot.drop_counters.at(static_cast<std::size_t>(mt::DropReason::QueueFull));
-    EXPECT_GE(queue_full, refused.load());
+    const auto drops = counters.Snapshot().drop_counters;
     // The leaf's snapshots were dropped with its last eviction, so what was
     // discarded is full nodes' points alone.
-    const auto discarded =
-        snapshot.drop_counters.at(static_cast<std::size_t>(mt::DropReason::PostShutdown));
-    EXPECT_EQ(drained + discarded, taken.load());
+    EXPECT_EQ(drained + drops.at(static_cast<std::size_t>(mt::DropReason::PostShutdown)),
+              taken.load());
+    EXPECT_GE(drops.at(static_cast<std::size_t>(mt::DropReason::QueueFull)),
+              (kOfferers * kOffersPerThread) - taken.load());
 }
 
 }  // namespace
