@@ -621,6 +621,13 @@ if(MICROTEL_WITH_CONCENTRATOR)
         -Wno-missing-field-initializers)
 
     microtel_add_test(
+        NAME    leaf_boot_test
+        SOURCES leaf_boot_test.cpp
+        LIBS    microtel_sdk)
+    target_include_directories(leaf_boot_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+    microtel_add_test(
         NAME    leaf_table_test
         SOURCES leaf_table_test.cpp
         LIBS    microtel_sdk)

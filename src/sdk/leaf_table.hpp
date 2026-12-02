@@ -8,6 +8,7 @@
 #include "microtel/leaf_receiver.hpp"
 #include "microtel/resource.hpp"
 
+#include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_time.hpp"
 
 #include <chrono>
@@ -77,9 +78,11 @@ struct LeafHit
 /// per entry), its resolved Resource with a hash of the Resource the leaf
 /// declared (so a changed declaration, a firmware update, is noticed and
 /// resolved again), its boot-relative anchor (§5.4), and when it was last
-/// seen. Eviction loses only this cached state: the next payload from that
-/// leaf resolves its settings and Resource again and re-anchors, and a queued
-/// record keeps its Resource alive through its own `shared_ptr`.
+/// seen, and its boot and sequence state with the cached metrics start
+/// (`docs/leaf-metrics-logs-design.md` §4.3). Eviction loses only this cached
+/// state: the next payload from that leaf resolves its settings and Resource
+/// again, re-anchors and starts a new boot epoch, and a queued record keeps
+/// its Resource alive through its own `shared_ptr`.
 ///
 /// Two bounds, both applied when an entry is inserted, so an idle
 /// concentrator costs no timer thread:
@@ -155,11 +158,26 @@ public:
                                                 std::int64_t window,
                                                 TimePoint now);
 
+    /// @brief Decide what one payload is against @p id's boot and sequence
+    ///        state (`docs/leaf-metrics-logs-design.md` §4.3), and update it,
+    ///        inserting an entry if there is none.
+    /// @param start_candidate the metrics start the payload sets if it is the
+    ///        first accepted of its boot epoch to offer one.
+    /// @throws std::bad_alloc if the entry cannot be allocated.
+    [[nodiscard]] BootDecision ObserveBoot(std::string_view id,
+                                           const BootObservation& observation,
+                                           std::optional<std::int64_t> start_candidate,
+                                           TimePoint now);
+
     /// @brief How many leaves the table holds now.
     [[nodiscard]] std::uint64_t Size() const noexcept;
 
     /// @brief How many entries have been evicted, for room or for idleness, ever.
     [[nodiscard]] std::uint64_t Evicted() const noexcept;
+
+    /// @brief How many evicted entries held a cached metrics start, which the
+    ///        leaf's next payload sets again (`metric_starts_remapped`).
+    [[nodiscard]] std::uint64_t StartsRemapped() const noexcept;
 
 private:
     struct Entry
@@ -169,6 +187,7 @@ private:
         std::uint64_t declared_hash = 0;
         std::shared_ptr<const Resource> resource;
         BootAnchor anchor;
+        LeafBootState boot;
         TimePoint last_seen{};
     };
     using Recency = std::list<Entry>;  ///< front = most recently seen
@@ -190,6 +209,7 @@ private:
     std::unordered_map<std::string, Recency::iterator, TransparentStringHash, std::equal_to<>>
         m_index;
     std::uint64_t m_evicted = 0;
+    std::uint64_t m_starts_remapped = 0;
 };
 
 /// @brief The leaf ids whose settings answer was "not configured", for a

@@ -5,6 +5,7 @@
 
 #include "microtel/resource.hpp"
 
+#include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_time.hpp"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -40,6 +42,10 @@ LeafTable::Entry* LeafTable::Touch(std::string_view id, TimePoint now)
 
 void LeafTable::EvictOldest()
 {
+    if (m_recency.back().boot.HasMetricStart())
+    {
+        ++m_starts_remapped;
+    }
     m_index.erase(m_recency.back().id);
     m_recency.pop_back();
     ++m_evicted;
@@ -75,6 +81,7 @@ LeafTable::Entry& LeafTable::TouchOrInsert(std::string_view id, TimePoint now)
                                .declared_hash = 0,
                                .resource = nullptr,
                                .anchor = {},
+                               .boot = {},
                                .last_seen = now});
     try
     {
@@ -158,6 +165,15 @@ std::int64_t LeafTable::UpdateBootAnchor(std::string_view id,
     return TouchOrInsert(id, now).anchor.Update(sample, window);
 }
 
+BootDecision LeafTable::ObserveBoot(std::string_view id,
+                                    const BootObservation& observation,
+                                    std::optional<std::int64_t> start_candidate,
+                                    TimePoint now)
+{
+    const std::scoped_lock lock{m_mu};
+    return TouchOrInsert(id, now).boot.Observe(observation, start_candidate);
+}
+
 std::uint64_t LeafTable::Size() const noexcept
 {
     const std::scoped_lock lock{m_mu};
@@ -168,6 +184,12 @@ std::uint64_t LeafTable::Evicted() const noexcept
 {
     const std::scoped_lock lock{m_mu};
     return m_evicted;
+}
+
+std::uint64_t LeafTable::StartsRemapped() const noexcept
+{
+    const std::scoped_lock lock{m_mu};
+    return m_starts_remapped;
 }
 
 UnknownLeafCache::UnknownLeafCache(std::uint32_t capacity, std::chrono::nanoseconds ttl) noexcept

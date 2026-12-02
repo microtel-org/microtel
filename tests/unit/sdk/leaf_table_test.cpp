@@ -9,13 +9,16 @@
 
 #include "sdk/leaf_table.hpp"
 
+#include "microtel/leaf_receiver.hpp"
 #include "microtel/resource.hpp"
 
+#include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_time.hpp"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -237,6 +240,62 @@ TEST(LeafTableTest, TheBootAnchorLivesInTheEntryAndGoesWithIt)
     EXPECT_EQ(table.UpdateBootAnchor("a", {.boot_id = 1, .offset = 70, .at = 0}, 10, At(0)), 70)
         << "a new entry anchors on its own first sample";
     EXPECT_EQ(table.Evicted(), 2U);
+}
+
+// The boot and sequence state of design §4.3 (leaf-metrics-logs-design.md)
+// lives in the entry too, and eviction loses it: an entry that held a cached
+// metrics start counts metric_starts_remapped when it goes.
+namespace
+{
+
+mts::BootObservation MetricsSeq(std::uint64_t seq)
+{
+    return mts::BootObservation{.signal = mt::LeafSignal::Metrics,
+                                .boot_id = std::nullopt,
+                                .seq = seq,
+                                .encode_time = std::nullopt,
+                                .uptime = std::nullopt};
+}
+
+}  // namespace
+
+TEST(LeafTableTest, TheBootStateLivesInTheEntryAndInsertsOne)
+{
+    mts::LeafTable table{4};
+    const auto first = table.ObserveBoot("a", MetricsSeq(1), 1000, At(0));
+    EXPECT_EQ(table.Size(), 1U) << "a leaf the table did not hold gets an entry";
+    EXPECT_EQ(first.metric_start, 1000);
+    const auto second = table.ObserveBoot("a", MetricsSeq(3), 2000, At(1));
+    EXPECT_EQ(second.lost, 1U);
+    EXPECT_EQ(second.metric_start, 1000);
+    EXPECT_EQ(table.ObserveBoot("a", MetricsSeq(3), 2000, At(2)).verdict,
+              mts::BootVerdict::Duplicate);
+}
+
+TEST(LeafTableTest, EvictingAnEntryWithACachedStartCountsARemap)
+{
+    mts::LeafTable table{1};
+    (void)table.ObserveBoot("a", MetricsSeq(1), 1000, At(0));
+    EXPECT_EQ(table.StartsRemapped(), 0U);
+
+    (void)table.ObserveBoot("b", MetricsSeq(1), std::nullopt, At(1));  // evicts a
+    EXPECT_EQ(table.StartsRemapped(), 1U);
+
+    (void)table.AdoptSettings("c", NewSettings(), At(2));  // evicts b, which had no start
+    EXPECT_EQ(table.StartsRemapped(), 1U);
+
+    const auto again = table.ObserveBoot("a", MetricsSeq(9), 5000, At(3));
+    EXPECT_FALSE(again.rebooted) << "a new entry starts its first epoch";
+    EXPECT_EQ(again.lost, 0U);
+    EXPECT_EQ(again.metric_start, 5000) << "and its own start";
+}
+
+TEST(LeafTableTest, IdleEvictionOfAnEntryWithACachedStartCountsARemap)
+{
+    mts::LeafTable table{8, std::chrono::seconds{60}};
+    (void)table.ObserveBoot("a", MetricsSeq(1), 1000, At(0));
+    (void)table.AdoptSettings("b", NewSettings(), At(100));
+    EXPECT_EQ(table.StartsRemapped(), 1U);
 }
 
 TEST(LeafTableTest, IdleEntriesAreEvictedOnInsertOnly)
