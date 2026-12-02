@@ -733,6 +733,7 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         // queue's point cap could not see (§4.2).
         return true;
     }
+    DropEmptyMetrics(rm);
     auto resource = ResourceFor(payload, 0);
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
         .leaf_id = std::move(payload.leaf_id),

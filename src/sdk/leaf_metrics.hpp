@@ -13,8 +13,9 @@
 /// @file
 /// The pure parts of the leaf receiver's metrics ingest
 /// (`docs/leaf-metrics-logs-design.md` §4.1, §4.3): validating a decoded
-/// payload, counting its points, the leaf's time since attach, and its
-/// timestamps rewritten to Unix time with the per-boot start.
+/// payload, counting its points, dropping the metrics left with none, the
+/// leaf's time since attach, and its timestamps rewritten to Unix time with
+/// the per-boot start.
 
 namespace microtel::sdk
 {
@@ -34,6 +35,11 @@ namespace microtel::sdk
 
 /// @brief The data points the payload decoded to, `Summary` ones excluded.
 [[nodiscard]] std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm);
+
+/// @brief Remove every metric with no point, and every scope left with no
+///        metric: a full node's histogram whose points all lacked a `sum` is
+///        not forwarded as a metric that carries nothing (§4.1).
+void DropEmptyMetrics(internal::DecodedResourceMetrics& rm);
 
 /// @brief `Δ = E − A`, the leaf's time since its metrics attach: the first
 ///        point's `time` minus its `start`, which every point of a leaf

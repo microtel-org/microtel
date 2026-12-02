@@ -612,6 +612,31 @@ TEST_F(LeafReceiverMetricsTest, AFullNodesHistogramPointsWithNoSumAreDroppedAndC
     EXPECT_EQ(r.metric_points_dropped, 3U);
 }
 
+// A metric that lost every point to that (the decoder keeps its name and none
+// of its points), or carried none to begin with, is not forwarded empty, and
+// neither is a scope left with no metric.
+TEST_F(LeafReceiverMetricsTest, AMetricLeftWithNoPointIsNotForwarded)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto emptied = HistogramMetric(Histogram(1, 2));
+    std::get<mti::HistogramData>(emptied.data).points.clear();
+    auto payload = Metrics({}, {emptied, CumulativeSum({Point(1)})});
+    payload.scopes.push_back(
+        mti::DecodedScopeMetrics{.scope = {.name = "all-emptied"}, .metrics = {emptied}});
+    payload.points_without_sum = 2;
+
+    const auto r = Send(*rx, std::move(payload));
+
+    EXPECT_EQ(r.metric_points_accepted, 1U);
+    EXPECT_EQ(r.metric_points_dropped, 2U);
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& scopes = metrics_sink.offered.front().scopes;
+    ASSERT_EQ(scopes.size(), 1U) << "the scope with nothing left is gone";
+    ASSERT_EQ(scopes.front().metrics.size(), 1U);
+    EXPECT_EQ(scopes.front().metrics.front().name, "burner.starts");
+}
+
 TEST_F(LeafReceiverMetricsTest, ALeafsHistogramPointWithNoSumIsMalformed)
 {
     auto rx = Make();
