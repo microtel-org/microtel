@@ -440,11 +440,11 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 | sequence and boot | §4.3 | §4.3 |
 | Resource | §4.4, unchanged; every `microtel.leaf.*` key stripped | same |
 | time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§4.3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt |
-| limits | the existing per-record attribute limits; `max_metric_points_per_payload` | the Provider's log limits (`LogAttributeLimit`); `max_log_records_per_payload` |
+| limits | point attributes are never truncated or dropped, which would merge two series: an attribute `AttributeValue` cannot hold makes the payload `Malformed`; `max_metric_points_per_payload` bounds the payload | the Provider's log limits (`LogAttributeLimit`); `max_log_records_per_payload` |
 | into | the leaf metrics queue (§4.2), drained by a composite producer on the reader's next collection; never re-aggregated, no temporality applied | the `BatchLogRecordProcessor` queue, with the leaf's Resource (below) |
 | when the signal is not configured on the Provider | `IngestStatus::Disabled` | `IngestStatus::Disabled` |
 
-- **From a sender configured `unix`** (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included. `Summary` is dropped and counted.
+- **From a sender configured `unix`** (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included. `Summary` points are dropped and counted, and so are histogram and exponential-histogram points with no `sum`, which `HistogramPoint` cannot hold; the rest of the payload is forwarded. A leaf always sends a histogram's `sum`, so from a leaf a point without one makes the payload `Malformed`.
 - **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test.
 
 **Leaf logs carry their own Resource.** Today `ILogRecordProcessor::OnEmit(LogRecord&&, const InstrumentationScope&)` takes no Resource, `LogRecord` has no Resource field, and `BatchLogRecordProcessor` stamps every batch with the Provider's one Resource. Leaf spans have no such problem, because a span carries its Resource. So:

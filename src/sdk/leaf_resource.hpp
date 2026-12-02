@@ -26,22 +26,30 @@ namespace microtel::sdk
 /// and removed before a leaf's Resource is resolved.
 inline constexpr std::string_view kLeafReservedPrefix = "microtel.leaf.";
 
-/// The one wire-contract version this concentrator accepts (§3.4).
+/// The wire-contract version of a trace payload (§3.4).
 inline constexpr std::int64_t kLeafProtoVersion = 1;
+
+/// The wire-contract version of a metrics or logs payload (ICP 0050
+/// Decision 4).
+inline constexpr std::int64_t kLeafSignalsProtoVersion = 2;
 
 /// Longest leaf id accepted, in bytes (§3.7, `max_leaf_id_bytes`).
 inline constexpr std::size_t kMaxLeafIdBytes = 128;
 
-/// @brief The reserved attributes of one ResourceSpans (§3.8).
+/// @brief The reserved attributes of one ResourceSpans or ResourceMetrics
+///        (§3.8; `docs/leaf-metrics-logs-design.md` §2.3).
 struct LeafWireInfo
 {
     std::optional<std::int64_t> proto;
+    std::optional<std::int64_t> signal;
+    std::optional<std::int64_t> seq;
     std::optional<std::int64_t> time_mode;
     std::optional<std::int64_t> encode_time;
     std::optional<std::int64_t> sync_age;
     std::optional<std::int64_t> boot_id;
     std::optional<std::int64_t> dropped_spans;
     std::optional<std::int64_t> dropped_items;
+    std::optional<std::int64_t> dropped_measurements;
     /// A reserved key this concentrator knows carried a non-integer value.
     bool wrong_type = false;
     /// Any `microtel.leaf.*` key was present, known or not. A ResourceSpans
@@ -52,16 +60,23 @@ struct LeafWireInfo
 /// @brief Read the reserved attributes out of a declared Resource.
 [[nodiscard]] LeafWireInfo ReadWireInfo(const std::vector<KeyValue>& resource) noexcept;
 
-/// @brief The time mode a payload declares, if its reserved attributes pass
-///        §3.4: a supported `microtel.leaf.proto`, a `time_mode` in range, and
-///        the attributes §5 requires for that mode.
+/// @brief The time mode a payload of @p signal declares, if its reserved
+///        attributes pass §3.4: the envelope, a `time_mode` in range, and the
+///        attributes §5 requires for that mode.
 ///
-/// A ResourceSpans with no reserved key at all is admitted provisionally as
+/// The envelope (ICP 0050 Decisions 4-5): a trace payload declares
+/// `microtel.leaf.proto` 1 and no `microtel.leaf.signal`; a metrics payload
+/// declares proto 2, the metrics signal (1) and a `microtel.leaf.seq` of at
+/// least 1. A boot-relative trace payload needs a `boot_id`; a metrics one
+/// carries it only when it is non-zero.
+///
+/// A payload with no reserved key at all is admitted provisionally as
 /// `LeafTimeMode::Unix`, which `TimeModeAllowed` then accepts only from a
 /// sender configured `Unix` (ICP 0036, §5.6). `Unix` is never read from the
 /// wire: a declared `time_mode` of 3 is malformed.
 /// @return nullopt when the payload is malformed.
-[[nodiscard]] std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info) noexcept;
+[[nodiscard]] std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info,
+                                                        LeafSignal signal) noexcept;
 
 /// @brief Whether a leaf whose config says @p configured may send a payload in
 ///        @p declared mode (§5.1). Unset is `auto`: every declared mode is

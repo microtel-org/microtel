@@ -50,6 +50,7 @@
 #include "microtel/internal/encoded_payload.hpp"
 #include "microtel/internal/exporter.hpp"
 #include "microtel/internal/otlp_encoder.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
 #include "microtel/internal/reactor.hpp"

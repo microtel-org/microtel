@@ -32,18 +32,9 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
             std::chrono::nanoseconds{ns})};
 }
 
-[[nodiscard]] std::int64_t Corrected(std::int64_t t, const TimeCorrection& c) noexcept
-{
-    if (c.fixed.has_value())
-    {
-        return *c.fixed;
-    }
-    return std::max<std::int64_t>(0, SaturatingAdd(t, c.offset));
-}
-
 void Correct(std::chrono::system_clock::time_point& tp, const TimeCorrection& c) noexcept
 {
-    tp = FromNs(Corrected(ToNs(tp), c));
+    tp = FromNs(CorrectedTime(ToNs(tp), c));
 }
 
 }  // namespace
@@ -72,6 +63,15 @@ std::int64_t SaturatingSub(std::int64_t a, std::int64_t b) noexcept
         return kMin;
     }
     return a - b;
+}
+
+std::int64_t CorrectedTime(std::int64_t t, const TimeCorrection& correction) noexcept
+{
+    if (correction.fixed.has_value())
+    {
+        return *correction.fixed;
+    }
+    return std::max<std::int64_t>(0, SaturatingAdd(t, correction.offset));
 }
 
 TimeCorrection ConcentratorStamped(std::int64_t received,

@@ -6,6 +6,8 @@
 #include "microtel/expected.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 
+#include "wire/encoder/decode_arena.hpp"
+
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -16,7 +18,7 @@ namespace microtel::wire
 /// @brief The upb implementation of `IOtlpTraceDecoder`, behind the leaf
 ///        receiver (`docs/leaf-concentrator-design.md` §3.4).
 ///
-/// The only upb user in the runtime besides `OtlpEncoder`, and in this
+/// A upb user beside `OtlpEncoder` and `OtlpMetricsDecoder`, and in this
 /// directory for the same reason (ICP 0031 Decision 5). No upb type appears
 /// here. Each `Decode` builds one arena over a counting allocator that refuses
 /// to grow past `DecodeLimits::max_arena_bytes`, runs `upb_Decode` with
@@ -34,17 +36,11 @@ public:
     /// @brief The decode arena's first block, on the calling thread's stack.
     ///        Used only when `max_arena_bytes` is at least this large, and
     ///        counted against it like any other block.
-    static constexpr std::size_t kInitialArenaBlockBytes = 4096;
+    static constexpr std::size_t kInitialArenaBlockBytes = kDecodeArenaInitialBlockBytes;
 
     /// @brief What one `Decode` call's arena cost, for tests and the fuzzer
     ///        (design §7.3: "the decode arena never exceeds its cap").
-    struct ArenaStats
-    {
-        /// bytes the arena took: its stack first block, if it had one, and
-        /// what the counting allocator handed out
-        std::size_t used = 0;
-        std::size_t cap = 0;  ///< the `max_arena_bytes` the call was given
-    };
+    using ArenaStats = DecodeArenaStats;
 
     OtlpTraceDecoder() noexcept = default;
 

@@ -5,6 +5,7 @@
 
 #include "microtel/attribute.hpp"
 #include "microtel/internal/batch.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/sampler.hpp"
 #include "microtel/leaf_receiver.hpp"
@@ -14,6 +15,9 @@
 
 #include "common/internal_log.hpp"
 #include "sdk/batch_span_processor.hpp"
+#include "sdk/leaf_boot.hpp"
+#include "sdk/leaf_metrics.hpp"
+#include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_resource.hpp"
 #include "sdk/leaf_table.hpp"
 #include "sdk/leaf_time.hpp"
@@ -91,6 +95,12 @@ constexpr std::size_t kArenaFloor = std::size_t{16} * 1024U;
     return v.has_value() && *v > 0 ? static_cast<std::uint64_t>(*v) : 0;
 }
 
+/// A `boot_id` as §4.3 reads it: absent when it is zero.
+[[nodiscard]] std::optional<std::int64_t> NonZero(std::optional<std::int64_t> v) noexcept
+{
+    return v.has_value() && *v != 0 ? v : std::nullopt;
+}
+
 /// ICP 0036 Decision 3: a payload carries at least one span or, from a leaf,
 /// a positive `microtel.leaf.dropped_*`, the only report of drops that reset
 /// on encode. An undeclared ResourceSpans has no reserved key, so for a full
@@ -127,9 +137,13 @@ constexpr std::size_t kArenaFloor = std::size_t{16} * 1024U;
 /// One payload on its way through `Ingest`.
 struct SdkLeafReceiver::Payload
 {
-    std::vector<internal::DecodedResourceSpans> decoded;
-    std::vector<LeafWireInfo> infos;  ///< index-aligned with `decoded`; read once
-    std::vector<LeafTimeMode> modes;  ///< index-aligned with `decoded`
+    std::vector<internal::DecodedResourceSpans> decoded;    ///< a trace payload's
+    std::vector<internal::DecodedResourceMetrics> metrics;  ///< a metrics payload's
+    /// The Resource each ResourceSpans or ResourceMetrics declares, in payload
+    /// order; borrowed from `decoded` or `metrics`, which no longer change.
+    std::vector<const std::vector<KeyValue>*> resources;
+    std::vector<LeafWireInfo> infos;  ///< index-aligned with `resources`; read once
+    std::vector<LeafTimeMode> modes;  ///< index-aligned with `resources`
     std::string leaf_id;
     std::shared_ptr<const LeafSettings> settings;  ///< set by `Identify`
     /// The first ResourceSpans' declared-Resource hash and, if the table had
@@ -164,6 +178,12 @@ IngestResult SdkLeafReceiver::Ingest(const IngestRequest& request) noexcept
         late.fetch_add(1, std::memory_order_relaxed);  // NOSONAR(cpp:S8417)
         return IngestResult{.status = IngestStatus::ShutDown};
     }
+    if (!Handles(request.signal))
+    {
+        // No pipeline for the signal (ICP 0050; leaf-metrics-logs-design.md
+        // §4.1): refused before the decode, and counted as nothing.
+        return IngestResult{.status = IngestStatus::Disabled};
+    }
     IngestResult result{.status = IngestStatus::Accepted};
     try
     {
@@ -189,6 +209,8 @@ void SdkLeafReceiver::IngestOrThrow(const IngestRequest& request, IngestResult& 
 {
     // R is read once, at the start of the call (§5.1).
     Payload payload{.decoded = {},
+                    .metrics = {},
+                    .resources = {},
                     .infos = {},
                     .modes = {},
                     .leaf_id = {},
@@ -197,17 +219,46 @@ void SdkLeafReceiver::IngestOrThrow(const IngestRequest& request, IngestResult& 
                     .first_resource = nullptr,
                     .received = ReceivedNs(request),
                     .now = SteadyNow()};
-    if (!Admit(request, payload, result) || !Identify(request, payload, result))
+    const bool metrics = request.signal == LeafSignal::Metrics;
+    const bool admitted =
+        metrics ? AdmitMetrics(request, payload, result) : Admit(request, payload, result);
+    if (!admitted || !Identify(request, payload, result))
     {
         return;
     }
-    Enqueue(payload, result);
-    result.status =
-        result.spans_dropped > 0 ? IngestStatus::PartiallyAccepted : IngestStatus::Accepted;
-    m_counters.payloads_accepted.fetch_add(1, std::memory_order_relaxed);
+    // A payload dropped whole (a duplicate, late or stale one) is reported as
+    // such even when it carried no point.
+    bool dropped_whole = false;
+    if (metrics)
+    {
+        dropped_whole = !EnqueueMetrics(payload, result);
+    }
+    else
+    {
+        Enqueue(payload, result);
+        m_counters.trace_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
+    }
+    const bool dropped =
+        dropped_whole || result.spans_dropped > 0 || result.metric_points_dropped > 0;
+    result.status = dropped ? IngestStatus::PartiallyAccepted : IngestStatus::Accepted;
 }
 
-bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, IngestResult& result)
+bool SdkLeafReceiver::Handles(LeafSignal signal) const noexcept
+{
+    switch (signal)
+    {
+        case LeafSignal::Traces:
+            return true;
+        case LeafSignal::Metrics:
+            return m_deps.metrics_decoder != nullptr && m_deps.metrics_sink != nullptr;
+        default:
+            return false;
+    }
+}
+
+bool SdkLeafReceiver::Precheck(const IngestRequest& request,
+                               const Payload& payload,
+                               IngestResult& result)
 {
     if (request.payload.size() > m_options.max_payload_bytes)
     {
@@ -224,6 +275,22 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
         result = Reject(IngestStatus::UnknownLeaf, DropReason::LeafUnknown);
         return false;
     }
+    return true;
+}
+
+IngestResult SdkLeafReceiver::RejectDecode(internal::DecodeFailure failure) noexcept
+{
+    return failure == internal::DecodeFailure::TooLarge
+               ? Reject(IngestStatus::TooLarge, DropReason::LeafPayloadTooLarge)
+               : Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
+}
+
+bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, IngestResult& result)
+{
+    if (!Precheck(request, payload, result))
+    {
+        return false;
+    }
 
     const internal::DecodeLimits limits{
         .max_spans = m_options.max_spans_per_payload,
@@ -233,9 +300,7 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
     auto decoded = m_deps.decoder->Decode(request.payload, limits);
     if (!decoded.has_value())
     {
-        result = decoded.error() == internal::DecodeFailure::TooLarge
-                     ? Reject(IngestStatus::TooLarge, DropReason::LeafPayloadTooLarge)
-                     : Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
+        result = RejectDecode(decoded.error());
         return false;
     }
     payload.decoded = std::move(*decoded);
@@ -246,10 +311,12 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
     // header is read once here and kept for Enqueue.
     payload.infos.reserve(payload.decoded.size());
     payload.modes.reserve(payload.decoded.size());
+    payload.resources.reserve(payload.decoded.size());
     for (const auto& rs : payload.decoded)
     {
+        payload.resources.push_back(&rs.resource);
         const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rs.resource));
-        const auto mode = CheckWireInfo(info);
+        const auto mode = CheckWireInfo(info, LeafSignal::Traces);
         if (!mode.has_value() || !SpansValid(rs))
         {
             break;
@@ -265,6 +332,51 @@ bool SdkLeafReceiver::Admit(const IngestRequest& request, Payload& payload, Inge
     return true;
 }
 
+bool SdkLeafReceiver::AdmitMetrics(const IngestRequest& request,
+                                   Payload& payload,
+                                   IngestResult& result)
+{
+    if (!Precheck(request, payload, result))
+    {
+        return false;
+    }
+    const internal::MetricsDecodeLimits limits{
+        .max_points = m_options.max_metric_points_per_payload,
+        .max_depth = kDecodeMaxDepth,
+        .max_arena_bytes = (kArenaFactor * m_options.max_payload_bytes) + kArenaFloor,
+    };
+    auto decoded = m_deps.metrics_decoder->Decode(request.payload, limits);
+    if (!decoded.has_value())
+    {
+        result = RejectDecode(decoded.error());
+        return false;
+    }
+    payload.metrics = std::move(*decoded);
+
+    // Whole payload or nothing (§4.1): one ResourceMetrics, its envelope, and
+    // every metric valid for its sender — a leaf's by the leaf's rules, an
+    // undeclared full node's (checked against its config by Identify) by
+    // OTLP's.
+    if (payload.metrics.size() != 1)
+    {
+        result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
+        return false;
+    }
+    const auto& rm = payload.metrics.front();
+    const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rm.resource));
+    const auto mode = CheckWireInfo(info, LeafSignal::Metrics);
+    const bool valid =
+        mode.has_value() && (info.declared ? LeafMetricsValid(rm) : NodeMetricsValid(rm));
+    if (!valid)
+    {
+        result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
+        return false;
+    }
+    payload.modes.push_back(*mode);
+    payload.resources.push_back(&rm.resource);
+    return true;
+}
+
 bool SdkLeafReceiver::Identify(const IngestRequest& request, Payload& payload, IngestResult& result)
 {
     payload.leaf_id = SettleLeafId(request, payload);
@@ -277,7 +389,7 @@ bool SdkLeafReceiver::Identify(const IngestRequest& request, Payload& payload, I
     // One acquisition of the table's lock for a leaf it has seen: the
     // settings and the first ResourceSpans' Resource together. Both are
     // plain reads, so nothing is called with the lock held (§3.5).
-    payload.first_hash = HashDeclaredResource(payload.decoded.front().resource);
+    payload.first_hash = HashDeclaredResource(*payload.resources.front());
     LeafHit hit = m_table.Lookup(payload.leaf_id, payload.first_hash, payload.now);
     payload.first_resource = std::move(hit.resource);
     payload.settings = hit.settings != nullptr ? std::move(hit.settings)
@@ -309,9 +421,9 @@ std::string SdkLeafReceiver::SettleLeafId(const IngestRequest& request,
         return {};
     }
     // No transport id: the first id the payload declares (§4.1).
-    for (const auto& rs : payload.decoded)
+    for (const auto* const resource : payload.resources)
     {
-        if (const auto* const declared = StringValue(rs.resource, id_key); declared != nullptr)
+        if (const auto* const declared = StringValue(*resource, id_key); declared != nullptr)
         {
             return *declared;
         }
@@ -353,11 +465,11 @@ void SdkLeafReceiver::CountIdConflict(const IngestRequest& request, const Payloa
         return;
     }
     const bool conflict =
-        std::ranges::any_of(payload.decoded,
-                            [&payload, id_key](const internal::DecodedResourceSpans& rs)
+        std::ranges::any_of(payload.resources,
+                            [&payload, id_key](const std::vector<KeyValue>* resource)
                             {
-                                const auto* const declared = StringValue(rs.resource, id_key);
-                                return Declares(rs.resource, id_key) &&
+                                const auto* const declared = StringValue(*resource, id_key);
+                                return Declares(*resource, id_key) &&
                                        (declared == nullptr || *declared != payload.leaf_id);
                             });
     if (conflict)
@@ -450,7 +562,7 @@ std::optional<LeafConfig> SdkLeafReceiver::AskResolver(std::string_view leaf_id)
 std::shared_ptr<const Resource> SdkLeafReceiver::ResourceFor(const Payload& payload,
                                                              std::size_t index)
 {
-    const std::vector<KeyValue>& declared = payload.decoded[index].resource;
+    const std::vector<KeyValue>& declared = *payload.resources.at(index);
     const bool first = index == 0;
     const std::uint64_t hash = first ? payload.first_hash : HashDeclaredResource(declared);
     if (auto cached =
@@ -491,7 +603,8 @@ std::shared_ptr<const Resource> SdkLeafReceiver::ResourceFor(const Payload& payl
 TimeCorrection SdkLeafReceiver::CorrectionFor(const Payload& payload,
                                               LeafTimeMode mode,
                                               const LeafWireInfo& info,
-                                              bool& fell_back)
+                                              std::optional<std::int64_t> anchor,
+                                              bool& fell_back) const noexcept
 {
     // CheckWireInfo has made sure each mode's own attributes are present.
     if (mode == LeafTimeMode::Unix)
@@ -501,29 +614,32 @@ TimeCorrection SdkLeafReceiver::CorrectionFor(const Payload& payload,
     }
     if (mode == LeafTimeMode::SyncRelative)
     {
-        const SyncLimits limits{.max_sync_age = SaturatingNs(m_options.max_sync_age),
-                                .max_clock_skew = SaturatingNs(m_options.max_clock_skew)};
-        if (auto trusted = SyncRelative(
-                payload.received, info.encode_time.value_or(0), info.sync_age.value_or(0), limits))
+        if (SyncTrusted(payload, info))
         {
-            return *trusted;
+            // A trusted sync: t' = t (§5.3).
+            return TimeCorrection{};
         }
         // A stale or wrong sync: corrected as concentrator-stamped (§5.3).
         fell_back = true;
     }
-    else if (mode == LeafTimeMode::BootRelative)
+    else if (mode == LeafTimeMode::BootRelative && anchor.has_value())
     {
-        const BootSample sample{
-            .boot_id = info.boot_id.value_or(0),
-            .offset = SaturatingSub(payload.received, info.encode_time.value_or(0)),
-            .at = payload.received,
-        };
-        return TimeCorrection{
-            .offset = m_table.UpdateBootAnchor(
-                payload.leaf_id, sample, SaturatingNs(m_options.boot_anchor_window), payload.now),
-            .fixed = std::nullopt};
+        // t' = t + B (§5.4). With no anchor — a delayed payload of the leaf's
+        // previous boot, which must not touch the current boot's — it is
+        // corrected as concentrator-stamped below (§4.3).
+        return TimeCorrection{.offset = *anchor, .fixed = std::nullopt};
     }
     return ConcentratorStamped(payload.received, info.encode_time);
+}
+
+AnchorSample SdkLeafReceiver::SampleOf(const Payload& payload,
+                                       const LeafWireInfo& info) const noexcept
+{
+    return AnchorSample{
+        .offset = SaturatingSub(payload.received, info.encode_time.value_or(0)),
+        .at = payload.received,
+        .window = SaturatingNs(m_options.boot_anchor_window),
+    };
 }
 
 void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
@@ -540,14 +656,173 @@ void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
                                                          std::memory_order_relaxed);
         RecordDrop(DropReason::SpanAttributeLimit, rs.dropped_span_attributes);
 
-        const TimeCorrection correction =
-            CorrectionFor(payload, payload.modes.at(i), info, fell_back);
+        const TimeCorrection correction = CorrectionFor(
+            payload, payload.modes.at(i), info, ObserveTraceBoot(payload, i), fell_back);
         EnqueueResourceSpans(ResourceFor(payload, i), correction, rs, result);
     }
     if (fell_back)
     {
         m_counters.time_fallbacks.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& payload,
+                                                              std::size_t index)
+{
+    // Trace payloads carry no seq: only a new boot_id says anything about the
+    // leaf's boot (§4.3). A boot-relative one also brings an anchor sample,
+    // taken under the same lock; one of the previous boot brings none, and is
+    // forwarded as concentrator-stamped.
+    const LeafWireInfo& info = payload.infos.at(index);
+    const bool boot_relative = payload.modes.at(index) == LeafTimeMode::BootRelative;
+    const auto boot_id = NonZero(info.boot_id);
+    if (!boot_relative && !boot_id.has_value())
+    {
+        return std::nullopt;
+    }
+    const BootUpdate update =
+        m_table.ObserveBoot(payload.leaf_id,
+                            BootObservation{.signal = LeafSignal::Traces,
+                                            .boot_id = boot_id,
+                                            .seq = 0,
+                                            .encode_time = info.encode_time,
+                                            .uptime = std::nullopt},
+                            std::nullopt,
+                            boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
+                            payload.now);
+    CountBoot(update.decision);
+    return update.anchor;
+}
+
+bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
+{
+    auto& rm = payload.metrics.front();
+    const LeafWireInfo& info = payload.infos.front();
+    const auto points = static_cast<std::uint32_t>(DecodedPoints(rm));
+    BootUpdate boot;
+    if (info.declared && !SequenceMetrics(payload, boot))
+    {
+        // A duplicate, late or stale payload: its values are already, or no
+        // longer, the leaf's latest (§4.3).
+        result.metric_points_dropped = points;
+        return false;
+    }
+    m_counters.metric_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
+    m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_measurements),
+                                             std::memory_order_relaxed);
+    m_counters.resource_attributes_dropped.fetch_add(rm.dropped_resource_attributes,
+                                                     std::memory_order_relaxed);
+
+    bool fell_back = false;
+    const TimeCorrection correction =
+        CorrectionFor(payload, payload.modes.front(), info, boot.anchor, fell_back);
+    if (fell_back)
+    {
+        m_counters.time_fallbacks.fetch_add(1, std::memory_order_relaxed);
+    }
+    // A leaf's start comes from the per-boot cache; a full node's is its own.
+    ApplyMetricTimes(rm, correction, info.declared ? boot.decision.metric_start : std::nullopt);
+
+    // A full node's Summary points, and its histogram points with no sum,
+    // have no MetricData: dropped and counted (§4.1).
+    result.metric_points_dropped =
+        static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
+    if (points == 0)
+    {
+        // Nothing to hold: no empty leaf snapshot, and no full-node entry the
+        // queue's point cap could not see (§4.2).
+        return true;
+    }
+    auto resource = ResourceFor(payload, 0);
+    const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
+        .leaf_id = std::move(payload.leaf_id),
+        .full_node = !info.declared,
+        .boot_epoch = boot.decision.epoch,
+        .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
+        .resource = std::move(resource),
+        .scopes = std::move(rm.scopes),
+        .points = points,
+    });
+    (taken ? result.metric_points_accepted : result.metric_points_dropped) += points;
+    return true;
+}
+
+bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootUpdate& boot)
+{
+    const LeafWireInfo& info = payload.infos.front();
+    const LeafTimeMode mode = payload.modes.front();
+    // encode_time is the leaf's uptime in these modes; in sync-relative mode
+    // it is Unix time.
+    const bool uptime = mode == LeafTimeMode::BootRelative ||
+                        (mode == LeafTimeMode::ConcentratorStamped && info.encode_time.has_value());
+    const BootObservation observation{
+        .signal = LeafSignal::Metrics,
+        .boot_id = NonZero(info.boot_id),
+        .seq = static_cast<std::uint64_t>(info.seq.value_or(0)),
+        .encode_time = info.encode_time,
+        .uptime = uptime ? info.encode_time : std::nullopt,
+    };
+    // The boot decision and, for a boot-relative payload, its anchor sample,
+    // in one acquisition of the table's lock.
+    const bool boot_relative = mode == LeafTimeMode::BootRelative;
+    boot =
+        m_table.ObserveBoot(payload.leaf_id,
+                            observation,
+                            StartCandidate(payload),
+                            boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
+                            payload.now);
+    CountBoot(boot.decision);
+    switch (boot.decision.verdict)
+    {
+        case BootVerdict::Accept:
+            return true;
+        case BootVerdict::Duplicate:
+            m_counters.payloads_duplicate.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        default:
+            m_counters.payloads_stale.fetch_add(1, std::memory_order_relaxed);
+            return false;
+    }
+}
+
+std::optional<std::int64_t> SdkLeafReceiver::StartCandidate(const Payload& payload) const
+{
+    const LeafWireInfo& info = payload.infos.front();
+    if (!info.encode_time.has_value())
+    {
+        // Concentrator-stamped with no clock: the first payload's arrival,
+        // the one start that does not survive a lost payload (§4.3).
+        return std::max<std::int64_t>(0, payload.received);
+    }
+    const auto delta = TimeSinceAttach(payload.metrics.front());
+    if (!delta.has_value())
+    {
+        return std::nullopt;
+    }
+    // Synced: encode_time is already Unix. Otherwise the arrival less the
+    // leaf's time since attach.
+    const bool synced =
+        payload.modes.front() == LeafTimeMode::SyncRelative && SyncTrusted(payload, info);
+    const std::int64_t base = synced ? *info.encode_time : payload.received;
+    return std::max<std::int64_t>(0, SaturatingSub(base, *delta));
+}
+
+bool SdkLeafReceiver::SyncTrusted(const Payload& payload, const LeafWireInfo& info) const noexcept
+{
+    const SyncLimits limits{.max_sync_age = SaturatingNs(m_options.max_sync_age),
+                            .max_clock_skew = SaturatingNs(m_options.max_clock_skew)};
+    return SyncRelative(
+               payload.received, info.encode_time.value_or(0), info.sync_age.value_or(0), limits)
+        .has_value();
+}
+
+void SdkLeafReceiver::CountBoot(const BootDecision& decision) noexcept
+{
+    if (decision.rebooted)
+    {
+        m_counters.leaf_restarts.fetch_add(1, std::memory_order_relaxed);
+    }
+    m_counters.payloads_lost.fetch_add(decision.lost, std::memory_order_relaxed);
 }
 
 void SdkLeafReceiver::EnqueueResourceSpans(const std::shared_ptr<const Resource>& resource,
@@ -685,8 +960,11 @@ void SdkLeafReceiver::MarkShutDown() noexcept
 LeafReceiverStats SdkLeafReceiver::Stats() const noexcept
 {
     const auto& late = m_counters.payloads_post_shutdown;
+    const std::uint64_t traces = m_counters.trace_payloads_accepted.load(std::memory_order_relaxed);
+    const std::uint64_t metrics =
+        m_counters.metric_payloads_accepted.load(std::memory_order_relaxed);
     return LeafReceiverStats{
-        .payloads_accepted = m_counters.payloads_accepted.load(std::memory_order_relaxed),
+        .payloads_accepted = traces + metrics,
         .payloads_rejected = m_counters.payloads_rejected.load(std::memory_order_relaxed),
         .leaves_tracked = m_table.Size(),
         .leaves_evicted = m_table.Evicted(),
@@ -697,6 +975,14 @@ LeafReceiverStats SdkLeafReceiver::Stats() const noexcept
             m_counters.resource_attributes_dropped.load(std::memory_order_relaxed),
         .leaf_id_conflicts = m_counters.leaf_id_conflicts.load(std::memory_order_relaxed),
         .payloads_post_shutdown = late.load(std::memory_order_relaxed),  // NOSONAR(cpp:S8417)
+        .trace_payloads_accepted = traces,
+        .metric_payloads_accepted = metrics,
+        .log_payloads_accepted = 0,
+        .payloads_lost = m_counters.payloads_lost.load(std::memory_order_relaxed),
+        .payloads_duplicate = m_counters.payloads_duplicate.load(std::memory_order_relaxed),
+        .payloads_stale = m_counters.payloads_stale.load(std::memory_order_relaxed),
+        .leaf_restarts = m_counters.leaf_restarts.load(std::memory_order_relaxed),
+        .metric_starts_remapped = m_table.StartsRemapped(),
     };
 }
 

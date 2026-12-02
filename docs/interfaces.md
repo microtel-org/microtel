@@ -155,7 +155,7 @@ struct HealthSnapshot
 
 ## 4. The interfaces
 
-Fourteen interfaces. Tagged by track per `development.md` §2. The last two arrived in v1.2 with the concentrator and are additive: no interface above them changed.
+Fifteen interfaces. Tagged by track per `development.md` §2. Numbers 13 and 14 arrived in v1.2 with the concentrator, and 15 in v1.5 with leaf metrics ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md)); all are additive: no interface above them changed.
 
 | # | Interface | Header | Track |
 |---|---|---|---|
@@ -173,6 +173,7 @@ Fourteen interfaces. Tagged by track per `development.md` §2. The last two arri
 | 12 | `ILogSink` (public) | `include/microtel/log_sink.hpp` | common |
 | 13 | `IOtlpTraceDecoder` | `otlp_trace_decoder.hpp` | F |
 | 14 | `IBatchGroupExporter` | `batch_group_exporter.hpp` | A → B / C |
+| 15 | `IOtlpMetricsDecoder` | `otlp_metrics_decoder.hpp` | F |
 
 ---
 
@@ -995,6 +996,44 @@ None shared: the one test that needs it defines a recording exporter implementin
 
 ---
 
+### 4.15 `IOtlpMetricsDecoder`
+
+#### Purpose
+
+Decodes an OTLP `ExportMetricsServiceRequest` into plain C++ values for the leaf receiver's metrics ingest ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1, [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md)). The production implementation, `wire::OtlpMetricsDecoder`, lives with the encoder and the trace decoder in `src/wire/encoder/`, and shares the trace decoder's arena and attribute conversion. Compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`.
+
+#### Contract
+
+```
+struct MetricsDecodeLimits { std::uint32_t max_points; std::uint16_t max_depth; std::size_t max_arena_bytes; };
+
+class IOtlpMetricsDecoder {
+public:
+    virtual ~IOtlpMetricsDecoder() noexcept = default;
+
+    [[nodiscard]] virtual Expected<std::vector<DecodedResourceMetrics>, DecodeFailure>
+        Decode(std::span<const std::byte> payload, const MetricsDecodeLimits& limits) const = 0;
+};
+```
+
+`DecodeFailure` is §4.13's. `DecodedResourceMetrics` holds the Resource attributes as the payload carried them, the ScopeMetrics as `InstrumentationScope` plus `MetricRecord`s (the values `IMetricProducer` hands the metric exporter), the count of `Summary` metrics and of their points, which `MetricData` cannot hold and which are skipped, the count of histogram and exponential-histogram points with no `sum`, which `HistogramPoint` cannot hold and which are skipped too, and the count of Resource attributes `AttributeValue` cannot hold.
+
+**Postconditions.** Nothing upb-typed survives the call. A limit that is hit — points (`Summary` points included), depth, or the arena cap — is `TooLarge`; anything else that fails to parse, or that a `MetricRecord` cannot represent, is `Malformed`: a metric with no data, a `Sum` or histogram temporality that is neither delta nor cumulative, a number point with no value, a timestamp past the clock's range, or a point attribute `AttributeValue` cannot hold (dropping it would merge two series). Exemplars are not decoded. Semantic checks (`start <= time`, histogram bucket counts, which types and points a leaf may send, the reserved leaf attributes) belong to the caller.
+
+#### Lifetime, threading, allocation
+
+As §4.13: owned by the leaf receiver, stateless and `const`, one arena per call over the same counting allocator. The receiver caps it at the trace decoder's 16 × `max_payload_bytes` + 16 KiB, which `otlp_metrics_decoder_test` pins against the leaf's golden vectors and dense legitimate shapes.
+
+#### Mock
+
+**Mock** at `tests/mocks/mock_otlp_metrics_decoder.hpp`. Returns the configured result; records the call count and the last limits.
+
+#### Consumers
+
+`sdk::SdkLeafReceiver` (only).
+
+---
+
 ## 5. Mock and fake conventions
 
 Restating the rule from `CLAUDE.md` rule 4:
@@ -1009,7 +1048,7 @@ Every interface in this document has a mock or a fake (sometimes both). The sele
 - Public-API headers (`include/microtel/`) — see the headers themselves; the interfaces here are internal.
 - Implementation choices left to M3 (queue data structure, exact backoff formula) — see the relevant model document.
 - Auth providers beyond static + callback (OAuth2, SigV4) — v1.1+; will gain new sub-interfaces under `IAuthProvider` if needed.
-- The receiver of the leaf/concentrator role ([`leaf-concentrator-design.md`](leaf-concentrator-design.md), Scope) is realised as the public `microtel::LeafReceiver` in `include/microtel/leaf_receiver.hpp`, obtained from `Provider::GetLeafReceiver()` ([ICP 0034](icps/0034-leaf-receiver-api.md); contract in [`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.2–§3.3). It is public API, not an internal interface, so it is documented in its header; the v1.0 design's general `IReceiver` abstraction waits until a second receiver exists (design §3.1). Its decoder is §4.13 above.
+- The receiver of the leaf/concentrator role ([`leaf-concentrator-design.md`](leaf-concentrator-design.md), Scope) is realised as the public `microtel::LeafReceiver` in `include/microtel/leaf_receiver.hpp`, obtained from `Provider::GetLeafReceiver()` ([ICP 0034](icps/0034-leaf-receiver-api.md); contract in [`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.2–§3.3). It is public API, not an internal interface, so it is documented in its header; the v1.0 design's general `IReceiver` abstraction waits until a second receiver exists (design §3.1). Its decoders are §4.13 and §4.15 above.
 
 ## 7. Sign-off log
 

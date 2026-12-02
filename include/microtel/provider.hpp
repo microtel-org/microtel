@@ -102,8 +102,8 @@ enum class DropReason : std::uint8_t
     /// §3.3).
     LeafPayloadMalformed = 24,
     /// A leaf payload exceeded `max_payload_bytes`, `max_spans_per_payload`,
-    /// the decode depth limit or the decode arena cap. Counted in payloads
-    /// (ICP 0034).
+    /// `max_metric_points_per_payload`, the decode depth limit or the decode
+    /// arena cap. Counted in payloads, of any signal (ICP 0034, ICP 0050).
     LeafPayloadTooLarge = 25,
     /// A leaf payload came from a leaf with no configuration while the receiver
     /// rejects unknown leaves. Counted in payloads (ICP 0034).

@@ -11,7 +11,13 @@ wrapper it uses ([`upb_arena.hpp`](upb_arena.hpp)). Built as
 upb decoder behind the concentrator's leaf receiver
 ([`leaf-concentrator-design.md`](../../../docs/leaf-concentrator-design.md)
 §3.4; ICP 0031 Decision 5 makes this directory the upb codec in both
-directions). Compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`. And
+directions), and `OtlpMetricsDecoder`
+([`otlp_metrics_decoder.hpp`](otlp_metrics_decoder.hpp)), its metrics
+counterpart ([`leaf-metrics-logs-design.md`](../../../docs/leaf-metrics-logs-design.md)
+§4.1). The two share the per-call counting arena and the attribute conversion
+in [`upb_decode.hpp`](upb_decode.hpp), and the arena's stats type in
+[`decode_arena.hpp`](decode_arena.hpp). Compiled only with
+`MICROTEL_WITH_CONCENTRATOR=ON`. And
 `ConcatenateTraceRequests` ([`trace_request_concat.hpp`](trace_request_concat.hpp)),
 which joins encoded trace requests into one (§3.6.1); byte-level, no upb.
 
@@ -37,8 +43,10 @@ C and E could unblock (`docs/development.md` §2).
   `Provider` and shares it across the three exporters.
 - Production of the `EncodedPayload` value type (declared in
   [`include/microtel/internal/encoded_payload.hpp`](../../../include/microtel/internal/encoded_payload.hpp)).
-- `internal::IOtlpTraceDecoder`, as `OtlpTraceDecoder`. Its arena is its own
-  RAII type over a counting `upb_alloc` that caps what one decode may use.
+- `internal::IOtlpTraceDecoder`, as `OtlpTraceDecoder`, and
+  `internal::IOtlpMetricsDecoder`, as `OtlpMetricsDecoder`. Their arena is
+  one RAII type (`upb_decode::CountingArena`) over a counting `upb_alloc` that
+  caps what one decode may use.
 - The per-call `UpbArena` RAII wrapper. It lives here rather than in
   `src/common/raii/` because nothing outside `src/wire/encoder/` may
   reference it.
@@ -71,6 +79,10 @@ C and E could unblock (`docs/development.md` §2).
 - `tests/unit/wire/otlp_trace_decoder_test.cpp`: the decoder, round-tripped
   against the encoder and fed shapes the encoder cannot produce;
   `tests/fuzz/otlp_trace_decoder_fuzz.cpp` fuzzes it.
+- `tests/unit/wire/otlp_metrics_decoder_test.cpp`: the metrics decoder,
+  round-tripped against the encoder, fed the leaf's golden vectors and shapes
+  the encoder cannot produce, and pinning the receiver's arena cap;
+  `tests/fuzz/leaf_metrics_ingest_fuzz.cpp` fuzzes it behind the receiver.
 - `tests/unit/wire/trace_request_concat_test.cpp`: concatenated requests decode
   to the union of their ResourceSpans.
 - [`tests/wire/README.md`](../../../tests/wire/README.md) maps the byte-level

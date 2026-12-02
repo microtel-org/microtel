@@ -9,15 +9,19 @@
 
 #include "sdk/leaf_table.hpp"
 
+#include "microtel/leaf_receiver.hpp"
 #include "microtel/resource.hpp"
 
+#include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_time.hpp"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace mt = microtel;
 namespace mts = microtel::sdk;
@@ -113,6 +117,24 @@ Clock At(int seconds)
     return Clock{std::chrono::seconds{seconds}};
 }
 
+/// A boot-relative trace payload's sample for @p id's anchor: no boot_id, so
+/// it changes no boot state, only adds the sample.
+std::int64_t Sample(mts::LeafTable& table, std::string_view id, std::int64_t offset)
+{
+    constexpr std::int64_t kWindow = 10;
+    return table
+        .ObserveBoot(id,
+                     mts::BootObservation{.signal = mt::LeafSignal::Traces,
+                                          .boot_id = std::nullopt,
+                                          .seq = 0,
+                                          .encode_time = std::nullopt,
+                                          .uptime = std::nullopt},
+                     std::nullopt,
+                     mts::AnchorSample{.offset = offset, .at = 0, .window = kWindow},
+                     At(0))
+        .anchor.value_or(-1);
+}
+
 std::shared_ptr<const mts::LeafSettings> NewSettings()
 {
     return std::make_shared<const mts::LeafSettings>(
@@ -142,8 +164,7 @@ TEST(LeafTableTest, AnEntryHoldsSettingsResourceAndAnchorTogether)
     const auto resource = NewResource();
     (void)table.AdoptSettings("a", settings, At(0));
     (void)table.Insert("a", 1, resource, At(0));
-    (void)table.UpdateBootAnchor(
-        "a", mts::BootSample{.boot_id = 1, .offset = 5, .at = 0}, 10, At(0));
+    (void)Sample(table, "a", 5);
 
     EXPECT_EQ(table.Size(), 1U);
     EXPECT_EQ(table.Settings("a", At(0)), settings);
@@ -228,15 +249,97 @@ TEST(LeafTableTest, AResourceInsertIntoAnEntryWithNoResourceIsKeptWhateverTheHas
 TEST(LeafTableTest, TheBootAnchorLivesInTheEntryAndGoesWithIt)
 {
     mts::LeafTable table{1};
-    EXPECT_EQ(table.UpdateBootAnchor("a", {.boot_id = 1, .offset = 100, .at = 0}, 10, At(0)), 100);
-    EXPECT_EQ(table.UpdateBootAnchor("a", {.boot_id = 1, .offset = 100, .at = 0}, 10, At(0)), 100);
-    EXPECT_EQ(table.UpdateBootAnchor("a", {.boot_id = 1, .offset = 50, .at = 0}, 10, At(0)), 100)
-        << "one low sample is not enough";
-    (void)table.UpdateBootAnchor("b", {.boot_id = 1, .offset = 1, .at = 0}, 10, At(0));  // evicts a
+    EXPECT_EQ(Sample(table, "a", 100), 100);
+    EXPECT_EQ(Sample(table, "a", 100), 100);
+    EXPECT_EQ(Sample(table, "a", 50), 100) << "one low sample is not enough";
+    (void)Sample(table, "b", 1);  // evicts a
 
-    EXPECT_EQ(table.UpdateBootAnchor("a", {.boot_id = 1, .offset = 70, .at = 0}, 10, At(0)), 70)
-        << "a new entry anchors on its own first sample";
+    EXPECT_EQ(Sample(table, "a", 70), 70) << "a new entry anchors on its own first sample";
     EXPECT_EQ(table.Evicted(), 2U);
+}
+
+// The boot and sequence state of design §4.3 (leaf-metrics-logs-design.md)
+// lives in the entry too, and eviction loses it: an entry that held a cached
+// metrics start counts metric_starts_remapped when it goes.
+namespace
+{
+
+mts::BootObservation MetricsSeq(std::uint64_t seq)
+{
+    return mts::BootObservation{.signal = mt::LeafSignal::Metrics,
+                                .boot_id = std::nullopt,
+                                .seq = seq,
+                                .encode_time = std::nullopt,
+                                .uptime = std::nullopt};
+}
+
+}  // namespace
+
+TEST(LeafTableTest, TheBootStateLivesInTheEntryAndInsertsOne)
+{
+    mts::LeafTable table{4};
+    const auto first = table.ObserveBoot("a", MetricsSeq(1), 1000, std::nullopt, At(0)).decision;
+    EXPECT_EQ(table.Size(), 1U) << "a leaf the table did not hold gets an entry";
+    EXPECT_EQ(first.metric_start, 1000);
+    const auto second = table.ObserveBoot("a", MetricsSeq(3), 2000, std::nullopt, At(1)).decision;
+    EXPECT_EQ(second.lost, 1U);
+    EXPECT_EQ(second.metric_start, 1000);
+    EXPECT_EQ(table.ObserveBoot("a", MetricsSeq(3), 2000, std::nullopt, At(2)).decision.verdict,
+              mts::BootVerdict::Duplicate);
+}
+
+TEST(LeafTableTest, EvictingAnEntryWithACachedStartCountsARemap)
+{
+    mts::LeafTable table{1};
+    (void)table.ObserveBoot("a", MetricsSeq(1), 1000, std::nullopt, At(0)).decision;
+    EXPECT_EQ(table.StartsRemapped(), 0U);
+
+    (void)table.ObserveBoot("b", MetricsSeq(1), std::nullopt, std::nullopt, At(1));  // evicts a
+    EXPECT_EQ(table.StartsRemapped(), 1U);
+
+    (void)table.AdoptSettings("c", NewSettings(), At(2));  // evicts b, which had no start
+    EXPECT_EQ(table.StartsRemapped(), 1U);
+
+    const auto again = table.ObserveBoot("a", MetricsSeq(9), 5000, std::nullopt, At(3)).decision;
+    EXPECT_FALSE(again.rebooted) << "a new entry starts its first epoch";
+    EXPECT_EQ(again.lost, 0U);
+    EXPECT_EQ(again.metric_start, 5000) << "and its own start";
+}
+
+TEST(LeafTableTest, IdleEvictionOfAnEntryWithACachedStartCountsARemap)
+{
+    mts::LeafTable table{8, std::chrono::seconds{60}};
+    (void)table.ObserveBoot("a", MetricsSeq(1), 1000, std::nullopt, At(0)).decision;
+    (void)table.AdoptSettings("b", NewSettings(), At(100));
+    EXPECT_EQ(table.StartsRemapped(), 1U);
+}
+
+// The anchor follows the boot epoch, not the wire boot_id: a reboot decided
+// from the sequence alone discards the old boot's samples, and a payload that
+// is not accepted adds none.
+TEST(LeafTableTest, TheAnchorStartsAfreshOnEveryRebootAndTakesOnlyAcceptedSamples)
+{
+    mts::LeafTable table{4};
+    const mts::AnchorSample old_boot{.offset = 100, .at = 0, .window = 10};
+    (void)table.ObserveBoot("a", MetricsSeq(1), std::nullopt, old_boot, At(0));
+    (void)table.ObserveBoot("a", MetricsSeq(2), std::nullopt, old_boot, At(0));
+
+    const auto duplicate = table.ObserveBoot("a",
+                                             MetricsSeq(2),
+                                             std::nullopt,
+                                             mts::AnchorSample{.offset = 1, .at = 0, .window = 10},
+                                             At(0));
+    EXPECT_EQ(duplicate.decision.verdict, mts::BootVerdict::Duplicate);
+    EXPECT_FALSE(duplicate.anchor.has_value());
+
+    // A second seq 1 with no encode time: a reboot without any boot_id.
+    const auto reboot = table.ObserveBoot("a",
+                                          MetricsSeq(1),
+                                          std::nullopt,
+                                          mts::AnchorSample{.offset = 7, .at = 0, .window = 10},
+                                          At(0));
+    ASSERT_TRUE(reboot.decision.rebooted);
+    EXPECT_EQ(reboot.anchor, 7) << "the new boot's own first sample, none of the old boot's";
 }
 
 TEST(LeafTableTest, IdleEntriesAreEvictedOnInsertOnly)

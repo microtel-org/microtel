@@ -141,4 +141,24 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_compile_options(otlp_trace_decoder_test PRIVATE
         -include ${MICROTEL_UPB_RENAME_HEADER}
         -Wno-missing-field-initializers)
+
+    # ICP 0050: the metrics decoder, round-tripped against the encoder and the
+    # leaf's committed golden vectors, which pin its arena factor.
+    microtel_add_test(
+        NAME    otlp_metrics_decoder_test
+        SOURCES otlp_metrics_decoder_test.cpp
+        LIBS    microtel_encoder microtel_upb_gen)
+
+    target_include_directories(otlp_metrics_decoder_test
+        PRIVATE
+            ${PROJECT_SOURCE_DIR}/src
+            ${PROJECT_SOURCE_DIR}/gen
+            ${PROJECT_SOURCE_DIR}/third_party/upb)
+
+    target_compile_definitions(otlp_metrics_decoder_test PRIVATE
+        MICROTEL_LEAF_VECTORS_DIR="${PROJECT_SOURCE_DIR}/tests/leaf/vectors")
+
+    target_compile_options(otlp_metrics_decoder_test PRIVATE
+        -include ${MICROTEL_UPB_RENAME_HEADER}
+        -Wno-missing-field-initializers)
 endif()
