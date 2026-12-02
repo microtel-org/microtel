@@ -54,26 +54,32 @@ namespace
 constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
 
 #ifdef MICROTEL_WITH_CONCENTRATOR
-/// Whether the args ask for a live receiver and it can be built.
-[[nodiscard]] bool WantsLeafReceiver(const SdkProviderArgs& args) noexcept
+/// The options of the live receiver the args ask for, or null when they ask
+/// for none or it cannot be built. Borrowed from @p args.
+[[nodiscard]] LeafReceiverOptions* LiveReceiverOptions(SdkProviderArgs& args) noexcept
 {
-    return args.leaf_receiver.has_value() && args.leaf_receiver->enabled &&
-           args.leaf_decoder != nullptr;
+    if (!args.leaf_receiver.has_value() || !args.leaf_receiver->enabled ||
+        args.leaf_decoder == nullptr)
+    {
+        return nullptr;
+    }
+    return &*args.leaf_receiver;
 }
 
 /// The leaf metrics queue, when a live receiver can take metrics and there is
 /// a metrics pipeline to collect them; null otherwise.
 [[nodiscard]] std::shared_ptr<LeafPipeline> MakeLeafPipeline(
-    const SdkProviderArgs& args, const std::shared_ptr<TracePipeline>& trace, bool metrics)
+    SdkProviderArgs& args, const std::shared_ptr<TracePipeline>& trace, bool metrics)
 {
-    if (!metrics || !WantsLeafReceiver(args) || args.leaf_metrics_decoder == nullptr)
+    const LeafReceiverOptions* const options = LiveReceiverOptions(args);
+    if (!metrics || options == nullptr || args.leaf_metrics_decoder == nullptr)
     {
         return nullptr;
     }
-    const LeafMetricsQueueLimits limits{.max_points =
-                                            args.leaf_receiver->max_queued_leaf_metric_points,
-                                        .max_leaves = args.leaf_receiver->max_leaves};
-    return std::make_shared<LeafPipeline>(trace, limits);
+    return std::make_shared<LeafPipeline>(
+        trace,
+        LeafMetricsQueueLimits{.max_points = options->max_queued_leaf_metric_points,
+                               .max_leaves = options->max_leaves});
 }
 
 /// The live receiver, when the args ask for one and it can be built.
@@ -83,7 +89,8 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
     BatchSpanProcessor* bsp,
     const std::shared_ptr<LeafPipeline>& leaves)
 {
-    if (!WantsLeafReceiver(args))
+    LeafReceiverOptions* const options = LiveReceiverOptions(args);
+    if (options == nullptr)
     {
         return nullptr;
     }
@@ -102,7 +109,7 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
         deps.metrics_decoder = std::move(args.leaf_metrics_decoder);
         deps.metrics_sink = &leaves->metrics;
     }
-    return std::make_shared<SdkLeafReceiver>(std::move(*args.leaf_receiver), std::move(deps));
+    return std::make_shared<SdkLeafReceiver>(std::move(*options), std::move(deps));
 }
 #endif
 
