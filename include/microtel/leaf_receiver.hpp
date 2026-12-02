@@ -107,7 +107,9 @@ struct IngestResult
     std::uint32_t spans_accepted = 0;  ///< entered the span processor
     std::uint32_t spans_sampled_out = 0;
     std::uint32_t spans_dropped = 0;           ///< dropped by limits or the processor
-    std::uint32_t metric_points_accepted = 0;  ///< entered the metrics pipeline
+    /// entered the metrics pipeline: exported by the next collection, or
+    /// superseded before it by a newer payload of the same leaf and boot
+    std::uint32_t metric_points_accepted = 0;
     /// dropped: `Summary` points and histogram points with no `sum` from a
     /// full node, every point of a duplicate or late leaf payload, or points
     /// the metrics pipeline had no room for
@@ -220,8 +222,8 @@ struct LeafReceiverOptions
     /// metric, are rejected as `TooLarge` (ICP 0050 Decision 7).
     std::uint32_t max_metric_points_per_payload = 512;
     /// Bound on the leaf metric points held between two collections, across
-    /// every leaf (ICP 0050 Decision 7). Validated now; the queue it bounds
-    /// arrives with the leaf metrics pipeline.
+    /// every leaf (ICP 0050 Decision 7). A payload that does not fit is
+    /// dropped whole, counted `queue_full` in points.
     std::uint32_t max_queued_leaf_metric_points = 8192;
     /// Bound on the leaf table; the least recently seen entry is evicted (§4.5).
     std::uint32_t max_leaves = 1024;
@@ -261,7 +263,7 @@ struct LeafReceiverOptions
 };
 
 /// @brief Receives OTLP payloads from leaves and feeds their spans, and their
-///        metric points once a metrics pipeline is attached, into the
+///        metric points, when the Provider has a metrics pipeline, into the
 ///        Provider's pipelines (§3; `docs/leaf-metrics-logs-design.md` §4).
 ///
 /// Obtained from `Provider::GetLeafReceiver()`. microtel opens no socket: the

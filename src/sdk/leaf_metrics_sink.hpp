@@ -47,9 +47,9 @@ struct LeafMetricsBatch
 ///        metrics queue a composite metric producer drains (design §4.2).
 ///
 /// A narrow seam: the receiver validates, sequences and time-corrects a
-/// payload, and the sink holds it until the next collection. Until a
-/// Provider attaches one, the receiver has no metrics pipeline and answers
-/// metrics payloads `IngestStatus::Disabled`.
+/// payload, and the sink — `LeafMetricsQueue` in production — holds it until
+/// the next collection. With none the receiver has no metrics pipeline and
+/// answers metrics payloads `IngestStatus::Disabled`.
 ///
 /// @threadsafety Implementations must allow `Offer` from any `Ingest` caller,
 ///               concurrently, and `DropLeaf` too.

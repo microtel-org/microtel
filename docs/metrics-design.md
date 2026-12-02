@@ -193,6 +193,13 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   the reader thread and then runs its final collection on the caller's
   thread, as `ForceFlush` does, so the collection always runs and shares the
   call's one deadline with the exporter's shutdown.
+- **A concentrator's reader** collects from a `CompositeMetricProducer`: the
+  SDK's `MetricProducer`, then the leaf metrics queue
+  ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
+- **The exporter sends one request per batch**, a drain's requests
+  concurrently but at most 32 at once, half of what the transport lets wait
+  (`ConnectOptions::max_pending_requests`): past that it refuses a request as
+  `transport_busy` and each retry costs a backoff.
 - **The metrics pipeline is separate from the span `BatchSpanProcessor`** (its
   own collection + serialization path) but **shares the nghttp2 transport
   connection** to the endpoint. Rationale: metrics collection is pull-at-interval
