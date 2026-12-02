@@ -156,23 +156,25 @@ TEST(LeafReceiverBuilderTest, WithLeafReceiverBuildsALiveReceiver)
     EXPECT_EQ(receiver->Stats().payloads_rejected, 1U);
 }
 
-// The leaf metrics queue and the logs ingest arrive in later PRs (design §7
-// items 4b and 6b); until then a built Provider has no pipeline for either, so
-// the live receiver refuses those signals as Disabled before decoding them.
-TEST(LeafReceiverBuilderTest, MetricsAndLogsPayloadsAreDisabledWithoutTheirPipelines)
+// A built Provider always has a metrics pipeline for the leaf metrics queue to
+// feed, and no logs ingest yet (design §7 item 6b): four zero bytes are not a
+// metrics payload either, so a live one says Malformed.
+TEST(LeafReceiverBuilderTest, MetricsPayloadsAreTakenAndLogsAreDisabled)
 {
     auto provider = BuildWith(mt::LeafReceiverOptions{});
     ASSERT_TRUE(provider.has_value()) << provider.error().message;
     const auto receiver = (*provider)->GetLeafReceiver();
-    for (const auto signal : {mt::LeafSignal::Metrics, mt::LeafSignal::Logs})
+    const auto ingest = [&receiver](mt::LeafSignal signal)
     {
-        const auto r = receiver->Ingest(
-            mt::IngestRequest{.leaf_id = "a", .payload = kPayload, .signal = signal});
-        EXPECT_EQ(r.status, mt::IngestStatus::Disabled);
-    }
+        return receiver
+            ->Ingest(mt::IngestRequest{.leaf_id = "a", .payload = kPayload, .signal = signal})
+            .status;
+    };
+    EXPECT_EQ(ingest(mt::LeafSignal::Metrics), mt::IngestStatus::Malformed);
+    EXPECT_EQ(ingest(mt::LeafSignal::Logs), mt::IngestStatus::Disabled);
     const auto stats = receiver->Stats();
     EXPECT_EQ(stats.payloads_accepted, 0U);
-    EXPECT_EQ(stats.payloads_rejected, 0U);
+    EXPECT_EQ(stats.payloads_rejected, 1U) << "a Disabled payload is counted nowhere";
 }
 
 TEST(LeafReceiverBuilderTest, ZeroLimitsAreRejected)

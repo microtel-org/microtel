@@ -74,8 +74,8 @@ class CompositeMetricProducerTest : public ::testing::Test
 {
 public:
     MockProducer sdk;
-    mts::LeafMetricsQueue queue{
-        mts::LeafMetricsQueueLimits{.max_points = 16, .max_leaves = 4}, nullptr};
+    mts::LeafMetricsQueue queue{mts::LeafMetricsQueueLimits{.max_points = 16, .max_leaves = 4},
+                                nullptr};
     mts::CompositeMetricProducer composite{sdk, queue};
 
     void OfferLeaf()
@@ -84,8 +84,9 @@ public:
         batch.leaf_id = "a";
         batch.seq = ++m_seq;
         batch.resource = std::make_shared<const microtel::Resource>();
-        batch.scopes.push_back(mti::DecodedScopeMetrics{
-            .scope = mti::InstrumentationScope{.name = "leaf"}, .metrics = {CumulativeSum("leaf")}});
+        batch.scopes.push_back(
+            mti::DecodedScopeMetrics{.scope = mti::InstrumentationScope{.name = "leaf"},
+                                     .metrics = {CumulativeSum("leaf")}});
         batch.points = 1;
         ASSERT_TRUE(queue.Offer(std::move(batch)));
     }

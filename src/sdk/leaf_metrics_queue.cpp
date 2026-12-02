@@ -167,9 +167,8 @@ LeafMetricsQueue::Leaf& LeafMetricsQueue::LeafFor(const std::string& id)
         // Only a leaf evicted while a payload of it was being ingested can be
         // left here, so the table's bound is also this one's.
         std::erase_if(m_leaves,
-                      [this](const auto& entry) {
-                          return !IsHeld(entry.second.current) && !IsHeld(entry.second.previous);
-                      });
+                      [this](const auto& entry)
+                      { return !IsHeld(entry.second.current) && !IsHeld(entry.second.previous); });
     }
     return m_leaves[id];
 }

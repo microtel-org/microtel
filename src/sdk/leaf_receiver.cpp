@@ -527,10 +527,8 @@ std::shared_ptr<const LeafSettings> SdkLeafReceiver::UncachedSettings(std::strin
         return nullptr;
     }
     EvictionNotice notice{m_deps.metrics_sink};
-    return m_table.AdoptSettings(leaf_id,
-                                 std::make_shared<const LeafSettings>(std::move(fresh)),
-                                 now,
-                                 notice.Evicted());
+    return m_table.AdoptSettings(
+        leaf_id, std::make_shared<const LeafSettings>(std::move(fresh)), now, notice.Evicted());
 }
 
 LeafSettings SdkLeafReceiver::ResolveSettings(std::string_view leaf_id)

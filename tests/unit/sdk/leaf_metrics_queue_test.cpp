@@ -50,19 +50,14 @@ std::chrono::system_clock::time_point Ns(std::int64_t ns)
 /// A Sum metric whose @p points points all carry @p value.
 mti::MetricRecord Sum(std::int64_t value, std::size_t points = 1)
 {
-    mti::SumData data{.temporality = mti::AggregationTemporality::Cumulative,
-                      .is_monotonic = true,
-                      .points = {}};
+    mti::SumData data{
+        .temporality = mti::AggregationTemporality::Cumulative, .is_monotonic = true, .points = {}};
     for (std::size_t i = 0; i < points; ++i)
     {
-        data.points.push_back(mti::NumberPoint{.attributes = {},
-                                               .start_time = Ns(1),
-                                               .time = Ns(2),
-                                               .value = value,
-                                               .exemplars = {}});
+        data.points.push_back(mti::NumberPoint{
+            .attributes = {}, .start_time = Ns(1), .time = Ns(2), .value = value, .exemplars = {}});
     }
-    return mti::MetricRecord{
-        .name = "m", .description = "", .unit = "", .data = std::move(data)};
+    return mti::MetricRecord{.name = "m", .description = "", .unit = "", .data = std::move(data)};
 }
 
 mti::DecodedScopeMetrics Scope(std::string name, std::vector<mti::MetricRecord> metrics)
@@ -433,8 +428,8 @@ TEST_F(LeafMetricsQueueTest, DiscardingWhatRemainsCountsItsPoints)
 
 TEST_F(LeafMetricsQueueTest, WithNoDiagnosticsSinkNothingIsCounted)
 {
-    mts::LeafMetricsQueue uncounted{
-        mts::LeafMetricsQueueLimits{.max_points = 1, .max_leaves = 1}, nullptr};
+    mts::LeafMetricsQueue uncounted{mts::LeafMetricsQueueLimits{.max_points = 1, .max_leaves = 1},
+                                    nullptr};
     EXPECT_FALSE(uncounted.Offer(NodePayload(1, 2)));
 }
 
@@ -449,8 +444,8 @@ TEST(LeafMetricsQueueConcurrencyTest, OffersEvictionsAndDrainsBalance)
     constexpr int kOfferers = 4;
     constexpr int kPerThread = 2000;
     mts::DiagnosticsCounters counters;
-    mts::LeafMetricsQueue queue{
-        mts::LeafMetricsQueueLimits{.max_points = 64, .max_leaves = 4}, &counters};
+    mts::LeafMetricsQueue queue{mts::LeafMetricsQueueLimits{.max_points = 64, .max_leaves = 4},
+                                &counters};
     std::atomic<std::uint64_t> taken{0};
     std::atomic<std::uint64_t> refused{0};
     std::atomic<bool> done{false};
@@ -468,24 +463,23 @@ TEST(LeafMetricsQueueConcurrencyTest, OffersEvictionsAndDrainsBalance)
             });
     }
     std::uint64_t drained = 0;
-    std::thread drainer{[&queue, &done, &drained]
-                        {
-                            while (!done.load())
-                            {
-                                std::vector<mti::MetricBatchHandle> out;
-                                queue.DrainInto(out);
-                                drained += static_cast<std::uint64_t>(
-                                    std::ranges::count_if(out,
-                                                          [](const auto& handle)
-                                                          { return handle.Scope().name == "node"; }));
-                            }
-                        }};
+    std::thread drainer{
+        [&queue, &done, &drained]
+        {
+            while (!done.load())
+            {
+                std::vector<mti::MetricBatchHandle> out;
+                queue.DrainInto(out);
+                drained += static_cast<std::uint64_t>(std::ranges::count_if(
+                    out, [](const auto& handle) { return handle.Scope().name == "node"; }));
+            }
+        }};
     std::thread leaf{[&queue]
                      {
                          for (int i = 1; i <= kPerThread; ++i)
                          {
-                             (void)queue.Offer(Snapshot(
-                                 {.id = "leaf", .seq = static_cast<std::uint64_t>(i)}, i));
+                             (void)queue.Offer(
+                                 Snapshot({.id = "leaf", .seq = static_cast<std::uint64_t>(i)}, i));
                              queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 0});
                          }
                          queue.DropLeaf(mts::EvictedLeaf{.id = "leaf", .incarnation = 1});
@@ -500,8 +494,7 @@ TEST(LeafMetricsQueueConcurrencyTest, OffersEvictionsAndDrainsBalance)
     drainer.join();
     queue.DiscardRemaining();
 
-    EXPECT_EQ(taken.load() + refused.load(),
-              static_cast<std::uint64_t>(kOfferers) * kPerThread);
+    EXPECT_EQ(taken.load() + refused.load(), static_cast<std::uint64_t>(kOfferers) * kPerThread);
     EXPECT_EQ(queue.Points(), 0U);
     const auto snapshot = counters.Snapshot();
     const auto queue_full =

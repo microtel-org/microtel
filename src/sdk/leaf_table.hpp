@@ -179,12 +179,12 @@ public:
     ///
     /// @return the Resource now cached for @p id.
     /// @throws std::bad_alloc if the entry cannot be allocated.
-    [[nodiscard]] std::shared_ptr<const Resource> Insert(std::string_view id,
-                                                         std::uint64_t declared_hash,
-                                                         std::shared_ptr<const Resource> resource,
-                                                         TimePoint now = {},
-                                                         std::vector<EvictedLeaf>* evicted =
-                                                             nullptr);
+    [[nodiscard]] std::shared_ptr<const Resource> Insert(
+        std::string_view id,
+        std::uint64_t declared_hash,
+        std::shared_ptr<const Resource> resource,
+        TimePoint now = {},
+        std::vector<EvictedLeaf>* evicted = nullptr);
 
     /// @brief Decide what one payload is against @p id's boot and sequence
     ///        state (`docs/leaf-metrics-logs-design.md` §4.3), update it, and

@@ -17,6 +17,9 @@
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/batch_span_processor.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
+#include "sdk/composite_metric_producer.hpp"
+#include "sdk/leaf_metrics_queue.hpp"
+#include "sdk/leaf_pipeline.hpp"
 #include "sdk/leaf_receiver.hpp"
 #endif
 #include "sdk/metric_producer.hpp"
@@ -51,25 +54,55 @@ namespace
 constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
 
 #ifdef MICROTEL_WITH_CONCENTRATOR
-/// The live receiver, when the args ask for one and it can be built.
-[[nodiscard]] std::shared_ptr<SdkLeafReceiver> MakeLeafReceiver(
-    SdkProviderArgs& args, const std::shared_ptr<TracePipeline>& trace, BatchSpanProcessor* bsp)
+/// Whether the args ask for a live receiver and it can be built.
+[[nodiscard]] bool WantsLeafReceiver(const SdkProviderArgs& args) noexcept
 {
-    if (!args.leaf_receiver.has_value() || !args.leaf_receiver->enabled ||
-        args.leaf_decoder == nullptr)
+    return args.leaf_receiver.has_value() && args.leaf_receiver->enabled &&
+           args.leaf_decoder != nullptr;
+}
+
+/// The leaf metrics queue, when a live receiver can take metrics and there is
+/// a metrics pipeline to collect them; null otherwise.
+[[nodiscard]] std::shared_ptr<LeafPipeline> MakeLeafPipeline(
+    const SdkProviderArgs& args, const std::shared_ptr<TracePipeline>& trace, bool metrics)
+{
+    if (!metrics || !WantsLeafReceiver(args) || args.leaf_metrics_decoder == nullptr)
     {
         return nullptr;
     }
-    return std::make_shared<SdkLeafReceiver>(std::move(*args.leaf_receiver),
-                                             LeafReceiverDeps{
-                                                 .owner = trace,
-                                                 .sampler = trace->sampler.Get(),
-                                                 .processor = trace->processor.get(),
-                                                 .batch_processor = bsp,
-                                                 .diagnostics = trace->diagnostics.get(),
-                                                 .decoder = std::move(args.leaf_decoder),
-                                                 .span_limits = args.span_limits,
-                                             });
+    const LeafMetricsQueueLimits limits{.max_points =
+                                            args.leaf_receiver->max_queued_leaf_metric_points,
+                                        .max_leaves = args.leaf_receiver->max_leaves};
+    return std::make_shared<LeafPipeline>(trace, limits);
+}
+
+/// The live receiver, when the args ask for one and it can be built.
+[[nodiscard]] std::shared_ptr<SdkLeafReceiver> MakeLeafReceiver(
+    SdkProviderArgs& args,
+    const std::shared_ptr<TracePipeline>& trace,
+    BatchSpanProcessor* bsp,
+    const std::shared_ptr<LeafPipeline>& leaves)
+{
+    if (!WantsLeafReceiver(args))
+    {
+        return nullptr;
+    }
+    LeafReceiverDeps deps{
+        .owner = trace,
+        .sampler = trace->sampler.Get(),
+        .processor = trace->processor.get(),
+        .batch_processor = bsp,
+        .diagnostics = trace->diagnostics.get(),
+        .decoder = std::move(args.leaf_decoder),
+        .span_limits = args.span_limits,
+    };
+    if (leaves != nullptr)
+    {
+        deps.owner = leaves;
+        deps.metrics_decoder = std::move(args.leaf_metrics_decoder);
+        deps.metrics_sink = &leaves->metrics;
+    }
+    return std::make_shared<SdkLeafReceiver>(std::move(*args.leaf_receiver), std::move(deps));
 }
 #endif
 
@@ -122,10 +155,19 @@ SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
       m_profile_name(std::move(args.profile_name))
 {
 #ifdef MICROTEL_WITH_CONCENTRATOR
-    if (auto live = MakeLeafReceiver(args, m_trace, m_batch_span_processor); live != nullptr)
+    m_leaf_pipeline = MakeLeafPipeline(args, m_trace, m_metric_exporter != nullptr);
+    if (auto live = MakeLeafReceiver(args, m_trace, m_batch_span_processor, m_leaf_pipeline);
+        live != nullptr)
     {
         m_sdk_leaf_receiver = live.get();
         m_leaf_receiver = std::move(live);
+    }
+    if (m_leaf_pipeline != nullptr)
+    {
+        // Not left to the first GetMeter: a concentrator may have no metrics
+        // of its own, and the queue drains only when a reader collects.
+        const std::scoped_lock lk{m_meter_mu};
+        BuildMetricPipelineLocked(true);
     }
 #endif
     if (m_leaf_receiver == nullptr)
@@ -175,6 +217,26 @@ void SdkProvider::StopLeafReceiver() noexcept
     if (m_sdk_leaf_receiver != nullptr)
     {
         m_sdk_leaf_receiver->MarkShutDown();
+    }
+#endif
+}
+
+void SdkProvider::CloseLeafMetrics() noexcept
+{
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (m_leaf_pipeline != nullptr)
+    {
+        m_leaf_pipeline->metrics.Close();
+    }
+#endif
+}
+
+void SdkProvider::DiscardLeafMetrics() noexcept
+{
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (m_leaf_pipeline != nullptr)
+    {
+        m_leaf_pipeline->metrics.DiscardRemaining();
     }
 #endif
 }
@@ -355,6 +417,7 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     // Before the processor: a payload that arrives now is refused whole as
     // ShutDown, not half-enqueued into a processor that is draining.
     StopLeafReceiver();
+    CloseLeafMetrics();
 
     Status status = m_trace->processor->Shutdown(Remaining(deadline));
     // Every component below still runs even if an earlier one timed out: a
@@ -364,6 +427,7 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     if (auto* const reader = MetricReaderPtr(); reader != nullptr)
     {
         status = WorseOf(status, reader->Shutdown(Remaining(deadline)));
+        DiscardLeafMetrics();
     }
     else if (m_metric_exporter != nullptr)
     {
@@ -414,6 +478,34 @@ internal::IDiagnosticsSink& SdkProvider::DiagnosticsSink() noexcept
     return *m_trace->diagnostics;
 }
 
+void SdkProvider::BuildMetricPipelineLocked(bool with_reader)
+{
+    // The aliasing constructor shares m_trace's ownership, so the sink
+    // lives while any meter or instrument does (issue #259) — the same
+    // way it does for tracers (issue #285).
+    m_metric_producer = std::make_shared<MetricProducer>(
+        m_resource,
+        std::shared_ptr<internal::IDiagnosticsSink>{m_trace, m_trace->diagnostics.get()});
+    if (m_metric_exporter == nullptr || !with_reader)
+    {
+        return;
+    }
+    internal::IMetricProducer* source = m_metric_producer.get();
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (m_leaf_pipeline != nullptr)
+    {
+        m_composite_producer =
+            std::make_unique<CompositeMetricProducer>(*m_metric_producer, m_leaf_pipeline->metrics);
+        source = m_composite_producer.get();
+    }
+#endif
+    m_metric_reader = std::make_unique<PeriodicExportingMetricReader>(
+        *source,
+        *m_metric_exporter,
+        m_metric_interval,
+        ToTemporalitySelector(m_metric_temporality));
+}
+
 std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
                                                        std::string_view version,
                                                        std::string_view schema_url)
@@ -437,24 +529,11 @@ std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
     const std::scoped_lock lk{m_meter_mu};
     if (!m_metric_producer)
     {
-        // The aliasing constructor shares m_trace's ownership, so the sink
-        // lives while any meter or instrument does (issue #259) — the same
-        // way it does for tracers (issue #285).
-        m_metric_producer = std::make_shared<MetricProducer>(
-            m_resource,
-            std::shared_ptr<internal::IDiagnosticsSink>{m_trace, m_trace->diagnostics.get()});
         // Same reasoning as GetLogger: no new reader thread after Shutdown.
         // The meter itself is still returned so callers do not have to
         // null-check, but nothing collects from it. There is no NoopMeter to
         // hand back instead -- see the PR note.
-        if (m_metric_exporter != nullptr && !shut_down)
-        {
-            m_metric_reader = std::make_unique<PeriodicExportingMetricReader>(
-                *m_metric_producer,
-                *m_metric_exporter,
-                m_metric_interval,
-                ToTemporalitySelector(m_metric_temporality));
-        }
+        BuildMetricPipelineLocked(!shut_down);
     }
     // A meter's identity includes its schema URL (ICP 0048).
     std::string key;

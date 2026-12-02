@@ -9,7 +9,9 @@
 #include "microtel/internal/log_exporter.hpp"
 #include "microtel/internal/log_record_processor.hpp"
 #include "microtel/internal/metric_exporter.hpp"
+#include "microtel/internal/metric_producer.hpp"
 #include "microtel/internal/otlp_encoder.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
 #include "microtel/internal/transport.hpp"
@@ -47,6 +49,7 @@ class PeriodicExportingMetricReader;
 class BatchSpanProcessor;
 class BatchLogRecordProcessor;
 class SdkLeafReceiver;
+struct LeafPipeline;
 
 /// @brief All owned objects passed to SdkProvider at construction.
 ///
@@ -98,7 +101,9 @@ struct SdkProviderArgs
     /// SdkProvider member initializer list initializes it first).
     std::unique_ptr<internal::IWireCodec> metric_codec;
     /// @brief Optional metrics export pipeline. When non-null, a
-    /// `PeriodicExportingMetricReader` is created on the first `GetMeter()` call.
+    /// `PeriodicExportingMetricReader` is created on the first `GetMeter()`
+    /// call, or at construction when the leaf receiver takes metrics
+    /// (`leaf_metrics_decoder`).
     std::unique_ptr<internal::IMetricExporter> metric_exporter;
     /// @brief Background export interval for the metrics reader (default 30 s).
     std::chrono::milliseconds metric_interval{30'000};
@@ -140,6 +145,11 @@ struct SdkProviderArgs
     /// @brief The OTLP decoder the leaf receiver owns. Ignored without
     /// `leaf_receiver`.
     std::unique_ptr<internal::IOtlpTraceDecoder> leaf_decoder;
+    /// @brief The metrics decoder the leaf receiver owns. With it, a
+    /// `metric_exporter` and a live leaf receiver, the provider takes leaf
+    /// metrics (`docs/leaf-metrics-logs-design.md` §4.2); without any of them
+    /// metrics payloads are `IngestStatus::Disabled`.
+    std::unique_ptr<internal::IOtlpMetricsDecoder> leaf_metrics_decoder;
 };
 
 /// @brief Production `Provider` wiring the full export pipeline.
@@ -304,9 +314,21 @@ private:
     ///        the timeout counter is recorded once for the whole call rather
     ///        than once per arm.
     [[nodiscard]] Status FlushPipeline(std::chrono::milliseconds timeout) noexcept;
+    /// @brief Build the metric producer and, with a metric exporter and
+    ///        @p with_reader, the reader that collects from it: from the
+    ///        composite of it and the leaf metrics queue when there is one
+    ///        (`docs/leaf-metrics-logs-design.md` §4.2). Once only; under
+    ///        `m_meter_mu`.
+    void BuildMetricPipelineLocked(bool with_reader);
     /// @brief Make the live leaf receiver refuse every later payload. A single
     ///        atomic store, so the fork child handler may call it too.
     void StopLeafReceiver() noexcept;
+    /// @brief Close the leaf metrics queue, so no `Ingest` still running can
+    ///        add to it after the final collection. Takes the queue's lock.
+    void CloseLeafMetrics() noexcept;
+    /// @brief Count and drop the leaf points the final collection failed to
+    ///        take, if any.
+    void DiscardLeafMetrics() noexcept;
     /// @brief One Warn, the first time a signal an application
     ///        `ExportTransport` left off is asked for (ICP 0036 Decision 3).
     static void WarnSignalOff(std::atomic<bool>& warned, std::string_view message) noexcept;
@@ -387,6 +409,12 @@ private:
     // Assigned once at construction and never reassigned, so it needs no lock
     // — the same reasoning m_trace->sampler rests on.
     BatchSpanProcessor* m_batch_span_processor;
+    // The leaf metrics queue, shared with the leaf receiver, and the producer
+    // that adds it to the SDK's. Null unless the receiver takes metrics.
+    // shared_ptr for the reason m_trace is one: the receiver may outlive this
+    // provider, and either may go first. Both outlive the reader below.
+    std::shared_ptr<LeafPipeline> m_leaf_pipeline;
+    std::unique_ptr<internal::IMetricProducer> m_composite_producer;
     // Metric reader thread — declared last → destroyed first (before metric exporter).
     std::unique_ptr<PeriodicExportingMetricReader> m_metric_reader;
     // The log processor (its thread), span source and sink every SdkLogger
@@ -409,7 +437,8 @@ private:
 
     std::shared_ptr<ViewRegistry> m_view_registry;
 
-    // Metrics pipeline: lazily initialised on first GetMeter() call.
+    // Metrics pipeline: lazily initialised on first GetMeter() call, or at
+    // construction when the leaf receiver takes metrics.
     std::mutex m_meter_mu;
     std::shared_ptr<MetricProducer> m_metric_producer;
     std::unordered_map<std::string, std::shared_ptr<SdkMeter>> m_meters;
