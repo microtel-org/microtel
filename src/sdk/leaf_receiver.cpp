@@ -132,6 +132,36 @@ constexpr std::size_t kArenaFloor = std::size_t{16} * 1024U;
     return std::clamp<std::int64_t>(d.count(), -kMaxSeconds, kMaxSeconds) * kNsPerSecond;
 }
 
+/// Tells the metrics sink, on scope exit, of the leaves one leaf-table call
+/// evicted (leaf-metrics-logs-design.md §4.2): after the table's lock is
+/// released, and also when the call threw part-way.
+class EvictionNotice
+{
+public:
+    explicit EvictionNotice(ILeafMetricsSink* sink) noexcept : m_sink(sink) {}
+    ~EvictionNotice() noexcept
+    {
+        for (const EvictedLeaf& leaf : m_evicted)
+        {
+            m_sink->DropLeaf(leaf);
+        }
+    }
+    EvictionNotice(const EvictionNotice&) = delete;
+    EvictionNotice& operator=(const EvictionNotice&) = delete;
+    EvictionNotice(EvictionNotice&&) = delete;
+    EvictionNotice& operator=(EvictionNotice&&) = delete;
+
+    /// Where the table lists them; null, so nothing is listed, with no sink.
+    [[nodiscard]] std::vector<EvictedLeaf>* Evicted() noexcept
+    {
+        return m_sink == nullptr ? nullptr : &m_evicted;
+    }
+
+private:
+    ILeafMetricsSink* m_sink;
+    std::vector<EvictedLeaf> m_evicted;
+};
+
 }  // namespace
 
 /// One payload on its way through `Ingest`.
@@ -496,8 +526,11 @@ std::shared_ptr<const LeafSettings> SdkLeafReceiver::UncachedSettings(std::strin
         m_unknown.Insert(leaf_id, now);
         return nullptr;
     }
-    return m_table.AdoptSettings(
-        leaf_id, std::make_shared<const LeafSettings>(std::move(fresh)), now);
+    EvictionNotice notice{m_deps.metrics_sink};
+    return m_table.AdoptSettings(leaf_id,
+                                 std::make_shared<const LeafSettings>(std::move(fresh)),
+                                 now,
+                                 notice.Evicted());
 }
 
 LeafSettings SdkLeafReceiver::ResolveSettings(std::string_view leaf_id)
@@ -585,7 +618,9 @@ std::shared_ptr<const Resource> SdkLeafReceiver::ResourceFor(const Payload& payl
     m_counters.resource_attributes_dropped.fetch_add(resolved.attributes_dropped,
                                                      std::memory_order_relaxed);
     const Resource* const mine = resolved.resource.get();
-    auto kept = m_table.Insert(payload.leaf_id, hash, std::move(resolved.resource), payload.now);
+    EvictionNotice notice{m_deps.metrics_sink};
+    auto kept = m_table.Insert(
+        payload.leaf_id, hash, std::move(resolved.resource), payload.now, notice.Evicted());
     // One Warn per table entry: only the thread whose Resource the table kept
     // logs, so a race on a new leaf logs once (ICP 0036).
     if (resolved.attributes_dropped > 0 && kept.get() == mine)
@@ -680,6 +715,7 @@ std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& pay
     {
         return std::nullopt;
     }
+    EvictionNotice notice{m_deps.metrics_sink};
     const BootUpdate update =
         m_table.ObserveBoot(payload.leaf_id,
                             BootObservation{.signal = LeafSignal::Traces,
@@ -689,7 +725,8 @@ std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& pay
                                             .uptime = std::nullopt},
                             std::nullopt,
                             boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
-                            payload.now);
+                            payload.now,
+                            notice.Evicted());
     CountBoot(update.decision);
     return update.anchor;
 }
@@ -740,6 +777,7 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         .full_node = !info.declared,
         .boot_epoch = boot.decision.epoch,
         .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
+        .incarnation = boot.incarnation,
         .resource = std::move(resource),
         .scopes = std::move(rm.scopes),
         .points = points,
@@ -766,12 +804,14 @@ bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootUpdate& boot)
     // The boot decision and, for a boot-relative payload, its anchor sample,
     // in one acquisition of the table's lock.
     const bool boot_relative = mode == LeafTimeMode::BootRelative;
+    EvictionNotice notice{m_deps.metrics_sink};
     boot =
         m_table.ObserveBoot(payload.leaf_id,
                             observation,
                             StartCandidate(payload),
                             boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
-                            payload.now);
+                            payload.now,
+                            notice.Evicted());
     CountBoot(boot.decision);
     switch (boot.decision.verdict)
     {

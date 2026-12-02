@@ -6,6 +6,8 @@
 #include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/resource.hpp"
 
+#include "sdk/leaf_table.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -29,6 +31,10 @@ struct LeafMetricsBatch
     /// Both 0 for a full node.
     std::uint64_t boot_epoch = 0;
     std::uint64_t seq = 0;
+    /// Which of the leaf's table entries the epoch belongs to
+    /// (`BootUpdate::incarnation`): an evicted leaf's epochs start afresh in
+    /// its next entry. 0 for a full node.
+    std::uint64_t incarnation = 0;
     /// The leaf's resolved Resource, shared with the leaf table.
     std::shared_ptr<const Resource> resource;
     /// The payload's metrics, `Summary` ones already dropped.
@@ -46,7 +52,7 @@ struct LeafMetricsBatch
 /// metrics payloads `IngestStatus::Disabled`.
 ///
 /// @threadsafety Implementations must allow `Offer` from any `Ingest` caller,
-///               concurrently.
+///               concurrently, and `DropLeaf` too.
 class ILeafMetricsSink
 {
 public:
@@ -63,6 +69,11 @@ public:
     ///         sink counts that itself, and the receiver reports the points
     ///         as dropped.
     [[nodiscard]] virtual bool Offer(LeafMetricsBatch&& batch) noexcept = 0;
+
+    /// @brief @p leaf was evicted from the leaf table: drop its snapshots not
+    ///        collected yet (design §4.2), up to and including that entry's
+    ///        incarnation. The sink counts what it drops.
+    virtual void DropLeaf(const EvictedLeaf& leaf) noexcept = 0;
 };
 
 }  // namespace microtel::sdk
