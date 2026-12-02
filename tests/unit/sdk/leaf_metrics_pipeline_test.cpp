@@ -299,6 +299,39 @@ TEST(LeafMetricsPipelineTest, AFinalCollectionThatFailsCountsThePointsItLeft)
     EXPECT_EQ(c.Drops(mt::DropReason::PostShutdown), 1U);
 }
 
+// A second Shutdown returns while the first is still in its final collection;
+// it must not discard the points that collection is about to take.
+TEST(LeafMetricsPipelineTest, AShutdownDuringAnothersFinalCollectionDiscardsNothing)
+{
+    const Concentrator c;
+    std::atomic<bool> collecting{false};
+    std::atomic<bool> release{false};
+    [[maybe_unused]] const auto gauge = c.provider->GetMeter("app")->CreateObservableGauge<double>(
+        "slow",
+        "",
+        "",
+        [&collecting, &release](mt::ObservableResult<double>& result)
+        {
+            collecting.store(true);
+            while (!release.load())
+            {
+                std::this_thread::yield();
+            }
+            result.Observe(1.0, {});
+        });
+    ASSERT_EQ(Ingest(*c.receiver, "a", LeafPayload(1, 10)).status, mt::IngestStatus::Accepted);
+    std::thread first{[&c] { (void)c.provider->Shutdown(kTimeout); }};
+    while (!collecting.load())
+    {
+        std::this_thread::yield();
+    }
+    (void)c.provider->Shutdown(kTimeout);
+    release.store(true);
+    first.join();
+    EXPECT_EQ(c.LeafValues(), (V{10}));
+    EXPECT_EQ(c.Drops(mt::DropReason::PostShutdown), 0U);
+}
+
 // ---------------------------------------------------------------------------
 // With the Provider's own metrics
 // ---------------------------------------------------------------------------

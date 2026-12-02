@@ -426,8 +426,14 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     // Metric reader shutdown (also shuts down the metric exporter internally).
     if (auto* const reader = MetricReaderPtr(); reader != nullptr)
     {
-        status = WorseOf(status, reader->Shutdown(Remaining(deadline)));
-        DiscardLeafMetrics();
+        const Status reader_status = reader->Shutdown(Remaining(deadline));
+        if (reader_status != Status::AlreadyShutDown)
+        {
+            // This call ran the final collection; one still running in another
+            // Shutdown has yet to take what is queued.
+            DiscardLeafMetrics();
+        }
+        status = WorseOf(status, reader_status);
     }
     else if (m_metric_exporter != nullptr)
     {
