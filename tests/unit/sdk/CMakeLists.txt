@@ -645,6 +645,15 @@ if(MICROTEL_WITH_CONCENTRATOR)
         -Wno-missing-field-initializers)
 
     microtel_add_test(
+        NAME    composite_metric_producer_test
+        SOURCES composite_metric_producer_test.cpp
+        LIBS    microtel_sdk)
+    target_include_directories(composite_metric_producer_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(composite_metric_producer_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
         NAME    leaf_boot_test
         SOURCES leaf_boot_test.cpp
         LIBS    microtel_sdk)
