@@ -130,6 +130,10 @@ private:
     [[nodiscard]] bool SequenceReboots(const BootObservation& observation) const noexcept;
     /// A new epoch, under @p boot_id when the payload carries one.
     void Reboot(std::optional<std::int64_t> boot_id) noexcept;
+    /// What an accepted metrics payload moves: the highest uptime and, the
+    /// first time in the epoch, the cached start.
+    void Accept(const BootObservation& observation,
+                std::optional<std::int64_t> start_candidate) noexcept;
     /// The sequence verdict of an accepted-boot payload of a sequenced signal.
     [[nodiscard]] BootVerdict Sequenced(const BootObservation& observation,
                                         std::uint64_t& lost) noexcept;

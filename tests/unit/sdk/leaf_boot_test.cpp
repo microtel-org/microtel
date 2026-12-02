@@ -170,6 +170,19 @@ TEST(LeafBootStateTest, AnUptimeMoreThanAMinuteBelowTheHighestIsAReboot)
     EXPECT_FALSE(See(state, Uptime(8, 540 * kSecond)).rebooted);
 }
 
+TEST(LeafBootStateTest, ADuplicateOrLatePayloadsUptimeNeverRaisesTheHighest)
+{
+    mts::LeafBootState state;
+    (void)See(state, Uptime(5, 600 * kSecond));
+    // Neither is accepted, so neither may move what later payloads are
+    // measured against (§4.3: late payloads never re-anchor anything).
+    EXPECT_EQ(See(state, Uptime(5, 1000 * kSecond)).verdict, mts::BootVerdict::Duplicate);
+    EXPECT_EQ(See(state, Uptime(4, 1000 * kSecond)).verdict, mts::BootVerdict::Late);
+    const auto next = See(state, Uptime(6, 620 * kSecond));
+    EXPECT_FALSE(next.rebooted);
+    EXPECT_EQ(next.verdict, mts::BootVerdict::Accept);
+}
+
 // ---------------------------------------------------------------------------
 // boot_id
 // ---------------------------------------------------------------------------
@@ -240,6 +253,20 @@ TEST(LeafBootStateTest, ATracePayloadWithoutABootIdChangesNothing)
     EXPECT_EQ(d.verdict, mts::BootVerdict::Accept);
     EXPECT_FALSE(d.rebooted);
     EXPECT_EQ(See(state, Metrics(11)).lost, 0U);
+}
+
+TEST(LeafBootStateTest, ARebootWithoutABootIdRetiresTheOldOne)
+{
+    mts::LeafBootState state;
+    (void)See(state, Metrics(1, 7, 100));
+    (void)See(state, Metrics(2, 7, 200));
+    // The leaf comes back without a boot_id: its second seq 1 is the reboot.
+    const auto reboot = See(state, Metrics(1, std::nullopt, 50));
+    ASSERT_TRUE(reboot.rebooted);
+    // A delayed payload of the boot it left is stale, not the current boot.
+    const auto delayed = See(state, Metrics(3, 7, 300));
+    EXPECT_EQ(delayed.verdict, mts::BootVerdict::Stale);
+    EXPECT_EQ(delayed.epoch, reboot.epoch);
 }
 
 TEST(LeafBootStateTest, APayloadFromTwoBootsBackLooksLikeANewBoot)

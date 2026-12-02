@@ -44,18 +44,28 @@ BootDecision LeafBootState::Observe(const BootObservation& observation,
         decision.metric_start = m_metric_start;
         return decision;
     }
+    decision.verdict = Sequenced(observation, decision.lost);
+    if (decision.verdict == BootVerdict::Accept)
+    {
+        // Only an accepted payload moves anything (§4.3).
+        Accept(observation, start_candidate);
+    }
+    decision.metric_start = m_metric_start;
+    return decision;
+}
+
+void LeafBootState::Accept(const BootObservation& observation,
+                           std::optional<std::int64_t> start_candidate) noexcept
+{
     if (observation.uptime.has_value())
     {
         m_highest_uptime =
             std::max(m_highest_uptime.value_or(*observation.uptime), *observation.uptime);
     }
-    decision.verdict = Sequenced(observation, decision.lost);
-    if (decision.verdict == BootVerdict::Accept && !m_metric_start.has_value())
+    if (!m_metric_start.has_value())
     {
         m_metric_start = start_candidate;
     }
-    decision.metric_start = m_metric_start;
-    return decision;
 }
 
 bool LeafBootState::HasMetricStart() const noexcept
@@ -91,11 +101,13 @@ bool LeafBootState::SequenceReboots(const BootObservation& observation) const no
 void LeafBootState::Reboot(std::optional<std::int64_t> boot_id) noexcept
 {
     ++m_epoch;
-    if (boot_id.has_value())
+    // The boot the leaf left becomes the previous one, so its delayed
+    // payloads are stale; with no boot_id, the new boot has none yet.
+    if (m_boot_id.has_value())
     {
         m_prev_boot_id = m_boot_id;
-        m_boot_id = boot_id;
     }
+    m_boot_id = boot_id;
     m_highest_uptime.reset();
     // The new boot counts from its first payload, so every seq before the
     // one that arrives first was lost.
