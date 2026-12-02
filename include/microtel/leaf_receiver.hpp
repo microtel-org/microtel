@@ -106,7 +106,7 @@ struct IngestResult
     IngestStatus status = IngestStatus::Disabled;
     std::uint32_t spans_accepted = 0;  ///< entered the span processor
     std::uint32_t spans_sampled_out = 0;
-    std::uint32_t spans_dropped = 0;           ///< dropped by limits or the processor
+    std::uint32_t spans_dropped = 0;  ///< dropped by limits or the processor
     /// entered the metrics pipeline: exported by the next collection, or
     /// superseded before it by a newer payload of the same leaf and boot
     std::uint32_t metric_points_accepted = 0;
