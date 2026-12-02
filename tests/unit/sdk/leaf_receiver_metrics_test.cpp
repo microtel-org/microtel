@@ -30,11 +30,13 @@
 #include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_receiver.hpp"
+#include "wire/encoder/otlp_encoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +48,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -233,6 +236,9 @@ public:
     mtm::FakeClock wall;
     mtm::FakeSteadyClock steady;
     bool with_metrics_pipeline = true;
+    /// The metrics decoder a receiver without a metrics pipeline was not
+    /// given, kept so a test can see it was never called.
+    std::unique_ptr<mtm::MockOtlpMetricsDecoder> unused_metrics_decoder;
 
     std::unique_ptr<mts::SdkLeafReceiver> Make()
     {
@@ -240,6 +246,10 @@ public:
         trace_decoder = traces.get();
         auto metrics = std::make_unique<mtm::MockOtlpMetricsDecoder>();
         metrics_decoder = metrics.get();
+        if (!with_metrics_pipeline)
+        {
+            unused_metrics_decoder = std::move(metrics);
+        }
         return std::make_unique<mts::SdkLeafReceiver>(
             options,
             mts::LeafReceiverDeps{
@@ -252,7 +262,7 @@ public:
                 .span_limits = {},
                 .clock = &wall,
                 .steady_clock = &steady,
-                .metrics_decoder = with_metrics_pipeline ? std::move(metrics) : nullptr,
+                .metrics_decoder = std::move(metrics),
                 .metrics_sink = with_metrics_pipeline ? &metrics_sink : nullptr,
             });
     }
@@ -943,6 +953,95 @@ TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
     }
     EXPECT_GE(seen, 6);
     EXPECT_EQ(metrics_sink.offered.size(), static_cast<std::size_t>(seen));
+}
+
+// ---------------------------------------------------------------------------
+// Concurrency: one leaf's boot state, from many Ingest callers at once
+// ---------------------------------------------------------------------------
+
+/// A sink that only counts, safe from any thread. Test-local: the shared mock
+/// is single-threaded.
+class CountingSink : public mts::ILeafMetricsSink
+{
+public:
+    std::atomic<std::uint64_t> offered{0};
+
+    [[nodiscard]] bool Offer(mts::LeafMetricsBatch&& /*batch*/) noexcept override
+    {
+        offered.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+};
+
+std::vector<std::byte> EncodedLeafPayload(std::int64_t seq)
+{
+    const mti::MetricBatchHandle batch{
+        std::vector<mti::MetricRecord>{CumulativeSum({Point(seq)})},
+        std::make_shared<const mt::Resource>(Reserved({.seq = seq})),
+        mti::InstrumentationScope{.name = "leaf-lib", .version = "1"}};
+    mt::wire::OtlpEncoder encoder;
+    const auto payload = encoder.Encode(batch);
+    return {payload.Bytes().begin(), payload.Bytes().end()};
+}
+
+// Every payload of one leaf, sent by several threads at once, is decided
+// exactly once: accepted, a duplicate or late. Run under TSAN in CI.
+TEST_F(LeafReceiverMetricsTest, ConcurrentPayloadsOfOneLeafAreEachDecidedOnce)
+{
+    constexpr int kThreads = 4;
+    // Within the reorder window, so no interleaving can look like a reboot.
+    constexpr int kPerThread = static_cast<int>(mts::kLeafReorderWindow) - 4;
+    CountingSink counting;
+    const auto rx = std::make_unique<mts::SdkLeafReceiver>(
+        options,
+        mts::LeafReceiverDeps{
+            .owner = nullptr,
+            .sampler = &sampler,
+            .processor = &processor,
+            .batch_processor = nullptr,
+            .diagnostics = &sink,
+            .decoder = std::make_unique<mtm::MockOtlpTraceDecoder>(),
+            .span_limits = {},
+            .clock = &wall,
+            .steady_clock = &steady,
+            .metrics_decoder = std::make_unique<mt::wire::OtlpMetricsDecoder>(),
+            .metrics_sink = &counting,
+        });
+    std::vector<std::vector<std::byte>> payloads;
+    payloads.reserve(kPerThread);
+    for (int i = 1; i <= kPerThread; ++i)
+    {
+        payloads.push_back(EncodedLeafPayload(i));
+    }
+    mts::SdkLeafReceiver* const receiver = rx.get();
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t)
+    {
+        threads.emplace_back(
+            [receiver, &payloads]()
+            {
+                for (const auto& bytes : payloads)
+                {
+                    (void)receiver->Ingest(mt::IngestRequest{.leaf_id = kLeaf,
+                                                             .payload = bytes,
+                                                             .received_at = Ns(kArrival),
+                                                             .signal = mt::LeafSignal::Metrics});
+                }
+            });
+    }
+    for (auto& thread : threads)
+    {
+        thread.join();
+    }
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.metric_payloads_accepted + stats.payloads_duplicate + stats.payloads_stale,
+              static_cast<std::uint64_t>(kThreads * kPerThread));
+    EXPECT_EQ(counting.offered.load(), stats.metric_payloads_accepted);
+    EXPECT_LE(stats.metric_payloads_accepted, static_cast<std::uint64_t>(kPerThread))
+        << "each seq is accepted at most once";
+    EXPECT_EQ(stats.payloads_rejected, 0U);
+    EXPECT_EQ(stats.leaf_restarts, 0U);
 }
 
 }  // namespace
