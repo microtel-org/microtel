@@ -177,23 +177,30 @@ private:
     /// table or resolved; the first's was looked up by `Identify`.
     [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(const Payload& payload,
                                                               std::size_t index);
-    /// How one ResourceSpans' timestamps become Unix times (§5); updates the
-    /// boot-relative anchor, and sets @p fell_back on a sync-relative fallback.
+    /// How one ResourceSpans' or ResourceMetrics' timestamps become Unix
+    /// times (§5), given the boot-relative @p anchor the leaf table returned
+    /// (none for a previous boot's payload, corrected as concentrator-stamped);
+    /// sets @p fell_back on a sync-relative fallback.
     [[nodiscard]] TimeCorrection CorrectionFor(const Payload& payload,
                                                LeafTimeMode mode,
                                                const LeafWireInfo& info,
-                                               bool& fell_back);
+                                               std::optional<std::int64_t> anchor,
+                                               bool& fell_back) const noexcept;
+    /// A boot-relative payload's anchor sample (§5.4).
+    [[nodiscard]] AnchorSample SampleOf(const Payload& payload,
+                                        const LeafWireInfo& info) const noexcept;
     /// Limits, sampling and enqueue for every span of the payload.
     void Enqueue(Payload& payload, IngestResult& result);
-    /// A trace payload's `boot_id`s against the leaf's boot state: a new one
-    /// is a reboot (design §4.3). A payload of the previous boot is still
-    /// forwarded.
-    void ObserveTraceBoots(const Payload& payload);
+    /// ResourceSpans @p index against the leaf's boot state: a new `boot_id`
+    /// is a reboot (design §4.3), and a boot-relative one adds its anchor
+    /// sample. @return the anchor, unset when there is none to use.
+    [[nodiscard]] std::optional<std::int64_t> ObserveTraceBoot(const Payload& payload,
+                                                               std::size_t index);
     /// Sequence, time correction and hand-off of an admitted metrics payload.
     void EnqueueMetrics(Payload& payload, IngestResult& result);
     /// The leaf's boot and sequence state for a metrics payload from a leaf,
     /// counted; false when the payload is to be dropped.
-    [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootDecision& decision);
+    [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);
     /// The metrics start the payload would fix for its boot (ICP 0050
     /// Decision 2), by its time mode.
     [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const;

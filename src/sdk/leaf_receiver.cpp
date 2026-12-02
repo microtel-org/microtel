@@ -599,7 +599,8 @@ std::shared_ptr<const Resource> SdkLeafReceiver::ResourceFor(const Payload& payl
 TimeCorrection SdkLeafReceiver::CorrectionFor(const Payload& payload,
                                               LeafTimeMode mode,
                                               const LeafWireInfo& info,
-                                              bool& fell_back)
+                                              std::optional<std::int64_t> anchor,
+                                              bool& fell_back) const noexcept
 {
     // CheckWireInfo has made sure each mode's own attributes are present.
     if (mode == LeafTimeMode::Unix)
@@ -617,24 +618,28 @@ TimeCorrection SdkLeafReceiver::CorrectionFor(const Payload& payload,
         // A stale or wrong sync: corrected as concentrator-stamped (§5.3).
         fell_back = true;
     }
-    else if (mode == LeafTimeMode::BootRelative)
+    else if (mode == LeafTimeMode::BootRelative && anchor.has_value())
     {
-        const BootSample sample{
-            .boot_id = info.boot_id.value_or(0),
-            .offset = SaturatingSub(payload.received, info.encode_time.value_or(0)),
-            .at = payload.received,
-        };
-        return TimeCorrection{
-            .offset = m_table.UpdateBootAnchor(
-                payload.leaf_id, sample, SaturatingNs(m_options.boot_anchor_window), payload.now),
-            .fixed = std::nullopt};
+        // t' = t + B (§5.4). With no anchor — a delayed payload of the leaf's
+        // previous boot, which must not touch the current boot's — it is
+        // corrected as concentrator-stamped below (§4.3).
+        return TimeCorrection{.offset = *anchor, .fixed = std::nullopt};
     }
     return ConcentratorStamped(payload.received, info.encode_time);
 }
 
+AnchorSample SdkLeafReceiver::SampleOf(const Payload& payload,
+                                       const LeafWireInfo& info) const noexcept
+{
+    return AnchorSample{
+        .offset = SaturatingSub(payload.received, info.encode_time.value_or(0)),
+        .at = payload.received,
+        .window = SaturatingNs(m_options.boot_anchor_window),
+    };
+}
+
 void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
 {
-    ObserveTraceBoots(payload);
     bool fell_back = false;
     for (std::size_t i = 0; i < payload.decoded.size(); ++i)
     {
@@ -647,8 +652,8 @@ void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
                                                          std::memory_order_relaxed);
         RecordDrop(DropReason::SpanAttributeLimit, rs.dropped_span_attributes);
 
-        const TimeCorrection correction =
-            CorrectionFor(payload, payload.modes.at(i), info, fell_back);
+        const TimeCorrection correction = CorrectionFor(
+            payload, payload.modes.at(i), info, ObserveTraceBoot(payload, i), fell_back);
         EnqueueResourceSpans(ResourceFor(payload, i), correction, rs, result);
     }
     if (fell_back)
@@ -657,24 +662,32 @@ void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
     }
 }
 
-void SdkLeafReceiver::ObserveTraceBoots(const Payload& payload)
+std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& payload,
+                                                              std::size_t index)
 {
     // Trace payloads carry no seq: only a new boot_id says anything about the
-    // leaf's boot (§4.3), and one of the previous boot is forwarded as before.
-    for (const LeafWireInfo& info : payload.infos)
+    // leaf's boot (§4.3). A boot-relative one also brings an anchor sample,
+    // taken under the same lock; one of the previous boot brings none, and is
+    // forwarded as concentrator-stamped.
+    const LeafWireInfo& info = payload.infos.at(index);
+    const bool boot_relative = payload.modes.at(index) == LeafTimeMode::BootRelative;
+    const auto boot_id = NonZero(info.boot_id);
+    if (!boot_relative && !boot_id.has_value())
     {
-        if (const auto boot_id = NonZero(info.boot_id); boot_id.has_value())
-        {
-            CountBoot(m_table.ObserveBoot(payload.leaf_id,
-                                          BootObservation{.signal = LeafSignal::Traces,
-                                                          .boot_id = boot_id,
-                                                          .seq = 0,
-                                                          .encode_time = info.encode_time,
-                                                          .uptime = std::nullopt},
-                                          std::nullopt,
-                                          payload.now));
-        }
+        return std::nullopt;
     }
+    const BootUpdate update =
+        m_table.ObserveBoot(payload.leaf_id,
+                            BootObservation{.signal = LeafSignal::Traces,
+                                            .boot_id = boot_id,
+                                            .seq = 0,
+                                            .encode_time = info.encode_time,
+                                            .uptime = std::nullopt},
+                            std::nullopt,
+                            boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
+                            payload.now);
+    CountBoot(update.decision);
+    return update.anchor;
 }
 
 void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
@@ -682,8 +695,8 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     auto& rm = payload.metrics.front();
     const LeafWireInfo& info = payload.infos.front();
     const auto points = static_cast<std::uint32_t>(DecodedPoints(rm));
-    BootDecision decision;
-    if (info.declared && !SequenceMetrics(payload, decision))
+    BootUpdate boot;
+    if (info.declared && !SequenceMetrics(payload, boot))
     {
         // A duplicate, late or stale payload: its values are already, or no
         // longer, the leaf's latest (§4.3).
@@ -698,13 +711,13 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
 
     bool fell_back = false;
     const TimeCorrection correction =
-        CorrectionFor(payload, payload.modes.front(), info, fell_back);
+        CorrectionFor(payload, payload.modes.front(), info, boot.anchor, fell_back);
     if (fell_back)
     {
         m_counters.time_fallbacks.fetch_add(1, std::memory_order_relaxed);
     }
     // A leaf's start comes from the per-boot cache; a full node's is its own.
-    ApplyMetricTimes(rm, correction, info.declared ? decision.metric_start : std::nullopt);
+    ApplyMetricTimes(rm, correction, info.declared ? boot.decision.metric_start : std::nullopt);
 
     // A full node's Summary points, and its histogram points with no sum,
     // have no MetricData: dropped and counted (§4.1).
@@ -714,7 +727,7 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
         .leaf_id = payload.leaf_id,
         .full_node = !info.declared,
-        .boot_epoch = decision.epoch,
+        .boot_epoch = boot.decision.epoch,
         .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
         .resource = std::move(resource),
         .scopes = std::move(rm.scopes),
@@ -723,7 +736,7 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     (taken ? result.metric_points_accepted : result.metric_points_dropped) += points;
 }
 
-bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootDecision& decision)
+bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootUpdate& boot)
 {
     const LeafWireInfo& info = payload.infos.front();
     const LeafTimeMode mode = payload.modes.front();
@@ -738,10 +751,17 @@ bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootDecision& deci
         .encode_time = info.encode_time,
         .uptime = uptime ? info.encode_time : std::nullopt,
     };
-    decision =
-        m_table.ObserveBoot(payload.leaf_id, observation, StartCandidate(payload), payload.now);
-    CountBoot(decision);
-    switch (decision.verdict)
+    // The boot decision and, for a boot-relative payload, its anchor sample,
+    // in one acquisition of the table's lock.
+    const bool boot_relative = mode == LeafTimeMode::BootRelative;
+    boot =
+        m_table.ObserveBoot(payload.leaf_id,
+                            observation,
+                            StartCandidate(payload),
+                            boot_relative ? std::optional{SampleOf(payload, info)} : std::nullopt,
+                            payload.now);
+    CountBoot(boot.decision);
+    switch (boot.decision.verdict)
     {
         case BootVerdict::Accept:
             return true;

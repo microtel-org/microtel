@@ -70,6 +70,9 @@ void ApplyTimeCorrection(internal::SpanRecord& span, const TimeCorrection& corre
 /// @brief One boot-relative sample: `b = R - E`, taken at receive time `R`.
 struct BootSample
 {
+    /// The boot the sample belongs to: `LeafTable` passes the leaf's boot
+    /// epoch (`docs/leaf-metrics-logs-design.md` §4.3), so a reboot is seen
+    /// whether or not the leaf sends a `boot_id`.
     std::int64_t boot_id = 0;
     std::int64_t offset = 0;  ///< `b`
     std::int64_t at = 0;      ///< `R`
@@ -81,8 +84,8 @@ struct BootSample
 ///
 /// Requiring a second sample at or below the chosen value means a single low
 /// outlier — a leaf clock that glitched forward, a stale `received_at`, a
-/// concentrator clock step — cannot move `B`. A new `boot_id` discards every
-/// sample of the previous boot.
+/// concentrator clock step — cannot move `B`. A sample of another boot
+/// discards every sample of the previous one.
 ///
 /// 16 samples of two 8-byte values: 256 bytes per leaf, kept in the leaf
 /// table entry.

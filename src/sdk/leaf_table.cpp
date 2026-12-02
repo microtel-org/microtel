@@ -156,22 +156,26 @@ std::shared_ptr<const Resource> LeafTable::Insert(std::string_view id,
     return entry.resource;
 }
 
-std::int64_t LeafTable::UpdateBootAnchor(std::string_view id,
-                                         const BootSample& sample,
-                                         std::int64_t window,
-                                         TimePoint now)
+BootUpdate LeafTable::ObserveBoot(std::string_view id,
+                                  const BootObservation& observation,
+                                  std::optional<std::int64_t> start_candidate,
+                                  const std::optional<AnchorSample>& sample,
+                                  TimePoint now)
 {
     const std::scoped_lock lock{m_mu};
-    return TouchOrInsert(id, now).anchor.Update(sample, window);
-}
-
-BootDecision LeafTable::ObserveBoot(std::string_view id,
-                                    const BootObservation& observation,
-                                    std::optional<std::int64_t> start_candidate,
-                                    TimePoint now)
-{
-    const std::scoped_lock lock{m_mu};
-    return TouchOrInsert(id, now).boot.Observe(observation, start_candidate);
+    Entry& entry = TouchOrInsert(id, now);
+    BootUpdate update{.decision = entry.boot.Observe(observation, start_candidate),
+                      .anchor = std::nullopt};
+    if (sample.has_value() && update.decision.verdict == BootVerdict::Accept)
+    {
+        // Keyed on the epoch, so a reboot starts a fresh anchor (§5.4).
+        update.anchor = entry.anchor.Update(
+            BootSample{.boot_id = static_cast<std::int64_t>(update.decision.epoch),
+                       .offset = sample->offset,
+                       .at = sample->at},
+            sample->window);
+    }
+    return update;
 }
 
 std::uint64_t LeafTable::Size() const noexcept

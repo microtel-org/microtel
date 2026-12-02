@@ -32,6 +32,7 @@
 #include "sdk/leaf_receiver.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
+#include "wire/encoder/otlp_trace_decoder.hpp"
 
 #include <gtest/gtest.h>
 
@@ -887,13 +888,14 @@ TEST_F(LeafReceiverMetricsTest, APreviousBootPayloadIsStaleAndMovesNothing)
 }
 
 /// A boot-relative trace payload of one span from boot @p boot_id.
-std::vector<mti::DecodedResourceSpans> TracePayload(std::int64_t boot_id)
+std::vector<mti::DecodedResourceSpans> TracePayload(std::int64_t boot_id,
+                                                    std::int64_t encoded = kEncode)
 {
     mti::DecodedResourceSpans rs;
     rs.resource = {{.key = "microtel.leaf.proto", .value = std::int64_t{1}},
                    {.key = "microtel.leaf.time_mode",
                     .value = static_cast<std::int64_t>(mt::LeafTimeMode::BootRelative)},
-                   {.key = "microtel.leaf.encode_time", .value = kEncode},
+                   {.key = "microtel.leaf.encode_time", .value = encoded},
                    {.key = "microtel.leaf.boot_id", .value = boot_id}};
     mti::SpanRecord span;
     mt::TraceId::Bytes t{};
@@ -902,18 +904,18 @@ std::vector<mti::DecodedResourceSpans> TracePayload(std::int64_t boot_id)
     s.fill(2);
     span.context = mt::SpanContext{.trace_id = mt::TraceId{t}, .span_id = mt::SpanId{s}};
     span.start_time = Ns(kAttach);
-    span.end_time = Ns(kEncode);
+    span.end_time = Ns(encoded);
     rs.scopes.push_back(mti::DecodedScopeSpans{.scope = {}, .spans = {span}});
     std::vector<mti::DecodedResourceSpans> v;
     v.push_back(std::move(rs));
     return v;
 }
 
-mt::IngestRequest TraceRequest()
+mt::IngestRequest TraceRequest(std::int64_t received = kArrival)
 {
     return mt::IngestRequest{.leaf_id = kLeaf,
                              .payload = std::span<const std::byte>{kOneByte},
-                             .received_at = Ns(kArrival)};
+                             .received_at = Ns(received)};
 }
 
 TEST_F(LeafReceiverMetricsTest, ATracePayloadWithANewBootIdIsARebootForMetricsToo)
@@ -1115,6 +1117,187 @@ TEST_F(LeafReceiverMetricsTest, ConcurrentPayloadsOfOneLeafAreEachDecidedOnce)
         << "each seq is accepted at most once";
     EXPECT_EQ(stats.payloads_rejected, 0U);
     EXPECT_EQ(stats.leaf_restarts, 0U);
+}
+
+// ---------------------------------------------------------------------------
+// Boot-relative leaves: the anchor follows the boot epoch (§4.3, §5.4)
+// ---------------------------------------------------------------------------
+
+/// A boot-relative metrics header encoded at @p encoded, from boot
+/// @p boot_id (none when 0).
+Header BootRelative(std::int64_t seq, std::int64_t encoded, std::int64_t boot_id = 0)
+{
+    return Header{.seq = seq,
+                  .mode = mt::LeafTimeMode::BootRelative,
+                  .encode_time = encoded,
+                  .boot_id = boot_id == 0 ? std::nullopt : std::optional<std::int64_t>{boot_id}};
+}
+
+/// After a reboot the old boot's anchor samples are gone at once: the new
+/// boot's first payload is corrected by its own sample, and its start is the
+/// arrival less the time since attach, not pulled up to its time.
+void ExpectRebootReanchors(LeafReceiverMetricsTest& t, std::int64_t old_boot, std::int64_t new_boot)
+{
+    auto rx = t.Make();
+    constexpr std::int64_t kLongUp = 5000 * kSecond;
+    // The old boot, long up: anchor R - E = kArrival - kLongUp.
+    (void)t.Send(*rx, LeafPayload(BootRelative(1, kLongUp, old_boot)), kArrival);
+    (void)t.Send(
+        *rx, LeafPayload(BootRelative(2, kLongUp + kSecond, old_boot)), kArrival + kSecond);
+    // The new boot, encoded one minute after its attach.
+    constexpr std::int64_t kReceived = kArrival + (10 * kSecond);
+    const auto r = t.Send(*rx, LeafPayload(BootRelative(1, kEncode, new_boot)), kReceived);
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(rx->Stats().leaf_restarts, 1U);
+    EXPECT_EQ(t.LastTime(), kReceived) << "t' = E + (R - E) from the new boot's own sample";
+    EXPECT_EQ(t.LastStart(), kReceived - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, ABootRelativeRebootWithoutABootIdReanchorsAtOnce)
+{
+    ExpectRebootReanchors(*this, 0, 0);
+}
+
+TEST_F(LeafReceiverMetricsTest, ABootRelativeRebootWithANewBootIdReanchorsAtOnce)
+{
+    ExpectRebootReanchors(*this, 7, 8);
+}
+
+// A delayed trace of the previous boot is forwarded, corrected as
+// concentrator-stamped, and leaves the current boot's anchor, restarts and
+// start as they were.
+TEST_F(LeafReceiverMetricsTest, ADelayedBootRelativeTraceOfThePreviousBootTouchesNoAnchor)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload(BootRelative(1, kEncode, 7)), kArrival);
+    // Boot 8: two samples with offset B = kArrival - kEncode.
+    (void)Send(*rx, LeafPayload(BootRelative(1, kEncode, 8)), kArrival);
+    (void)Send(*rx, LeafPayload(BootRelative(2, kEncode + kSecond, 8)), kArrival + kSecond);
+    const std::int64_t start = LastStart();
+
+    trace_decoder->result_to_return = TracePayload(7, 3 * kEncode);
+    constexpr std::int64_t kTraceReceived = kArrival + (5 * kSecond);
+    const auto trace = rx->Ingest(TraceRequest(kTraceReceived));
+    EXPECT_EQ(trace.status, mt::IngestStatus::Accepted);
+    ASSERT_EQ(processor.received_spans.size(), 1U);
+    EXPECT_EQ(NsOf(processor.received_spans[0].end_time), kTraceReceived)
+        << "concentrator-stamped: t' = t + (R - E)";
+
+    // A boot-8 payload with 50 s more latency: the anchor is still the
+    // second-smallest of boot 8's samples, B, not this payload's own offset.
+    constexpr std::int64_t kLate = 50 * kSecond;
+    (void)Send(*rx,
+               LeafPayload(BootRelative(3, kEncode + (2 * kSecond), 8)),
+               kArrival + (2 * kSecond) + kLate);
+    EXPECT_EQ(LastTime(), kArrival + (2 * kSecond)) << "t' = E + B";
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.leaf_restarts, 1U);
+    EXPECT_EQ(LastStart(), start);
+}
+
+// Boot-relative metrics and traces of one leaf from several threads at once,
+// across a reboot a trace announces: each boot decision and its anchor sample
+// are taken under one lock, so every accepted batch still has start <= time.
+// Run under TSAN in CI.
+class OrderCheckingSink : public mts::ILeafMetricsSink
+{
+public:
+    std::atomic<std::uint64_t> offered{0};
+    std::atomic<bool> out_of_order{false};
+
+    [[nodiscard]] bool Offer(mts::LeafMetricsBatch&& batch) noexcept override
+    {
+        const mts::LeafMetricsBatch taken = std::move(batch);
+        const auto& p = FirstNumberPoint(taken);
+        if (p.start_time > p.time)
+        {
+            out_of_order.store(true, std::memory_order_relaxed);
+        }
+        offered.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+};
+
+std::vector<std::byte> EncodedBootRelative(std::int64_t seq, std::int64_t boot_id)
+{
+    const std::int64_t encoded = kEncode + (seq * kSecond);
+    const mti::MetricBatchHandle batch{
+        std::vector<mti::MetricRecord>{
+            CumulativeSum({Point(seq, encoded - (kEncode - kAttach), encoded)})},
+        std::make_shared<const mt::Resource>(Reserved(BootRelative(seq, encoded, boot_id))),
+        mti::InstrumentationScope{.name = "leaf-lib", .version = "1"}};
+    mt::wire::OtlpEncoder encoder;
+    const auto payload = encoder.Encode(batch);
+    return {payload.Bytes().begin(), payload.Bytes().end()};
+}
+
+std::vector<std::byte> EncodedBootRelativeTrace(std::int64_t boot_id)
+{
+    auto spans = TracePayload(boot_id).front().scopes.front().spans;
+    const mti::BatchHandle batch{
+        std::move(spans),
+        std::make_shared<const mt::Resource>(TracePayload(boot_id).front().resource),
+        mti::InstrumentationScope{.name = "leaf-lib", .version = "1"}};
+    mt::wire::OtlpEncoder encoder;
+    const auto payload = encoder.Encode(batch);
+    return {payload.Bytes().begin(), payload.Bytes().end()};
+}
+
+void SendSignal(mts::SdkLeafReceiver* receiver,
+                const std::vector<std::vector<std::byte>>& payloads,
+                mt::LeafSignal signal)
+{
+    std::int64_t received = kArrival;
+    for (const auto& bytes : payloads)
+    {
+        received += kSecond;
+        (void)receiver->Ingest(mt::IngestRequest{
+            .leaf_id = kLeaf, .payload = bytes, .received_at = Ns(received), .signal = signal});
+    }
+}
+
+TEST_F(LeafReceiverMetricsTest, ConcurrentBootRelativePayloadsAcrossARebootKeepStartBeforeTime)
+{
+    constexpr int kPerBoot = 30;
+    OrderCheckingSink checking;
+    const auto rx = std::make_unique<mts::SdkLeafReceiver>(
+        options,
+        mts::LeafReceiverDeps{
+            .owner = nullptr,
+            .sampler = &sampler,
+            .processor = &processor,
+            .batch_processor = nullptr,
+            .diagnostics = &sink,
+            .decoder = std::make_unique<mt::wire::OtlpTraceDecoder>(),
+            .span_limits = {},
+            .clock = &wall,
+            .steady_clock = &steady,
+            .metrics_decoder = std::make_unique<mt::wire::OtlpMetricsDecoder>(),
+            .metrics_sink = &checking,
+        });
+    std::vector<std::vector<std::byte>> boot7;
+    std::vector<std::vector<std::byte>> boot8;
+    for (int i = 1; i <= kPerBoot; ++i)
+    {
+        boot7.push_back(EncodedBootRelative(i, 7));
+        boot8.push_back(EncodedBootRelative(i, 8));
+    }
+    const std::vector<std::vector<std::byte>> traces{
+        EncodedBootRelativeTrace(7), EncodedBootRelativeTrace(8), EncodedBootRelativeTrace(7)};
+    std::vector<std::thread> threads;
+    threads.emplace_back(SendSignal, rx.get(), std::cref(boot7), mt::LeafSignal::Metrics);
+    threads.emplace_back(SendSignal, rx.get(), std::cref(boot8), mt::LeafSignal::Metrics);
+    threads.emplace_back(SendSignal, rx.get(), std::cref(traces), mt::LeafSignal::Traces);
+    for (auto& thread : threads)
+    {
+        thread.join();
+    }
+    const auto stats = rx->Stats();
+    EXPECT_FALSE(checking.out_of_order.load());
+    EXPECT_EQ(checking.offered.load(), stats.metric_payloads_accepted);
+    EXPECT_EQ(stats.metric_payloads_accepted + stats.payloads_duplicate + stats.payloads_stale,
+              static_cast<std::uint64_t>(2 * kPerBoot));
+    EXPECT_EQ(stats.payloads_rejected, 0U);
 }
 
 }  // namespace

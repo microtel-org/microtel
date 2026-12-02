@@ -60,6 +60,23 @@ struct LeafSettings
     std::vector<KeyValue> resource;
 };
 
+/// @brief A boot-relative payload's sample for its leaf's anchor (§5.4).
+struct AnchorSample
+{
+    std::int64_t offset = 0;  ///< `b = R - E`
+    std::int64_t at = 0;      ///< `R`
+    std::int64_t window = 0;  ///< `boot_anchor_window`, in nanoseconds
+};
+
+/// @brief What `LeafTable::ObserveBoot` decided about one payload.
+struct BootUpdate
+{
+    BootDecision decision;
+    /// The anchor `B` after the payload's sample, when it brought one and was
+    /// taken; unset for a stale or dropped payload, which touches no anchor.
+    std::optional<std::int64_t> anchor;
+};
+
 /// @brief What `LeafTable::Lookup` found for one leaf.
 struct LeafHit
 {
@@ -149,25 +166,26 @@ public:
                                                          std::shared_ptr<const Resource> resource,
                                                          TimePoint now = {});
 
-    /// @brief Add a boot-relative sample to @p id's anchor and return the
-    ///        anchor `B` (§5.4), inserting an entry if there is none (the leaf
-    ///        was evicted after its settings were read).
-    /// @throws std::bad_alloc if the entry cannot be allocated.
-    [[nodiscard]] std::int64_t UpdateBootAnchor(std::string_view id,
-                                                const BootSample& sample,
-                                                std::int64_t window,
-                                                TimePoint now);
-
     /// @brief Decide what one payload is against @p id's boot and sequence
-    ///        state (`docs/leaf-metrics-logs-design.md` §4.3), and update it,
-    ///        inserting an entry if there is none.
+    ///        state (`docs/leaf-metrics-logs-design.md` §4.3), update it, and
+    ///        add the payload's boot-relative @p sample to the anchor (§5.4),
+    ///        inserting an entry if there is none (the leaf was evicted after
+    ///        its settings were read).
+    ///
+    /// One acquisition of the lock, so no payload's sample can land in an
+    /// epoch other than the one it was decided in. The anchor is keyed on the
+    /// boot epoch: a reboot discards the previous boot's samples whether or
+    /// not the leaf sends a `boot_id`. A payload that is not accepted — a
+    /// previous boot's, a duplicate, a late one — adds no sample.
+    ///
     /// @param start_candidate the metrics start the payload sets if it is the
     ///        first accepted of its boot epoch to offer one.
     /// @throws std::bad_alloc if the entry cannot be allocated.
-    [[nodiscard]] BootDecision ObserveBoot(std::string_view id,
-                                           const BootObservation& observation,
-                                           std::optional<std::int64_t> start_candidate,
-                                           TimePoint now);
+    [[nodiscard]] BootUpdate ObserveBoot(std::string_view id,
+                                         const BootObservation& observation,
+                                         std::optional<std::int64_t> start_candidate,
+                                         const std::optional<AnchorSample>& sample,
+                                         TimePoint now);
 
     /// @brief How many leaves the table holds now.
     [[nodiscard]] std::uint64_t Size() const noexcept;
