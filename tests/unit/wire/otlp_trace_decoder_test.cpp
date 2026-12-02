@@ -580,6 +580,33 @@ TEST(OtlpTraceDecoderTest, KvlistNestedMixedAndEmptyValuesAreDroppedAndCounted)
     EXPECT_EQ(rs.dropped_resource_attributes, 1U);
 }
 
+// A string element and a bytes element are two different types, whichever
+// comes first: bytes become hex strings only as a scalar, never in an array.
+TEST(OtlpTraceDecoderTest, AnArrayMixingStringsAndBytesIsDroppedEitherWayRound)
+{
+    const auto bytes = Build(
+        [](UpbSpan* span, UpbResource*, upb_Arena* arena)
+        {
+            auto* const string_first = opentelemetry_proto_common_v1_AnyValue_mutable_array_value(
+                AddSpanAttr(span, "string_first", arena), arena);
+            opentelemetry_proto_common_v1_AnyValue_set_string_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(string_first, arena), Sv("a"));
+            opentelemetry_proto_common_v1_AnyValue_set_bytes_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(string_first, arena), Sv("b"));
+            auto* const bytes_first = opentelemetry_proto_common_v1_AnyValue_mutable_array_value(
+                AddSpanAttr(span, "bytes_first", arena), arena);
+            opentelemetry_proto_common_v1_AnyValue_set_bytes_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(bytes_first, arena), Sv("b"));
+            opentelemetry_proto_common_v1_AnyValue_set_string_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(bytes_first, arena), Sv("a"));
+        });
+    const mtw::OtlpTraceDecoder decoder;
+    const auto r = decoder.Decode(bytes, kGenerous);
+    ASSERT_TRUE(r.has_value());
+    EXPECT_TRUE(r->at(0).scopes.at(0).spans.at(0).attributes.empty());
+    EXPECT_EQ(r->at(0).dropped_span_attributes, 2U);
+}
+
 TEST(OtlpTraceDecoderTest, EmptyArrayIsAnEmptyStringArray)
 {
     const auto bytes = Build(

@@ -476,6 +476,27 @@ TEST(OtlpMetricsDecoderTest, AnUnrepresentablePointAttributeIsMalformed)
     EXPECT_EQ(FailureOf(bytes), mti::DecodeFailure::Malformed);
 }
 
+TEST(OtlpMetricsDecoderTest, APointAttributeMixingStringsAndBytesIsMalformed)
+{
+    const auto bytes = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const p = AddSumPoint(
+                metric, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_CUMULATIVE, arena);
+            opentelemetry_proto_metrics_v1_NumberDataPoint_set_as_int(p, 1);
+            auto* const kv =
+                opentelemetry_proto_metrics_v1_NumberDataPoint_add_attributes(p, arena);
+            opentelemetry_proto_common_v1_KeyValue_set_key(kv, View("k"));
+            auto* const arr = opentelemetry_proto_common_v1_AnyValue_mutable_array_value(
+                opentelemetry_proto_common_v1_KeyValue_mutable_value(kv, arena), arena);
+            opentelemetry_proto_common_v1_AnyValue_set_string_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(arr, arena), View("a"));
+            opentelemetry_proto_common_v1_AnyValue_set_bytes_value(
+                opentelemetry_proto_common_v1_ArrayValue_add_values(arr, arena), View("b"));
+        });
+    EXPECT_EQ(FailureOf(bytes), mti::DecodeFailure::Malformed);
+}
+
 TEST(OtlpMetricsDecoderTest, AnUnrepresentableResourceAttributeIsDroppedAndCounted)
 {
     const auto bytes = Build(

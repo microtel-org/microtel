@@ -64,13 +64,20 @@ std::optional<AttributeValue> ConvertScalar(const UpbAnyValue* v)
 }
 
 /// Collect a homogeneous array of @p T; nullopt if any element is another kind.
+/// Kinds are compared on the wire, so a bytes element (a hex string as a
+/// scalar) never joins a string array, whichever comes first.
 template <typename T>
 std::optional<AttributeValue> CollectArray(const UpbAnyValue* const* values, std::size_t n)
 {
+    const auto kind = opentelemetry_proto_common_v1_AnyValue_value_case(values[0]);
     std::vector<T> out;
     out.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
     {
+        if (opentelemetry_proto_common_v1_AnyValue_value_case(values[i]) != kind)
+        {
+            return std::nullopt;
+        }
         auto scalar = ConvertScalar(values[i]);
         auto* const typed = scalar.has_value() ? std::get_if<T>(&*scalar) : nullptr;
         if (typed == nullptr)
