@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -740,7 +741,9 @@ TEST_F(LeafReceiverMetricsTest, SyncRelativeStartsAtTheEncodeTimeMinusTimeSinceA
         auto payload =
             Metrics(Reserved(h),
                     {CumulativeSum({Point(i, kUnixEncode - (kEncode - kAttach), *h.encode_time)})});
-        (void)Send(*rx, std::move(payload), kArrival + (std::int64_t{i} * kSecond) + (i * 1000));
+        (void)Send(*rx,
+                   std::move(payload),
+                   kArrival + (std::int64_t{i} * kSecond) + (std::int64_t{i} * 1000));
         starts.push_back(LastStart());
     }
     ExpectAllEqual(starts, kUnixEncode - (kEncode - kAttach));
@@ -1010,10 +1013,11 @@ class CountingSink : public mts::ILeafMetricsSink
 public:
     std::atomic<std::uint64_t> offered{0};
 
-    [[nodiscard]] bool Offer(mts::LeafMetricsBatch&& /*batch*/) noexcept override
+    [[nodiscard]] bool Offer(mts::LeafMetricsBatch&& batch) noexcept override
     {
+        const mts::LeafMetricsBatch taken = std::move(batch);
         offered.fetch_add(1, std::memory_order_relaxed);
-        return true;
+        return taken.points > 0;
     }
 };
 
@@ -1026,6 +1030,17 @@ std::vector<std::byte> EncodedLeafPayload(std::int64_t seq)
     mt::wire::OtlpEncoder encoder;
     const auto payload = encoder.Encode(batch);
     return {payload.Bytes().begin(), payload.Bytes().end()};
+}
+
+void SendAll(mts::SdkLeafReceiver* receiver, const std::vector<std::vector<std::byte>>& payloads)
+{
+    for (const auto& bytes : payloads)
+    {
+        (void)receiver->Ingest(mt::IngestRequest{.leaf_id = kLeaf,
+                                                 .payload = bytes,
+                                                 .received_at = Ns(kArrival),
+                                                 .signal = mt::LeafSignal::Metrics});
+    }
 }
 
 // Every payload of one leaf, sent by several threads at once, is decided
@@ -1057,22 +1072,11 @@ TEST_F(LeafReceiverMetricsTest, ConcurrentPayloadsOfOneLeafAreEachDecidedOnce)
     {
         payloads.push_back(EncodedLeafPayload(i));
     }
-    mts::SdkLeafReceiver* const receiver = rx.get();
     std::vector<std::thread> threads;
     threads.reserve(kThreads);
     for (int t = 0; t < kThreads; ++t)
     {
-        threads.emplace_back(
-            [receiver, &payloads]()
-            {
-                for (const auto& bytes : payloads)
-                {
-                    (void)receiver->Ingest(mt::IngestRequest{.leaf_id = kLeaf,
-                                                             .payload = bytes,
-                                                             .received_at = Ns(kArrival),
-                                                             .signal = mt::LeafSignal::Metrics});
-                }
-            });
+        threads.emplace_back(SendAll, rx.get(), std::cref(payloads));
     }
     for (auto& thread : threads)
     {

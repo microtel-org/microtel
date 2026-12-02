@@ -66,11 +66,13 @@
 #include "fakes/fake_span_processor.hpp"
 #include "mocks/mock_leaf_metrics_sink.hpp"
 #include "mocks/mock_sampler.hpp"
+#include "sdk/leaf_metrics.hpp"
 #include "sdk/leaf_receiver.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -84,8 +86,6 @@
 #include <utility>
 #include <variant>
 #include <vector>
-
-#include <fuzzer/FuzzedDataProvider.h>
 
 namespace mt = microtel;
 namespace mti = microtel::internal;
@@ -151,16 +151,49 @@ mt::LeafReceiverOptions OptionsFor(unsigned selector)
 
 mt::LeafSignal SignalFor(unsigned envelope)
 {
-    switch (envelope & kSignalMask)
-    {
-        case 0:
-            return mt::LeafSignal::Traces;
-        case 2:
-            return mt::LeafSignal::Logs;
-        default:
-            return mt::LeafSignal::Metrics;
-    }
+    constexpr std::array<mt::LeafSignal, 4> kSignals{mt::LeafSignal::Traces,
+                                                     mt::LeafSignal::Metrics,
+                                                     mt::LeafSignal::Logs,
+                                                     mt::LeafSignal::Metrics};
+    return kSignals.at(envelope & kSignalMask);
 }
+
+/// Reads the structured part of an input a byte at a time; past its end every
+/// read is 0, so any input describes some request.
+class ByteReader
+{
+public:
+    explicit ByteReader(std::span<const std::uint8_t> bytes) noexcept : m_bytes(bytes) {}
+
+    [[nodiscard]] bool Bool() noexcept
+    {
+        return (Next() & 1U) != 0;
+    }
+
+    /// A value in `[lo, hi]`, from eight bytes.
+    template <typename T>
+    [[nodiscard]] T InRange(T lo, T hi) noexcept
+    {
+        constexpr int kBytes = 8;
+        constexpr unsigned kByteBits = 8;
+        std::uint64_t raw = 0;
+        for (int i = 0; i < kBytes; ++i)
+        {
+            raw = (raw << kByteBits) | Next();
+        }
+        const auto span = static_cast<std::uint64_t>(hi) - static_cast<std::uint64_t>(lo) + 1;
+        return static_cast<T>(static_cast<std::uint64_t>(lo) + (span == 0 ? raw : raw % span));
+    }
+
+private:
+    [[nodiscard]] std::uint8_t Next() noexcept
+    {
+        return m_pos < m_bytes.size() ? m_bytes[m_pos++] : 0;
+    }
+
+    std::span<const std::uint8_t> m_bytes;
+    std::size_t m_pos = 0;
+};
 
 // ---------------------------------------------------------------------------
 // Structured requests
@@ -178,13 +211,13 @@ struct Built
     std::optional<std::int64_t> declared_signal;
 };
 
-std::optional<std::int64_t> MaybeInt(FuzzedDataProvider& fdp, std::int64_t lo, std::int64_t hi)
+std::optional<std::int64_t> MaybeInt(ByteReader& fdp, std::int64_t lo, std::int64_t hi)
 {
-    if (!fdp.ConsumeBool())
+    if (!fdp.Bool())
     {
         return std::nullopt;
     }
-    return fdp.ConsumeIntegralInRange<std::int64_t>(lo, hi);
+    return fdp.InRange<std::int64_t>(lo, hi);
 }
 
 void Put(std::vector<mt::KeyValue>& attrs, std::string_view key, std::optional<std::int64_t> v)
@@ -197,10 +230,10 @@ void Put(std::vector<mt::KeyValue>& attrs, std::string_view key, std::optional<s
 
 /// A Resource with a leaf header whose every key is chosen on its own, or
 /// with none at all (a full node's).
-std::vector<mt::KeyValue> FuzzedResource(FuzzedDataProvider& fdp, Built& built)
+std::vector<mt::KeyValue> FuzzedResource(ByteReader& fdp, Built& built)
 {
     std::vector<mt::KeyValue> attrs{{.key = "service.name", .value = std::string{"fuzz"}}};
-    if (!fdp.ConsumeBool())
+    if (!fdp.Bool())
     {
         return attrs;
     }
@@ -217,20 +250,20 @@ std::vector<mt::KeyValue> FuzzedResource(FuzzedDataProvider& fdp, Built& built)
     return attrs;
 }
 
-std::chrono::system_clock::time_point FuzzedTime(FuzzedDataProvider& fdp)
+std::chrono::system_clock::time_point FuzzedTime(ByteReader& fdp)
 {
     constexpr std::int64_t kMaxNs = 2'000'000'000'000;
     return std::chrono::system_clock::time_point{
-        std::chrono::nanoseconds{fdp.ConsumeIntegralInRange<std::int64_t>(0, kMaxNs)}};
+        std::chrono::nanoseconds{fdp.InRange<std::int64_t>(0, kMaxNs)}};
 }
 
-mti::AggregationTemporality FuzzedTemporality(FuzzedDataProvider& fdp)
+mti::AggregationTemporality FuzzedTemporality(ByteReader& fdp)
 {
-    return fdp.ConsumeBool() ? mti::AggregationTemporality::Cumulative
-                             : mti::AggregationTemporality::Delta;
+    return fdp.Bool() ? mti::AggregationTemporality::Cumulative
+                      : mti::AggregationTemporality::Delta;
 }
 
-mti::MetricData FuzzedData(FuzzedDataProvider& fdp, std::size_t points)
+mti::MetricData FuzzedData(ByteReader& fdp, std::size_t points)
 {
     const auto start = FuzzedTime(fdp);
     const auto time = FuzzedTime(fdp);
@@ -239,11 +272,11 @@ mti::MetricData FuzzedData(FuzzedDataProvider& fdp, std::size_t points)
                                   .time = time,
                                   .value = std::int64_t{1},
                                   .exemplars = {}};
-    switch (fdp.ConsumeIntegralInRange<int>(0, 3))
+    switch (fdp.InRange<int>(0, 3))
     {
         case 0:
             return mti::SumData{.temporality = FuzzedTemporality(fdp),
-                                .is_monotonic = fdp.ConsumeBool(),
+                                .is_monotonic = fdp.Bool(),
                                 .points = std::vector<mti::NumberPoint>(points, number)};
         case 1:
             return mti::GaugeData{.points = std::vector<mti::NumberPoint>(points, number)};
@@ -252,8 +285,8 @@ mti::MetricData FuzzedData(FuzzedDataProvider& fdp, std::size_t points)
             mti::HistogramPoint h;
             h.start_time = start;
             h.time = time;
-            h.explicit_bounds.assign(fdp.ConsumeIntegralInRange<std::size_t>(0, kMaxBounds), 1.0);
-            h.bucket_counts.assign(fdp.ConsumeIntegralInRange<std::size_t>(0, kMaxBounds + 1), 0);
+            h.explicit_bounds.assign(fdp.InRange<std::size_t>(0, kMaxBounds), 1.0);
+            h.bucket_counts.assign(fdp.InRange<std::size_t>(0, kMaxBounds + 1), 0);
             return mti::HistogramData{.temporality = FuzzedTemporality(fdp),
                                       .points = std::vector<mti::HistogramPoint>(points, h)};
         }
@@ -274,15 +307,15 @@ std::vector<std::byte> ToBytes(const mti::EncodedPayload& p)
     return {p.Bytes().begin(), p.Bytes().end()};
 }
 
-Built BuildMetrics(FuzzedDataProvider& fdp,
-                   std::shared_ptr<const mt::Resource> resource,
+Built BuildMetrics(ByteReader& fdp,
+                   const std::shared_ptr<const mt::Resource>& resource,
                    Built built)
 {
     std::vector<mti::MetricRecord> metrics;
-    const auto n = fdp.ConsumeIntegralInRange<std::size_t>(0, kMetricNames.size());
+    const auto n = fdp.InRange<std::size_t>(0, kMetricNames.size());
     for (std::size_t i = 0; i < n; ++i)
     {
-        const auto points = fdp.ConsumeIntegralInRange<std::size_t>(0, kMaxItems);
+        const auto points = fdp.InRange<std::size_t>(0, kMaxItems);
         built.items += points;
         metrics.push_back(mti::MetricRecord{.name = std::string{kMetricNames.at(i)},
                                             .description = "",
@@ -291,17 +324,15 @@ Built BuildMetrics(FuzzedDataProvider& fdp,
     }
     mtw::OtlpEncoder encoder;
     built.bytes = ToBytes(encoder.Encode(mti::MetricBatchHandle{
-        std::move(metrics), std::move(resource), mti::InstrumentationScope{.name = "leaf"}}));
+        std::move(metrics), resource, mti::InstrumentationScope{.name = "leaf"}}));
     built.metrics_request = true;
     return built;
 }
 
-Built BuildTraces(FuzzedDataProvider& fdp,
-                  std::shared_ptr<const mt::Resource> resource,
-                  Built built)
+Built BuildTraces(ByteReader& fdp, const std::shared_ptr<const mt::Resource>& resource, Built built)
 {
     std::vector<mti::SpanRecord> spans;
-    built.items = fdp.ConsumeIntegralInRange<std::size_t>(0, kMaxItems);
+    built.items = fdp.InRange<std::size_t>(0, kMaxItems);
     for (std::size_t i = 0; i < built.items; ++i)
     {
         mti::SpanRecord span;
@@ -316,19 +347,19 @@ Built BuildTraces(FuzzedDataProvider& fdp,
         spans.push_back(std::move(span));
     }
     mtw::OtlpEncoder encoder;
-    built.bytes = ToBytes(encoder.Encode(mti::BatchHandle{
-        std::move(spans), std::move(resource), mti::InstrumentationScope{.name = "leaf"}}));
+    built.bytes = ToBytes(encoder.Encode(
+        mti::BatchHandle{std::move(spans), resource, mti::InstrumentationScope{.name = "leaf"}}));
     return built;
 }
 
 Built BuildRequest(std::span<const std::uint8_t> input)
 {
-    FuzzedDataProvider fdp{input.data(), input.size()};
+    ByteReader fdp{input};
     Built built;
-    const bool metrics = fdp.ConsumeBool();
-    auto resource = std::make_shared<const mt::Resource>(FuzzedResource(fdp, built));
-    return metrics ? BuildMetrics(fdp, std::move(resource), std::move(built))
-                   : BuildTraces(fdp, std::move(resource), std::move(built));
+    const bool metrics = fdp.Bool();
+    const auto resource = std::make_shared<const mt::Resource>(FuzzedResource(fdp, built));
+    return metrics ? BuildMetrics(fdp, resource, std::move(built))
+                   : BuildTraces(fdp, resource, std::move(built));
 }
 
 // ---------------------------------------------------------------------------
@@ -368,16 +399,22 @@ std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
     std::uint64_t n = 0;
     for (const auto& rm : *decoded)
     {
-        n += rm.summary_points;
-        for (const auto& scope : rm.scopes)
-        {
-            for (const auto& m : scope.metrics)
-            {
-                std::visit([&n](const auto& data) { n += data.points.size(); }, m.data);
-            }
-        }
+        n += rm.summary_points + mts::DecodedPoints(rm);
     }
     return n;
+}
+
+void CheckPoints(const mti::MetricRecord& m)
+{
+    std::visit(
+        [](const auto& data)
+        {
+            for (const auto& p : data.points)
+            {
+                Require(p.start_time <= p.time);
+            }
+        },
+        m.data);
 }
 
 void CheckBatch(const mts::LeafMetricsBatch& batch)
@@ -389,18 +426,7 @@ void CheckBatch(const mts::LeafMetricsBatch& batch)
     }
     for (const auto& scope : batch.scopes)
     {
-        for (const auto& m : scope.metrics)
-        {
-            std::visit(
-                [](const auto& data)
-                {
-                    for (const auto& p : data.points)
-                    {
-                        Require(p.start_time <= p.time);
-                    }
-                },
-                m.data);
-        }
+        std::ranges::for_each(scope.metrics, CheckPoints);
     }
 }
 
@@ -452,60 +478,53 @@ void CheckEnvelope(mt::LeafSignal signal, const std::optional<Built>& built, boo
     }
 }
 
-}  // namespace
-
-extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
+/// What the receiver borrows, and what the checks read after the call.
+struct Rig
 {
-    constexpr std::size_t kHeader = 2;
-    if (size < kHeader)
-    {
-        return 0;
-    }
-    const unsigned selector = data[0];
-    const unsigned envelope = data[1];
-    const mt::LeafSignal signal = SignalFor(envelope);
-    const std::span<const std::uint8_t> rest{data + kHeader, size - kHeader};
-
-    std::optional<Built> built;
-    std::span<const std::byte> payload;
-    if ((envelope & kStructuredBit) != 0)
-    {
-        built = BuildRequest(rest);
-        payload = built->bytes;
-    }
-    else
-    {
-        // libFuzzer hands over bytes as uint8_t; the receiver takes std::byte.
-        payload = std::as_bytes(rest);
-    }
-
-    mtw::OtlpTraceDecoder::ArenaStats trace_arena;
-    mtw::OtlpMetricsDecoder::ArenaStats metrics_arena;
+    mtw::DecodeArenaStats trace_arena;
+    mtw::DecodeArenaStats metrics_arena;
     mtm::FakeSpanProcessor processor;
     mtm::FakeDiagnosticsSink diagnostics;
     mtm::MockSampler sampler;
     mtm::MockLeafMetricsSink metrics_sink;
-    mts::SdkLeafReceiver receiver{
+};
+
+std::unique_ptr<mts::SdkLeafReceiver> MakeReceiver(unsigned selector, Rig& rig)
+{
+    return std::make_unique<mts::SdkLeafReceiver>(
         OptionsFor(selector),
         mts::LeafReceiverDeps{
             .owner = nullptr,
-            .sampler = &sampler,
-            .processor = &processor,
+            .sampler = &rig.sampler,
+            .processor = &rig.processor,
             .batch_processor = nullptr,
-            .diagnostics = &diagnostics,
-            .decoder = std::make_unique<mtw::OtlpTraceDecoder>(&trace_arena),
+            .diagnostics = &rig.diagnostics,
+            .decoder = std::make_unique<mtw::OtlpTraceDecoder>(&rig.trace_arena),
             .span_limits = {},
             .clock = nullptr,
             .steady_clock = nullptr,
-            .metrics_decoder = std::make_unique<mtw::OtlpMetricsDecoder>(&metrics_arena),
-            .metrics_sink = &metrics_sink,
-        }};
+            .metrics_decoder = std::make_unique<mtw::OtlpMetricsDecoder>(&rig.metrics_arena),
+            .metrics_sink = &rig.metrics_sink,
+        });
+}
 
-    const auto r = receiver.Ingest(mt::IngestRequest{.leaf_id = kLeafIds.at(selector & kLeafIdMask),
-                                                     .payload = payload,
-                                                     .received_at = std::nullopt,
-                                                     .signal = signal});
-    for (const auto& arena : {trace_arena, metrics_arena})
+/// The payload of an input: built from its description, or taken as is.
+std::span<const std::byte> PayloadOf(unsigned envelope,
+                                     std::span<const std::uint8_t> rest,
+                                     std::optional<Built>& built)
+{
+    if ((envelope & kStructuredBit) == 0)
+    {
+        // libFuzzer hands over bytes as uint8_t; the receiver takes std::byte.
+        return std::as_bytes(rest);
+    }
+    built = BuildRequest(rest);
+    return built->bytes;
+}
+
+void CheckArenas(const mtw::DecodeArenaStats& traces, const mtw::DecodeArenaStats& metrics)
+{
+    for (const auto& arena : {traces, metrics})
     {
         if (arena.cap != 0)
         {
@@ -513,17 +532,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             Require(arena.used <= arena.cap);
         }
     }
+}
 
-    // Property 1.
-    Require((r.status == mt::IngestStatus::Disabled) == (signal == mt::LeafSignal::Logs));
-    const bool accepted =
-        r.status == mt::IngestStatus::Accepted || r.status == mt::IngestStatus::PartiallyAccepted;
-    CheckEnvelope(signal, built, accepted);
+void CheckStatus(const mt::IngestResult& r,
+                 mt::LeafSignal signal,
+                 std::span<const std::byte> payload,
+                 const mtm::FakeDiagnosticsSink& diagnostics,
+                 const mtm::MockLeafMetricsSink& sink)
+{
     switch (r.status)
     {
         case mt::IngestStatus::Accepted:
         case mt::IngestStatus::PartiallyAccepted:
-            CheckAccepted(r, signal, payload, metrics_sink);
+            CheckAccepted(r, signal, payload, sink);
             break;
         case mt::IngestStatus::Malformed:
         case mt::IngestStatus::TooLarge:
@@ -537,5 +558,38 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             Require(false);  // a live, running receiver never answers this
             break;
     }
+}
+
+}  // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
+{
+    constexpr std::size_t kHeader = 2;
+    if (size < kHeader)
+    {
+        return 0;
+    }
+    const unsigned selector = data[0];
+    const unsigned envelope = data[1];
+    const mt::LeafSignal signal = SignalFor(envelope);
+    std::optional<Built> built;
+    const std::span<const std::byte> payload =
+        PayloadOf(envelope, std::span<const std::uint8_t>{data + kHeader, size - kHeader}, built);
+
+    Rig rig;
+    const auto receiver = MakeReceiver(selector, rig);
+    const auto r =
+        receiver->Ingest(mt::IngestRequest{.leaf_id = kLeafIds.at(selector & kLeafIdMask),
+                                           .payload = payload,
+                                           .received_at = std::nullopt,
+                                           .signal = signal});
+    CheckArenas(rig.trace_arena, rig.metrics_arena);
+    // Property 1.
+    Require((r.status == mt::IngestStatus::Disabled) == (signal == mt::LeafSignal::Logs));
+    CheckEnvelope(signal,
+                  built,
+                  r.status == mt::IngestStatus::Accepted ||
+                      r.status == mt::IngestStatus::PartiallyAccepted);
+    CheckStatus(r, signal, payload, rig.diagnostics, rig.metrics_sink);
     return 0;
 }

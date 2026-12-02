@@ -32,13 +32,13 @@ namespace microtel::sdk
 [[nodiscard]] bool NodeMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept;
 
 /// @brief The data points the payload decoded to, `Summary` ones excluded.
-[[nodiscard]] std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm) noexcept;
+[[nodiscard]] std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm);
 
 /// @brief `Δ = E − A`, the leaf's time since its metrics attach: the first
 ///        point's `time` minus its `start`, which every point of a leaf
 ///        payload shares (design §2.3). nullopt for a payload with no point.
 [[nodiscard]] std::optional<std::int64_t> TimeSinceAttach(
-    const internal::DecodedResourceMetrics& rm) noexcept;
+    const internal::DecodedResourceMetrics& rm);
 
 /// @brief Rewrite every point's timestamps (§4.1 "time"): `time` by
 ///        @p correction, and `start` to @p start, the per-boot cached start,
@@ -48,6 +48,6 @@ namespace microtel::sdk
 ///        still has `start <= time`.
 void ApplyMetricTimes(internal::DecodedResourceMetrics& rm,
                       const TimeCorrection& correction,
-                      std::optional<std::int64_t> start) noexcept;
+                      std::optional<std::int64_t> start);
 
 }  // namespace microtel::sdk

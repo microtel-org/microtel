@@ -752,7 +752,7 @@ bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootDecision& deci
     }
 }
 
-std::optional<std::int64_t> SdkLeafReceiver::StartCandidate(const Payload& payload) const noexcept
+std::optional<std::int64_t> SdkLeafReceiver::StartCandidate(const Payload& payload) const
 {
     const LeafWireInfo& info = payload.infos.front();
     if (!info.encode_time.has_value())

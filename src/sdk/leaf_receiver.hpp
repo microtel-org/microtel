@@ -196,7 +196,7 @@ private:
     [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootDecision& decision);
     /// The metrics start the payload would fix for its boot (ICP 0050
     /// Decision 2), by its time mode.
-    [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const noexcept;
+    [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const;
     /// Whether a sync-relative payload's clock passes §5.3's trust test.
     [[nodiscard]] bool SyncTrusted(const Payload& payload, const LeafWireInfo& info) const noexcept;
     /// Count what @p decision says about the leaf: a reboot, lost payloads.

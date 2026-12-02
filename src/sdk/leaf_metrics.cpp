@@ -80,6 +80,18 @@ bool StartsInOrder(const std::vector<Point>& points) noexcept
            std::ranges::all_of(h->points, [](const auto& p) { return BucketsFit(p, true); });
 }
 
+/// `time - start` of the first point of @p data, if it has one.
+template <typename Data>
+[[nodiscard]] std::optional<std::int64_t> FirstDelta(const Data& data) noexcept
+{
+    if (data.points.empty())
+    {
+        return std::nullopt;
+    }
+    const auto& p = data.points.front();
+    return SaturatingSub(ToNs(p.time), ToNs(p.start_time));
+}
+
 }  // namespace
 
 bool LeafMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept
@@ -92,34 +104,27 @@ bool NodeMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept
     return AllMetrics(rm, NodeMetricValid);
 }
 
-std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm) noexcept
+std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm)
 {
     std::uint64_t n = 0;
     (void)AllMetrics(rm,
                      [&n](const internal::MetricRecord& m)
                      {
-                         std::visit([&n](const auto& data) { n += data.points.size(); }, m.data);
+                         n += std::visit([](const auto& data) { return data.points.size(); },
+                                         m.data);
                          return true;
                      });
     return n;
 }
 
-std::optional<std::int64_t> TimeSinceAttach(const internal::DecodedResourceMetrics& rm) noexcept
+std::optional<std::int64_t> TimeSinceAttach(const internal::DecodedResourceMetrics& rm)
 {
     std::optional<std::int64_t> delta;
     (void)AllMetrics(rm,
                      [&delta](const internal::MetricRecord& m)
                      {
-                         std::visit(
-                             [&delta](const auto& data)
-                             {
-                                 if (!data.points.empty())
-                                 {
-                                     const auto& p = data.points.front();
-                                     delta = SaturatingSub(ToNs(p.time), ToNs(p.start_time));
-                                 }
-                             },
-                             m.data);
+                         delta =
+                             std::visit([](const auto& data) { return FirstDelta(data); }, m.data);
                          return !delta.has_value();
                      });
     return delta;
@@ -127,7 +132,7 @@ std::optional<std::int64_t> TimeSinceAttach(const internal::DecodedResourceMetri
 
 void ApplyMetricTimes(internal::DecodedResourceMetrics& rm,
                       const TimeCorrection& correction,
-                      std::optional<std::int64_t> start) noexcept
+                      std::optional<std::int64_t> start)
 {
     const auto apply = [&correction, start](auto& p)
     {
