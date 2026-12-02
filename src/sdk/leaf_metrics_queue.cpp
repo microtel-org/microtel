@@ -15,7 +15,6 @@
 #include <exception>
 #include <iterator>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,14 +87,14 @@ void LeafMetricsQueue::OfferSnapshot(Held& incoming, Outcome& outcome)
     Leaf& leaf = LeafFor(batch.leaf_id);
     for (auto* const slot : {&leaf.current, &leaf.previous})
     {
-        if (slot->has_value() && (*slot)->boot == boot)
+        if (slot->used && slot->boot == boot)
         {
             OfferToBoot(leaf, *slot, incoming, outcome);
             return;
         }
     }
     OfferNewBoot(leaf, incoming, outcome);
-    if (!leaf.current.has_value())
+    if (!leaf.current.used)
     {
         // Its first payload was refused: nothing to remember.
         m_leaves.erase(incoming.front().leaf_id);
@@ -103,12 +102,12 @@ void LeafMetricsQueue::OfferSnapshot(Held& incoming, Outcome& outcome)
 }
 
 void LeafMetricsQueue::OfferToBoot(const Leaf& leaf,
-                                   std::optional<Slot>& slot,
+                                   Slot& slot,
                                    Held& incoming,
                                    Outcome& outcome) noexcept
 {
     const std::uint64_t points = incoming.front().points;
-    if (incoming.front().seq <= slot->seq)
+    if (incoming.front().seq <= slot.seq)
     {
         // Superseded: a newer payload of the boot carries all of it.
         outcome.taken = true;
@@ -121,7 +120,7 @@ void LeafMetricsQueue::OfferToBoot(const Leaf& leaf,
         return;
     }
     // Replaced where it is, so the two boots keep their order.
-    auto where = held ? Held::const_iterator{std::next(slot->at)} : m_held.cend();
+    auto where = held ? Held::const_iterator{std::next(slot.at)} : m_held.cend();
     if (!held && &slot == &leaf.previous)
     {
         where = BeforeCurrent(leaf);
@@ -137,14 +136,14 @@ void LeafMetricsQueue::OfferNewBoot(Leaf& leaf, Held& incoming, Outcome& outcome
     const Boot boot{.incarnation = incoming.front().incarnation,
                     .epoch = incoming.front().boot_epoch};
     // A third boot takes the place of the oldest of the two.
-    const bool too_old = leaf.previous.has_value() && boot < leaf.previous->boot;
+    const bool too_old = leaf.previous.used && boot < leaf.previous.boot;
     if (too_old || !Fits(points, HeldPoints(leaf.previous), IsHeld(leaf.previous) ? 0 : 1))
     {
         outcome.queue_full = points;
         return;
     }
     outcome.queue_full = Release(leaf.previous, outcome.garbage);
-    if (leaf.current.has_value() && boot < leaf.current->boot)
+    if (leaf.current.used && boot < leaf.current.boot)
     {
         leaf.previous = HoldSnapshot(BeforeCurrent(leaf), incoming);
     }
@@ -184,15 +183,9 @@ void LeafMetricsQueue::DropLeaf(const EvictedLeaf& leaf) noexcept
         {
             return;
         }
-        for (auto* const slot : {&it->second.previous, &it->second.current})
-        {
-            if (slot->has_value() && (*slot)->boot.incarnation <= leaf.incarnation)
-            {
-                dropped += Release(*slot, garbage);
-                slot->reset();
-            }
-        }
-        if (!it->second.current.has_value())
+        dropped = Forget(it->second.previous, leaf.incarnation, garbage) +
+                  Forget(it->second.current, leaf.incarnation, garbage);
+        if (!it->second.current.used)
         {
             m_leaves.erase(it);
         }
@@ -258,20 +251,20 @@ bool LeafMetricsQueue::Fits(std::uint64_t points,
            m_snapshots + snapshots <= max_snapshots;
 }
 
-bool LeafMetricsQueue::IsHeld(const std::optional<Slot>& slot) const noexcept
+bool LeafMetricsQueue::IsHeld(const Slot& slot) const noexcept
 {
-    return slot.has_value() && slot->round == m_round;
+    return slot.used && slot.round == m_round;
 }
 
-std::uint64_t LeafMetricsQueue::HeldPoints(const std::optional<Slot>& slot) const noexcept
+std::uint64_t LeafMetricsQueue::HeldPoints(const Slot& slot) const noexcept
 {
-    return IsHeld(slot) ? slot->at->points : 0;
+    return IsHeld(slot) ? slot.at->points : 0;
 }
 
 LeafMetricsQueue::Held::const_iterator LeafMetricsQueue::BeforeCurrent(
     const Leaf& leaf) const noexcept
 {
-    return IsHeld(leaf.current) ? Held::const_iterator{leaf.current->at} : m_held.cend();
+    return IsHeld(leaf.current) ? Held::const_iterator{leaf.current.at} : m_held.cend();
 }
 
 LeafMetricsQueue::Slot LeafMetricsQueue::HoldSnapshot(Held::const_iterator where,
@@ -280,7 +273,8 @@ LeafMetricsQueue::Slot LeafMetricsQueue::HoldSnapshot(Held::const_iterator where
     const auto at = incoming.begin();
     ++m_snapshots;
     Hold(where, incoming);
-    return Slot{.boot = {.incarnation = at->incarnation, .epoch = at->boot_epoch},
+    return Slot{.used = true,
+                .boot = {.incarnation = at->incarnation, .epoch = at->boot_epoch},
                 .seq = at->seq,
                 .round = m_round,
                 .at = at};
@@ -293,17 +287,30 @@ void LeafMetricsQueue::Hold(Held::const_iterator where, Held& incoming) noexcept
     m_held.splice(where, incoming);
 }
 
-std::uint64_t LeafMetricsQueue::Release(const std::optional<Slot>& slot, Held& garbage) noexcept
+std::uint64_t LeafMetricsQueue::Forget(Slot& slot,
+                                       std::uint64_t incarnation,
+                                       Held& garbage) noexcept
+{
+    if (!slot.used || slot.boot.incarnation > incarnation)
+    {
+        return 0;
+    }
+    const std::uint64_t points = Release(slot, garbage);
+    slot = Slot{};
+    return points;
+}
+
+std::uint64_t LeafMetricsQueue::Release(const Slot& slot, Held& garbage) noexcept
 {
     if (!IsHeld(slot))
     {
         return 0;
     }
-    const std::uint64_t points = slot->at->points;
+    const std::uint64_t points = slot.at->points;
     m_points -= points;
-    m_scopes -= slot->at->scopes.size();
+    m_scopes -= slot.at->scopes.size();
     --m_snapshots;
-    garbage.splice(garbage.end(), m_held, slot->at);
+    garbage.splice(garbage.end(), m_held, slot.at);
     return points;
 }
 

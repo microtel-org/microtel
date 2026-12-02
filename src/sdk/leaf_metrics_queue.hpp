@@ -16,7 +16,6 @@
 #include <functional>
 #include <list>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -108,9 +107,11 @@ private:
         [[nodiscard]] friend auto operator<=>(const Boot&, const Boot&) noexcept = default;
     };
 
-    /// A boot and its newest payload, held or already drained.
+    /// A boot and its newest payload, held or already drained; a slot not
+    /// `used` stands for no boot.
     struct Slot
     {
+        bool used = false;
         Boot boot;
         std::uint64_t seq = 0;
         /// The drain round `at` was held in: `at` is valid only while the
@@ -119,11 +120,11 @@ private:
         Held::iterator at{};
     };
 
-    /// The two latest boots of one leaf, `previous` unset or older.
+    /// The two latest boots of one leaf, `previous` unused or older.
     struct Leaf
     {
-        std::optional<Slot> current;
-        std::optional<Slot> previous;
+        Slot current;
+        Slot previous;
     };
     using Leaves = std::unordered_map<std::string, Leaf, TransparentStringHash, std::equal_to<>>;
 
@@ -145,10 +146,7 @@ private:
     /// The same for a leaf's snapshot.
     void OfferSnapshot(Held& incoming, Outcome& outcome);
     /// The same for a snapshot of @p slot's boot, one of @p leaf's two.
-    void OfferToBoot(const Leaf& leaf,
-                     std::optional<Slot>& slot,
-                     Held& incoming,
-                     Outcome& outcome) noexcept;
+    void OfferToBoot(const Leaf& leaf, Slot& slot, Held& incoming, Outcome& outcome) noexcept;
     /// The same for a snapshot of a boot @p leaf has no slot for.
     void OfferNewBoot(Leaf& leaf, Held& incoming, Outcome& outcome) noexcept;
     /// The entry for @p id, inserted if absent after forgetting, when there
@@ -159,18 +157,21 @@ private:
     [[nodiscard]] bool Fits(std::uint64_t points,
                             std::uint64_t freed,
                             std::uint64_t snapshots) const noexcept;
-    [[nodiscard]] bool IsHeld(const std::optional<Slot>& slot) const noexcept;
+    [[nodiscard]] bool IsHeld(const Slot& slot) const noexcept;
     /// The points of @p slot's held snapshot; 0 when there is none.
-    [[nodiscard]] std::uint64_t HeldPoints(const std::optional<Slot>& slot) const noexcept;
+    [[nodiscard]] std::uint64_t HeldPoints(const Slot& slot) const noexcept;
     /// Where a snapshot of a boot older than @p leaf's current one goes.
     [[nodiscard]] Held::const_iterator BeforeCurrent(const Leaf& leaf) const noexcept;
     /// Hold @p incoming's batch at @p where as a snapshot; @return its slot.
     [[nodiscard]] Slot HoldSnapshot(Held::const_iterator where, Held& incoming) noexcept;
     /// Move @p incoming's batch to @p where, adding it to the totals.
     void Hold(Held::const_iterator where, Held& incoming) noexcept;
+    /// `Release` @p slot and unuse it, if its boot is not later than
+    /// @p incarnation. @return the points released.
+    std::uint64_t Forget(Slot& slot, std::uint64_t incarnation, Held& garbage) noexcept;
     /// Move @p slot's held snapshot, if there is one, to @p garbage, taking
     /// it off the totals. @return its points.
-    std::uint64_t Release(const std::optional<Slot>& slot, Held& garbage) noexcept;
+    std::uint64_t Release(const Slot& slot, Held& garbage) noexcept;
     void Count(DropReason reason, std::uint64_t points) const noexcept;
 
     LeafMetricsQueueLimits m_limits;
