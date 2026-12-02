@@ -72,9 +72,19 @@ struct AnchorSample
 struct BootUpdate
 {
     BootDecision decision;
+    /// Which of the leaf's table entries decided it: a leaf evicted and met
+    /// again has a later one, and its boot epochs start afresh in it.
+    std::uint64_t incarnation = 0;
     /// The anchor `B` after the payload's sample, when it brought one and was
     /// taken; unset for a stale or dropped payload, which touches no anchor.
     std::optional<std::int64_t> anchor;
+};
+
+/// @brief A leaf-table entry that was evicted.
+struct EvictedLeaf
+{
+    std::string id;
+    std::uint64_t incarnation = 0;  ///< as `BootUpdate::incarnation`
 };
 
 /// @brief What `LeafTable::Lookup` found for one leaf.
@@ -106,6 +116,11 @@ struct LeafHit
 /// - `idle_timeout`: entries not seen for longer than it are evicted first;
 /// - `max_leaves`: inserting into a full table then evicts the least recently
 ///   seen.
+///
+/// Every call that may insert takes an optional `evicted` list, to which it
+/// appends the entries it evicted, so the caller can drop what it holds for
+/// them once the lock is released (the leaf metrics queue's snapshots,
+/// `docs/leaf-metrics-logs-design.md` §4.2).
 ///
 /// @threadsafety Thread-safe. One mutex, held only for the lookup or update
 ///               itself and never across a call out, so the receiver's
@@ -142,7 +157,10 @@ public:
     /// @return the settings now cached for @p id.
     /// @throws std::bad_alloc if the entry cannot be allocated.
     [[nodiscard]] std::shared_ptr<const LeafSettings> AdoptSettings(
-        std::string_view id, std::shared_ptr<const LeafSettings> settings, TimePoint now);
+        std::string_view id,
+        std::shared_ptr<const LeafSettings> settings,
+        TimePoint now,
+        std::vector<EvictedLeaf>* evicted = nullptr);
 
     /// @brief The cached Resource for @p id, if it was resolved from a
     ///        declaration with the same @p declared_hash. Marks the entry seen.
@@ -164,7 +182,9 @@ public:
     [[nodiscard]] std::shared_ptr<const Resource> Insert(std::string_view id,
                                                          std::uint64_t declared_hash,
                                                          std::shared_ptr<const Resource> resource,
-                                                         TimePoint now = {});
+                                                         TimePoint now = {},
+                                                         std::vector<EvictedLeaf>* evicted =
+                                                             nullptr);
 
     /// @brief Decide what one payload is against @p id's boot and sequence
     ///        state (`docs/leaf-metrics-logs-design.md` §4.3), update it, and
@@ -185,7 +205,8 @@ public:
                                          const BootObservation& observation,
                                          std::optional<std::int64_t> start_candidate,
                                          const std::optional<AnchorSample>& sample,
-                                         TimePoint now);
+                                         TimePoint now,
+                                         std::vector<EvictedLeaf>* evicted = nullptr);
 
     /// @brief How many leaves the table holds now.
     [[nodiscard]] std::uint64_t Size() const noexcept;
@@ -201,6 +222,7 @@ private:
     struct Entry
     {
         std::string id;
+        std::uint64_t incarnation = 0;
         std::shared_ptr<const LeafSettings> settings;
         std::uint64_t declared_hash = 0;
         std::shared_ptr<const Resource> resource;
@@ -214,11 +236,13 @@ private:
     [[nodiscard]] Entry* Touch(std::string_view id, TimePoint now);
     /// The entry for @p id marked seen, inserted if absent after evicting the
     /// idle entries and, if still full, the least recently seen. Lock held.
-    [[nodiscard]] Entry& TouchOrInsert(std::string_view id, TimePoint now);
+    [[nodiscard]] Entry& TouchOrInsert(std::string_view id,
+                                       TimePoint now,
+                                       std::vector<EvictedLeaf>* evicted);
     /// Evict the least recently seen entry. Lock held; the table is not empty.
-    void EvictOldest();
+    void EvictOldest(std::vector<EvictedLeaf>* evicted);
     /// Evict every entry idle for longer than the timeout. Lock held.
-    void EvictIdle(TimePoint now);
+    void EvictIdle(TimePoint now, std::vector<EvictedLeaf>* evicted);
 
     std::uint32_t m_max_leaves;
     std::chrono::nanoseconds m_idle_timeout;
@@ -228,6 +252,7 @@ private:
         m_index;
     std::uint64_t m_evicted = 0;
     std::uint64_t m_starts_remapped = 0;
+    std::uint64_t m_incarnations = 0;  ///< entries ever inserted
 };
 
 /// @brief The leaf ids whose settings answer was "not configured", for a
