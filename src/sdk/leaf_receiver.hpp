@@ -6,6 +6,7 @@
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/clock.hpp"
 #include "microtel/internal/diagnostics_sink.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
 #include "microtel/internal/sampler.hpp"
@@ -13,6 +14,8 @@
 #include "microtel/provider.hpp"
 #include "microtel/sdk_builder.hpp"
 
+#include "sdk/leaf_boot.hpp"
+#include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_resource.hpp"
 #include "sdk/leaf_table.hpp"
 #include "sdk/leaf_time.hpp"
@@ -60,6 +63,13 @@ struct LeafReceiverDeps
     /// Borrowed. The clock the leaf table's idle timeout runs on (§4.5); null
     /// means `std::chrono::steady_clock`.
     const internal::ISteadyClock* steady_clock = nullptr;
+    /// Owned. The metrics decoder (`docs/leaf-metrics-logs-design.md` §4.1);
+    /// null, or a null `metrics_sink`, means no metrics pipeline: metrics
+    /// payloads are then `IngestStatus::Disabled`.
+    std::unique_ptr<internal::IOtlpMetricsDecoder> metrics_decoder = nullptr;
+    /// Borrowed. Where accepted metrics payloads go (design §4.2); must
+    /// outlive the receiver, or be kept alive by `owner`.
+    ILeafMetricsSink* metrics_sink = nullptr;
 };
 
 /// @brief The concentrator's `LeafReceiver` (`docs/leaf-concentrator-design.md`
@@ -72,6 +82,13 @@ struct LeafReceiverDeps
 /// through the leaf table, time correction (§5.2–§5.4), span limits, root
 /// sampling, and `Enqueue` into the Provider's span processor with the leaf's
 /// Resource on every record.
+///
+/// A metrics payload (`docs/leaf-metrics-logs-design.md` §4.1, §4.3) takes
+/// the same path to its leaf's settings and Resource, with its own decoder and
+/// validation, then the leaf's boot and sequence state: a duplicate, late or
+/// stale payload is dropped and counted, and an accepted one has its times
+/// corrected, its start taken from the per-boot cache, and is offered to the
+/// metrics sink.
 ///
 /// @threadsafety Thread-safe. `Ingest` and `Stats` may run concurrently from
 ///               any threads. The only lock is the leaf table's (§3.5).
@@ -107,8 +124,13 @@ private:
     };
     struct Counters
     {
-        std::atomic<std::uint64_t> payloads_accepted{0};
+        std::atomic<std::uint64_t> trace_payloads_accepted{0};
+        std::atomic<std::uint64_t> metric_payloads_accepted{0};
         std::atomic<std::uint64_t> payloads_rejected{0};
+        std::atomic<std::uint64_t> payloads_lost{0};
+        std::atomic<std::uint64_t> payloads_duplicate{0};
+        std::atomic<std::uint64_t> payloads_stale{0};
+        std::atomic<std::uint64_t> leaf_restarts{0};
         std::atomic<std::uint64_t> leaf_reported_drops{0};
         std::atomic<std::uint64_t> payloads_out_of_memory{0};
         std::atomic<std::uint64_t> resource_attributes_dropped{0};
@@ -120,8 +142,22 @@ private:
     /// The body of `Ingest`; may throw `std::bad_alloc`. Fills @p result as
     /// it goes, so a failure part-way still reports what was enqueued.
     void IngestOrThrow(const IngestRequest& request, IngestResult& result);
-    /// Decode and check the payload; on failure @p result says why.
+    /// Whether the receiver has a pipeline for @p signal.
+    [[nodiscard]] bool Handles(LeafSignal signal) const noexcept;
+    /// The checks every payload passes before its decode: size, leaf id
+    /// length, and an unknown leaf refused by its transport id.
+    [[nodiscard]] bool Precheck(const IngestRequest& request,
+                                const Payload& payload,
+                                IngestResult& result);
+    /// Decode and check a trace payload; on failure @p result says why.
     [[nodiscard]] bool Admit(const IngestRequest& request, Payload& payload, IngestResult& result);
+    /// Decode and check a metrics payload (design §4.1); on failure @p result
+    /// says why.
+    [[nodiscard]] bool AdmitMetrics(const IngestRequest& request,
+                                    Payload& payload,
+                                    IngestResult& result);
+    /// Reject @p failure from a decoder.
+    [[nodiscard]] IngestResult RejectDecode(internal::DecodeFailure failure) noexcept;
     /// Leaf identity (§4.1), the unknown-leaf rule (§4.4) and the time-mode
     /// rule (§5.1), for a payload that decoded and passed its own checks.
     [[nodiscard]] bool Identify(const IngestRequest& request,
@@ -149,6 +185,22 @@ private:
                                                bool& fell_back);
     /// Limits, sampling and enqueue for every span of the payload.
     void Enqueue(Payload& payload, IngestResult& result);
+    /// A trace payload's `boot_id`s against the leaf's boot state: a new one
+    /// is a reboot (design §4.3). A payload of the previous boot is still
+    /// forwarded.
+    void ObserveTraceBoots(const Payload& payload);
+    /// Sequence, time correction and hand-off of an admitted metrics payload.
+    void EnqueueMetrics(Payload& payload, IngestResult& result);
+    /// The leaf's boot and sequence state for a metrics payload from a leaf,
+    /// counted; false when the payload is to be dropped.
+    [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootDecision& decision);
+    /// The metrics start the payload would fix for its boot (ICP 0050
+    /// Decision 2), by its time mode.
+    [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const noexcept;
+    /// Whether a sync-relative payload's clock passes §5.3's trust test.
+    [[nodiscard]] bool SyncTrusted(const Payload& payload, const LeafWireInfo& info) const noexcept;
+    /// Count what @p decision says about the leaf: a reboot, lost payloads.
+    void CountBoot(const BootDecision& decision) noexcept;
     /// Limits, sampling and enqueue for every span of one ResourceSpans.
     void EnqueueResourceSpans(const std::shared_ptr<const Resource>& resource,
                               const TimeCorrection& correction,

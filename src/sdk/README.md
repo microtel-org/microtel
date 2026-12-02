@@ -116,6 +116,17 @@ compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`):
   `LeafReceiverOptions` in [`leaf_options.{hpp,cpp}`](leaf_options.hpp). The
   `[concentrator]` TOML table and variables are parsed in `src/common/config/`.
   `SdkProvider` builds it at construction and stops it in `Shutdown`.
+- Leaf metrics ingest ([`docs/leaf-metrics-logs-design.md`](../../docs/leaf-metrics-logs-design.md)
+  §4.1, §4.3, [ICP 0050](../../docs/icps/0050-leaf-metrics-logs-wire-and-ingest.md)):
+  the same receiver, for `IngestRequest::signal = Metrics`, decodes through
+  `internal::IOtlpMetricsDecoder`, checks the envelope and validates the
+  payload ([`leaf_metrics.{hpp,cpp}`](leaf_metrics.hpp), which also rewrites
+  its times), runs each leaf's boot and sequence state with the per-boot start
+  cache ([`leaf_boot.{hpp,cpp}`](leaf_boot.hpp), one per leaf-table entry),
+  and offers what it accepts to an `ILeafMetricsSink`
+  ([`leaf_metrics_sink.hpp`](leaf_metrics_sink.hpp)). No sink is attached yet,
+  so a built Provider answers metrics payloads `Disabled` until the leaf
+  metrics queue lands (design §7 item 4b).
 - [`noop_leaf_receiver.hpp`](noop_leaf_receiver.hpp): what `GetLeafReceiver`
   returns when the concentrator is off or not compiled in. Always built.
 - [`span_limits.{hpp,cpp}`](span_limits.hpp): the span-limit helpers `SdkSpan`
@@ -144,7 +155,9 @@ Logs ([`docs/logs-design.md`](../../docs/logs-design.md)):
   `mock_sampler.hpp`, and `fake_span_processor.hpp`.
 - `IDiagnosticsSink`: `fake_diagnostics_sink.hpp`.
 - `IOtlpTraceDecoder` (the leaf receiver): `mock_otlp_trace_decoder.hpp` and
-  `fake_otlp_trace_decoder.hpp`.
+  `fake_otlp_trace_decoder.hpp`; `IOtlpMetricsDecoder`:
+  `mock_otlp_metrics_decoder.hpp`; `ILeafMetricsSink`:
+  `mock_leaf_metrics_sink.hpp`.
 - `IResourceDetector`: `fake_resource_detector.hpp`.
 - The `Config` value from [`src/common/config/`](../common/config/), built
   directly in tests; there is no interface.
@@ -179,10 +192,12 @@ left the structure as an M3 implementation choice.
 - `tests/conformance/`: against a real OpenTelemetry Collector (shared
   with `src/exporter/`).
 - The concentrator: `tests/unit/sdk/leaf_receiver_test.cpp`,
+  `leaf_receiver_metrics_test.cpp`, `leaf_boot_test.cpp`,
   `leaf_table_test.cpp`, `leaf_time_test.cpp` and
   `leaf_receiver_builder_test.cpp`;
   `tests/integration/sdk/leaf_ingest_test.cpp` end to end through a recording
-  codec; `tests/fuzz/leaf_ingest_fuzz.cpp`.
+  codec; `tests/fuzz/leaf_ingest_fuzz.cpp` and
+  `tests/fuzz/leaf_metrics_ingest_fuzz.cpp`.
 
 ## Style notes
 

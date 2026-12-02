@@ -1,0 +1,878 @@
+// Copyright (c) 2026 The microtel Authors.
+// SPDX-License-Identifier: Apache-2.0
+//
+// SdkLeafReceiver's metrics ingest (docs/leaf-metrics-logs-design.md §4.1,
+// §4.3, §4.4; ICP 0050): the envelope check, payload validation, the boot and
+// sequence state with the per-boot start cache, and the counts. The decoders
+// are the dumb mocks, so every payload is a hand-built decode result, and the
+// accepted ones go to a dumb sink; the upb decoder has its own tests in
+// tests/unit/wire/.
+
+#include "microtel/attribute.hpp"
+#include "microtel/internal/batch.hpp"
+#include "microtel/internal/metric_batch.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
+#include "microtel/internal/otlp_trace_decoder.hpp"
+#include "microtel/leaf_receiver.hpp"
+#include "microtel/provider.hpp"
+#include "microtel/resource.hpp"
+#include "microtel/sdk_builder.hpp"
+#include "microtel/trace.hpp"
+
+#include "fakes/fake_clock.hpp"
+#include "fakes/fake_diagnostics_sink.hpp"
+#include "fakes/fake_span_processor.hpp"
+#include "fakes/fake_steady_clock.hpp"
+#include "mocks/mock_leaf_metrics_sink.hpp"
+#include "mocks/mock_otlp_metrics_decoder.hpp"
+#include "mocks/mock_otlp_trace_decoder.hpp"
+#include "mocks/mock_sampler.hpp"
+#include "sdk/leaf_boot.hpp"
+#include "sdk/leaf_metrics_sink.hpp"
+#include "sdk/leaf_receiver.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace mt = microtel;
+namespace mti = microtel::internal;
+namespace mts = microtel::sdk;
+namespace mtm = microtel::testing;
+
+namespace
+{
+
+constexpr std::string_view kLeaf = "can0:0x1a4";
+constexpr std::int64_t kSecond = 1'000'000'000;
+/// The attach time `A` and encode time `E` of the leaf's points, on its clock.
+constexpr std::int64_t kAttach = 10 * kSecond;
+constexpr std::int64_t kEncode = 70 * kSecond;
+/// When the concentrator receives the first payload: `R`, Unix nanoseconds.
+constexpr std::int64_t kArrival = 1'700'000'000 * kSecond;
+
+std::chrono::system_clock::time_point Ns(std::int64_t ns)
+{
+    return std::chrono::system_clock::time_point{std::chrono::nanoseconds{ns}};
+}
+
+std::int64_t NsOf(std::chrono::system_clock::time_point tp)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
+}
+
+// ---------------------------------------------------------------------------
+// Payload builders
+// ---------------------------------------------------------------------------
+
+/// The reserved keys of a leaf's metrics payload (design §2.3), without the
+/// time keys.
+struct Header
+{
+    std::int64_t proto = 2;
+    std::optional<std::int64_t> signal = 1;
+    std::optional<std::int64_t> seq = 1;
+    mt::LeafTimeMode mode = mt::LeafTimeMode::ConcentratorStamped;
+    std::optional<std::int64_t> encode_time = kEncode;
+    std::optional<std::int64_t> sync_age;
+    std::optional<std::int64_t> boot_id;
+    std::optional<std::int64_t> dropped_measurements;
+};
+
+void PutOptional(std::vector<mt::KeyValue>& attrs,
+                 std::string key,
+                 std::optional<std::int64_t> value)
+{
+    if (value.has_value())
+    {
+        attrs.push_back({.key = std::move(key), .value = *value});
+    }
+}
+
+std::vector<mt::KeyValue> Reserved(const Header& h)
+{
+    std::vector<mt::KeyValue> attrs{
+        {.key = "service.name", .value = std::string{"boiler"}},
+        {.key = "microtel.leaf.proto", .value = h.proto},
+        {.key = "microtel.leaf.time_mode", .value = static_cast<std::int64_t>(h.mode)},
+    };
+    PutOptional(attrs, "microtel.leaf.signal", h.signal);
+    PutOptional(attrs, "microtel.leaf.seq", h.seq);
+    PutOptional(attrs, "microtel.leaf.encode_time", h.encode_time);
+    PutOptional(attrs, "microtel.leaf.sync_age", h.sync_age);
+    PutOptional(attrs, "microtel.leaf.boot_id", h.boot_id);
+    PutOptional(attrs, "microtel.leaf.dropped_measurements", h.dropped_measurements);
+    return attrs;
+}
+
+mti::NumberPoint Point(std::int64_t value,
+                       std::int64_t start = kAttach,
+                       std::int64_t time = kEncode)
+{
+    return mti::NumberPoint{.attributes = {{.key = "zone", .value = std::string{"a"}}},
+                            .start_time = Ns(start),
+                            .time = Ns(time),
+                            .value = value,
+                            .exemplars = {}};
+}
+
+mti::MetricRecord CumulativeSum(std::vector<mti::NumberPoint> points)
+{
+    return mti::MetricRecord{
+        .name = "burner.starts",
+        .description = "",
+        .unit = "1",
+        .data = mti::SumData{.temporality = mti::AggregationTemporality::Cumulative,
+                             .is_monotonic = true,
+                             .points = std::move(points)}};
+}
+
+mti::HistogramPoint Histogram(std::size_t bounds, std::size_t buckets)
+{
+    mti::HistogramPoint p;
+    p.start_time = Ns(kAttach);
+    p.time = Ns(kEncode);
+    p.count = 1;
+    p.sum = 1.0;
+    p.explicit_bounds.assign(bounds, 1.0);
+    p.bucket_counts.assign(buckets, 0);
+    return p;
+}
+
+mti::MetricRecord HistogramMetric(
+    mti::HistogramPoint p, mti::AggregationTemporality t = mti::AggregationTemporality::Cumulative)
+{
+    return mti::MetricRecord{.name = "flame.ms",
+                             .description = "",
+                             .unit = "ms",
+                             .data =
+                                 mti::HistogramData{.temporality = t, .points = {std::move(p)}}};
+}
+
+mti::DecodedResourceMetrics Metrics(std::vector<mt::KeyValue> resource,
+                                    std::vector<mti::MetricRecord> metrics)
+{
+    mti::DecodedResourceMetrics rm;
+    rm.resource = std::move(resource);
+    rm.scopes.push_back(mti::DecodedScopeMetrics{
+        .scope = mti::InstrumentationScope{.name = "leaf-lib", .version = "1"},
+        .metrics = std::move(metrics),
+    });
+    return rm;
+}
+
+/// A leaf's one-point payload: its point is encoded at the header's encode
+/// time, one minute after attach, as a leaf encodes it (design §2.3).
+mti::DecodedResourceMetrics LeafPayload(const Header& h, std::int64_t value = 1)
+{
+    const std::int64_t encoded = h.encode_time.value_or(kEncode);
+    return Metrics(Reserved(h),
+                   {CumulativeSum({Point(value, encoded - (kEncode - kAttach), encoded)})});
+}
+// One byte is enough: the mock decoders never read the payload.
+constexpr std::byte kOneByte[1] = {std::byte{0}};
+
+mt::IngestRequest MetricsRequest(std::optional<std::int64_t> received = kArrival,
+                                 std::string_view leaf_id = kLeaf)
+{
+    mt::IngestRequest r{.leaf_id = leaf_id,
+                        .payload = std::span<const std::byte>{kOneByte},
+                        .received_at = std::nullopt,
+                        .signal = mt::LeafSignal::Metrics};
+    if (received.has_value())
+    {
+        r.received_at = Ns(*received);
+    }
+    return r;
+}
+
+std::uint64_t Drops(const mtm::FakeDiagnosticsSink& sink, mt::DropReason reason)
+{
+    return sink.drop_counters.at(static_cast<std::size_t>(reason));
+}
+
+const mti::NumberPoint& FirstNumberPoint(const mts::LeafMetricsBatch& batch)
+{
+    const auto& data = batch.scopes.at(0).metrics.at(0).data;
+    if (const auto* const sum = std::get_if<mti::SumData>(&data); sum != nullptr)
+    {
+        return sum->points.at(0);
+    }
+    return std::get<mti::GaugeData>(data).points.at(0);
+}
+
+// ---------------------------------------------------------------------------
+// Fixture
+// ---------------------------------------------------------------------------
+
+class LeafReceiverMetricsTest : public ::testing::Test
+{
+public:
+    mtm::FakeSpanProcessor processor;
+    mtm::FakeDiagnosticsSink sink;
+    mtm::MockSampler sampler;
+    mtm::MockLeafMetricsSink metrics_sink;
+    mtm::MockOtlpTraceDecoder* trace_decoder = nullptr;      // owned by the receiver
+    mtm::MockOtlpMetricsDecoder* metrics_decoder = nullptr;  // owned by the receiver
+    mt::LeafReceiverOptions options;
+    mtm::FakeClock wall;
+    mtm::FakeSteadyClock steady;
+    bool with_metrics_pipeline = true;
+
+    std::unique_ptr<mts::SdkLeafReceiver> Make()
+    {
+        auto traces = std::make_unique<mtm::MockOtlpTraceDecoder>();
+        trace_decoder = traces.get();
+        auto metrics = std::make_unique<mtm::MockOtlpMetricsDecoder>();
+        metrics_decoder = metrics.get();
+        return std::make_unique<mts::SdkLeafReceiver>(
+            options,
+            mts::LeafReceiverDeps{
+                .owner = nullptr,
+                .sampler = &sampler,
+                .processor = &processor,
+                .batch_processor = nullptr,
+                .diagnostics = &sink,
+                .decoder = std::move(traces),
+                .span_limits = {},
+                .clock = &wall,
+                .steady_clock = &steady,
+                .metrics_decoder = with_metrics_pipeline ? std::move(metrics) : nullptr,
+                .metrics_sink = with_metrics_pipeline ? &metrics_sink : nullptr,
+            });
+    }
+
+    void Decodes(mti::DecodedResourceMetrics payload) const
+    {
+        std::vector<mti::DecodedResourceMetrics> v;
+        v.push_back(std::move(payload));
+        metrics_decoder->result_to_return = std::move(v);
+    }
+
+    /// Ingest @p payload as a metrics payload received at @p received.
+    mt::IngestResult Send(mts::SdkLeafReceiver& rx,
+                          mti::DecodedResourceMetrics payload,
+                          std::int64_t received = kArrival,
+                          std::string_view leaf_id = kLeaf) const
+    {
+        Decodes(std::move(payload));
+        return rx.Ingest(MetricsRequest(received, leaf_id));
+    }
+
+    /// Ingest a payload expected to be refused as Malformed, counted once.
+    void ExpectMalformed(mts::SdkLeafReceiver& rx, mti::DecodedResourceMetrics payload) const
+    {
+        const auto before = Drops(sink, mt::DropReason::LeafPayloadMalformed);
+        const auto r = Send(rx, std::move(payload));
+        EXPECT_EQ(r.status, mt::IngestStatus::Malformed);
+        EXPECT_EQ(r.metric_points_accepted + r.metric_points_dropped, 0U);
+        EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadMalformed), before + 1);
+    }
+
+    /// The start time of the last batch the sink was offered.
+    [[nodiscard]] std::int64_t LastStart() const
+    {
+        return NsOf(FirstNumberPoint(metrics_sink.offered.back()).start_time);
+    }
+
+    [[nodiscard]] std::int64_t LastTime() const
+    {
+        return NsOf(FirstNumberPoint(metrics_sink.offered.back()).time);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// The pipeline: Disabled without one
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, WithoutAMetricsPipelineAMetricsPayloadIsDisabledUndecoded)
+{
+    with_metrics_pipeline = false;
+    auto rx = Make();
+    const auto r = rx->Ingest(MetricsRequest());
+    EXPECT_EQ(r.status, mt::IngestStatus::Disabled);
+    EXPECT_EQ(metrics_decoder->decode_call_count, 0);
+    EXPECT_EQ(rx->Stats().payloads_rejected, 0U);
+}
+
+TEST_F(LeafReceiverMetricsTest, ALogsPayloadIsDisabledUndecoded)
+{
+    auto rx = Make();
+    auto request = MetricsRequest();
+    request.signal = mt::LeafSignal::Logs;
+    EXPECT_EQ(rx->Ingest(request).status, mt::IngestStatus::Disabled);
+    EXPECT_EQ(metrics_decoder->decode_call_count, 0);
+    EXPECT_EQ(trace_decoder->decode_call_count, 0);
+}
+
+// ---------------------------------------------------------------------------
+// An accepted payload
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, AnAcceptedPayloadReachesTheSinkWithTheLeafsResource)
+{
+    auto rx = Make();
+    const auto r = Send(*rx, LeafPayload({.seq = 1, .dropped_measurements = 3}, 42));
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(r.metric_points_accepted, 1U);
+    EXPECT_EQ(r.metric_points_dropped, 0U);
+    EXPECT_EQ(r.spans_accepted, 0U);
+
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& batch = metrics_sink.offered.front();
+    EXPECT_EQ(batch.leaf_id, kLeaf);
+    EXPECT_FALSE(batch.full_node);
+    EXPECT_EQ(batch.seq, 1U);
+    EXPECT_EQ(batch.points, 1U);
+    ASSERT_NE(batch.resource, nullptr);
+    for (const auto& kv : batch.resource->Attributes())
+    {
+        EXPECT_FALSE(kv.key.starts_with("microtel.leaf.")) << kv.key;
+    }
+    const auto& attrs = batch.resource->Attributes();
+    EXPECT_NE(std::ranges::find(attrs, "device.id", &mt::KeyValue::key), attrs.end());
+    EXPECT_EQ(std::get<std::int64_t>(FirstNumberPoint(batch).value), 42);
+
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.metric_payloads_accepted, 1U);
+    EXPECT_EQ(stats.trace_payloads_accepted, 0U);
+    EXPECT_EQ(stats.payloads_accepted, 1U);
+    EXPECT_EQ(stats.leaf_reported_drops, 3U) << "microtel.leaf.dropped_measurements";
+}
+
+TEST_F(LeafReceiverMetricsTest, TheDecoderGetsThePointLimitAndTheArenaCap)
+{
+    options.max_metric_points_per_payload = 33;
+    options.max_payload_bytes = 1000;
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({}));
+    EXPECT_EQ(metrics_decoder->last_limits.max_points, 33U);
+    EXPECT_EQ(metrics_decoder->last_limits.max_depth, 16U);
+    EXPECT_EQ(metrics_decoder->last_limits.max_arena_bytes, (16U * 1000U) + (16U * 1024U));
+}
+
+TEST_F(LeafReceiverMetricsTest, ADecoderFailureIsRejectedAsItSays)
+{
+    auto rx = Make();
+    metrics_decoder->result_to_return = mt::make_unexpected(mti::DecodeFailure::TooLarge);
+    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::TooLarge);
+    EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadTooLarge), 1U);
+    // A trace request handed in as metrics does not decode as one.
+    metrics_decoder->result_to_return = mt::make_unexpected(mti::DecodeFailure::Malformed);
+    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadMalformed), 1U);
+    EXPECT_EQ(rx->Stats().payloads_rejected, 2U);
+}
+
+TEST_F(LeafReceiverMetricsTest, AFullSinkDropsThePointsWhole)
+{
+    metrics_sink.accept = false;
+    auto rx = Make();
+    const auto r = Send(*rx, Metrics(Reserved({}), {CumulativeSum({Point(1), Point(2)})}));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 0U);
+    EXPECT_EQ(r.metric_points_dropped, 2U);
+    EXPECT_EQ(rx->Stats().metric_payloads_accepted, 1U) << "offered to the pipeline";
+}
+
+// ---------------------------------------------------------------------------
+// The envelope: IngestRequest::signal, microtel.leaf.signal and the request
+// type must agree (ICP 0050 Decision 5)
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, AMetricsPayloadDeclaringAnotherSignalIsMalformed)
+{
+    auto rx = Make();
+    for (const std::optional<std::int64_t> signal : {std::optional<std::int64_t>{0},
+                                                     std::optional<std::int64_t>{2},
+                                                     std::optional<std::int64_t>{3},
+                                                     std::optional<std::int64_t>{}})
+    {
+        ExpectMalformed(*rx, LeafPayload({.signal = signal}));
+    }
+    EXPECT_TRUE(metrics_sink.offered.empty());
+}
+
+TEST_F(LeafReceiverMetricsTest, AMetricsPayloadOfTheTraceContractVersionIsMalformed)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx, LeafPayload({.proto = 1}));
+    ExpectMalformed(*rx, LeafPayload({.proto = 3}));
+}
+
+TEST_F(LeafReceiverMetricsTest, ATracePayloadDeclaringASignalIsMalformed)
+{
+    auto rx = Make();
+    for (const std::int64_t signal : {0, 1, 2})
+    {
+        mti::DecodedResourceSpans rs;
+        rs.resource = {{.key = "microtel.leaf.proto", .value = std::int64_t{1}},
+                       {.key = "microtel.leaf.time_mode", .value = std::int64_t{0}},
+                       {.key = "microtel.leaf.signal", .value = signal}};
+        mti::SpanRecord span;
+        mt::TraceId::Bytes t{};
+        t.fill(1);
+        mt::SpanId::Bytes s{};
+        s.fill(1);
+        span.context = mt::SpanContext{.trace_id = mt::TraceId{t}, .span_id = mt::SpanId{s}};
+        rs.scopes.push_back(mti::DecodedScopeSpans{.scope = {}, .spans = {span}});
+        std::vector<mti::DecodedResourceSpans> v;
+        v.push_back(std::move(rs));
+        trace_decoder->result_to_return = std::move(v);
+        const auto r = rx->Ingest(
+            mt::IngestRequest{.leaf_id = kLeaf, .payload = std::span<const std::byte>{kOneByte}});
+        EXPECT_EQ(r.status, mt::IngestStatus::Malformed) << signal;
+    }
+    EXPECT_TRUE(processor.received_spans.empty());
+}
+
+TEST_F(LeafReceiverMetricsTest, AMetricsPayloadWithOtherThanOneResourceMetricsIsMalformed)
+{
+    auto rx = Make();
+    metrics_decoder->result_to_return = std::vector<mti::DecodedResourceMetrics>{};
+    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::Malformed);
+    std::vector<mti::DecodedResourceMetrics> two;
+    two.push_back(LeafPayload({}));
+    two.push_back(LeafPayload({}));
+    metrics_decoder->result_to_return = std::move(two);
+    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::Malformed);
+}
+
+// ---------------------------------------------------------------------------
+// Validation from a leaf (design §4.1): every rule rejects
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, ASeqThatIsMissingZeroOrNotAnIntegerIsMalformed)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx, LeafPayload({.seq = std::nullopt}));
+    ExpectMalformed(*rx, LeafPayload({.seq = 0}));
+    ExpectMalformed(*rx, LeafPayload({.seq = -1}));
+    auto wrong = LeafPayload({.seq = std::nullopt});
+    wrong.resource.push_back({.key = "microtel.leaf.seq", .value = std::string{"1"}});
+    ExpectMalformed(*rx, std::move(wrong));
+}
+
+TEST_F(LeafReceiverMetricsTest, ATimeModeWithoutItsAttributesIsMalformed)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx, LeafPayload({.mode = mt::LeafTimeMode::SyncRelative}));
+    ExpectMalformed(
+        *rx,
+        LeafPayload(
+            {.mode = mt::LeafTimeMode::SyncRelative, .encode_time = std::nullopt, .sync_age = 5}));
+    ExpectMalformed(
+        *rx, LeafPayload({.mode = mt::LeafTimeMode::BootRelative, .encode_time = std::nullopt}));
+    ExpectMalformed(*rx, LeafPayload({.mode = mt::LeafTimeMode::Unix}));
+}
+
+TEST_F(LeafReceiverMetricsTest, ABootRelativePayloadNeedsNoBootIdWhenItIsZero)
+{
+    auto rx = Make();
+    EXPECT_EQ(Send(*rx, LeafPayload({.mode = mt::LeafTimeMode::BootRelative})).status,
+              mt::IngestStatus::Accepted);
+}
+
+TEST_F(LeafReceiverMetricsTest, ALeafMaySendOnlySumGaugeAndHistogram)
+{
+    auto rx = Make();
+    mti::ExponentialHistogramPoint e;
+    e.start_time = Ns(kAttach);
+    e.time = Ns(kEncode);
+    e.sum = 1.0;
+    ExpectMalformed(
+        *rx,
+        Metrics(Reserved({}),
+                {mti::MetricRecord{
+                    .name = "e",
+                    .description = "",
+                    .unit = "",
+                    .data = mti::ExponentialHistogramData{
+                        .temporality = mti::AggregationTemporality::Cumulative, .points = {e}}}}));
+    auto summary = LeafPayload({});
+    summary.summary_metrics = 1;
+    summary.summary_points = 1;
+    ExpectMalformed(*rx, std::move(summary));
+}
+
+TEST_F(LeafReceiverMetricsTest, ALeafsSumsAndHistogramsMustBeCumulative)
+{
+    auto rx = Make();
+    auto delta = CumulativeSum({Point(1)});
+    std::get<mti::SumData>(delta.data).temporality = mti::AggregationTemporality::Delta;
+    ExpectMalformed(*rx, Metrics(Reserved({}), {delta}));
+    ExpectMalformed(
+        *rx,
+        Metrics(Reserved({}),
+                {HistogramMetric(Histogram(1, 2), mti::AggregationTemporality::Delta)}));
+}
+
+TEST_F(LeafReceiverMetricsTest, AStartAfterTheTimeIsMalformed)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx, Metrics(Reserved({}), {CumulativeSum({Point(1, kEncode + 1, kEncode)})}));
+    auto gauge =
+        mti::MetricRecord{.name = "g",
+                          .description = "",
+                          .unit = "",
+                          .data = mti::GaugeData{.points = {Point(1, kEncode + 1, kEncode)}}};
+    ExpectMalformed(*rx, Metrics(Reserved({}), {gauge}));
+    auto late = Histogram(1, 2);
+    late.start_time = Ns(kEncode + 1);
+    ExpectMalformed(*rx, Metrics(Reserved({}), {HistogramMetric(late)}));
+}
+
+TEST_F(LeafReceiverMetricsTest, AHistogramNeedsOneBucketMoreThanItsBounds)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx, Metrics(Reserved({}), {HistogramMetric(Histogram(3, 3))}));
+    ExpectMalformed(*rx, Metrics(Reserved({}), {HistogramMetric(Histogram(3, 0))}));
+    EXPECT_EQ(Send(*rx, Metrics(Reserved({}), {HistogramMetric(Histogram(3, 4))})).status,
+              mt::IngestStatus::Accepted);
+}
+
+// ---------------------------------------------------------------------------
+// A full node (ICP 0036): any valid type forwarded, Summary dropped
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, AFullNodesPayloadIsForwardedAsSentAndItsSummaryCounted)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto delta = CumulativeSum({Point(5, kArrival - kSecond, kArrival)});
+    std::get<mti::SumData>(delta.data).temporality = mti::AggregationTemporality::Delta;
+    mti::ExponentialHistogramPoint e;
+    e.start_time = Ns(kArrival - kSecond);
+    e.time = Ns(kArrival);
+    e.sum = 1.0;
+    auto payload = Metrics(
+        {{.key = "service.name", .value = std::string{"node"}}},
+        {delta,
+         mti::MetricRecord{.name = "e",
+                           .description = "",
+                           .unit = "",
+                           .data = mti::ExponentialHistogramData{
+                               .temporality = mti::AggregationTemporality::Delta, .points = {e}}}});
+    payload.summary_metrics = 1;
+    payload.summary_points = 3;
+    const auto r = Send(*rx, std::move(payload));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 2U);
+    EXPECT_EQ(r.metric_points_dropped, 3U);
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& batch = metrics_sink.offered.front();
+    EXPECT_TRUE(batch.full_node);
+    EXPECT_EQ(batch.points, 2U);
+    EXPECT_EQ(LastStart(), kArrival - kSecond) << "a full node's timestamps are used unchanged";
+    EXPECT_EQ(LastTime(), kArrival);
+    EXPECT_EQ(rx->Stats().leaves_tracked, 1U);
+}
+
+TEST_F(LeafReceiverMetricsTest, AnUndeclaredPayloadFromANonUnixSenderIsMalformed)
+{
+    auto rx = Make();
+    ExpectMalformed(*rx,
+                    Metrics({{.key = "service.name", .value = std::string{"node"}}},
+                            {CumulativeSum({Point(1)})}));
+}
+
+TEST_F(LeafReceiverMetricsTest, AFullNodesHistogramMayHaveNoBucketsButNotTheWrongNumber)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    EXPECT_EQ(Send(*rx, Metrics({}, {HistogramMetric(Histogram(3, 0))})).status,
+              mt::IngestStatus::Accepted);
+    ExpectMalformed(*rx, Metrics({}, {HistogramMetric(Histogram(3, 2))}));
+}
+
+// ---------------------------------------------------------------------------
+// Sequence numbers (design §4.3)
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, OneLostPayloadCountsOne)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1}));
+    (void)Send(*rx, LeafPayload({.seq = 3}));
+    EXPECT_EQ(rx->Stats().payloads_lost, 1U);
+    EXPECT_EQ(rx->Stats().metric_payloads_accepted, 2U);
+}
+
+TEST_F(LeafReceiverMetricsTest, ADuplicateIsDroppedAndCounted)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1}));
+    const auto r = Send(*rx, LeafPayload({.seq = 1}));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 0U);
+    EXPECT_EQ(r.metric_points_dropped, 1U);
+    EXPECT_EQ(metrics_sink.offered.size(), 1U);
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.payloads_duplicate, 1U);
+    EXPECT_EQ(stats.metric_payloads_accepted, 1U);
+    EXPECT_EQ(stats.payloads_rejected, 0U);
+}
+
+TEST_F(LeafReceiverMetricsTest, ALatePayloadIsDroppedAsStaleAndNeverReanchors)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1, .dropped_measurements = 1}));
+    (void)Send(*rx, LeafPayload({.seq = 3, .dropped_measurements = 1}));
+    const auto late = Send(*rx, LeafPayload({.seq = 2, .dropped_measurements = 1}));
+    EXPECT_EQ(late.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(late.metric_points_dropped, 1U);
+    (void)Send(*rx, LeafPayload({.seq = 4}));
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.payloads_stale, 1U);
+    EXPECT_EQ(stats.payloads_lost, 1U)
+        << "2 was counted lost and stays so: late metrics are dropped";
+    EXPECT_EQ(stats.leaf_restarts, 0U);
+    EXPECT_EQ(stats.leaf_reported_drops, 2U) << "a dropped payload's report was already counted";
+    EXPECT_EQ(metrics_sink.offered.size(), 3U);
+}
+
+// ---------------------------------------------------------------------------
+// The per-boot start (ICP 0050 Decision 2): stable across 100 payloads in each
+// time mode
+// ---------------------------------------------------------------------------
+
+/// Sends 100 payloads one minute apart, each received with up to 900 ms of
+/// link latency, and returns every start the sink saw.
+std::vector<std::int64_t> HundredStarts(const LeafReceiverMetricsTest& t,
+                                        mts::SdkLeafReceiver& rx,
+                                        const Header& first)
+{
+    constexpr int kPayloads = 100;
+    constexpr std::int64_t kMinute = 60 * kSecond;
+    constexpr std::int64_t kLatencyStep = 9'000'000;
+    std::vector<std::int64_t> starts;
+    for (int i = 0; i < kPayloads; ++i)
+    {
+        Header h = first;
+        h.seq = i + 1;
+        const std::int64_t elapsed = std::int64_t{i} * kMinute;
+        if (h.encode_time.has_value())
+        {
+            h.encode_time = *h.encode_time + elapsed;
+        }
+        const std::int64_t received = kArrival + elapsed + ((i % 100) * kLatencyStep);
+        auto payload =
+            Metrics(Reserved(h), {CumulativeSum({Point(i, kAttach, kEncode + elapsed)})});
+        EXPECT_EQ(t.Send(rx, std::move(payload), received).status, mt::IngestStatus::Accepted);
+        starts.push_back(t.LastStart());
+    }
+    return starts;
+}
+
+void ExpectAllEqual(const std::vector<std::int64_t>& starts, std::int64_t expected)
+{
+    ASSERT_FALSE(starts.empty());
+    for (const auto s : starts)
+    {
+        EXPECT_EQ(s, expected);
+    }
+}
+
+TEST_F(LeafReceiverMetricsTest, ConcentratorStampedWithAClockStartsAtArrivalMinusTimeSinceAttach)
+{
+    auto rx = Make();
+    ExpectAllEqual(HundredStarts(*this, *rx, {.mode = mt::LeafTimeMode::ConcentratorStamped}),
+                   kArrival - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, ConcentratorStampedWithNoClockStartsAtTheFirstArrival)
+{
+    auto rx = Make();
+    ExpectAllEqual(
+        HundredStarts(*this,
+                      *rx,
+                      {.mode = mt::LeafTimeMode::ConcentratorStamped, .encode_time = std::nullopt}),
+        kArrival);
+}
+
+TEST_F(LeafReceiverMetricsTest, BootRelativeStartsAtArrivalMinusTimeSinceAttach)
+{
+    auto rx = Make();
+    ExpectAllEqual(
+        HundredStarts(*this, *rx, {.mode = mt::LeafTimeMode::BootRelative, .boot_id = 7}),
+        kArrival - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, SyncRelativeStartsAtTheEncodeTimeMinusTimeSinceAttach)
+{
+    options.max_clock_skew = std::chrono::hours{24 * 365};
+    auto rx = Make();
+    // Synced: the leaf's clock is Unix, so its encode time is one too.
+    constexpr std::int64_t kUnixEncode = kArrival - (2 * kSecond);
+    const Header synced{
+        .mode = mt::LeafTimeMode::SyncRelative, .encode_time = kUnixEncode, .sync_age = kSecond};
+    std::vector<std::int64_t> starts;
+    for (int i = 0; i < 100; ++i)
+    {
+        Header h = synced;
+        h.seq = i + 1;
+        h.encode_time = kUnixEncode + (std::int64_t{i} * kSecond);
+        auto payload =
+            Metrics(Reserved(h),
+                    {CumulativeSum({Point(i, kUnixEncode - (kEncode - kAttach), *h.encode_time)})});
+        (void)Send(*rx, std::move(payload), kArrival + (std::int64_t{i} * kSecond) + (i * 1000));
+        starts.push_back(LastStart());
+    }
+    ExpectAllEqual(starts, kUnixEncode - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, TheTimeIsCorrectedByTheModeAndNeverPrecedesTheStart)
+{
+    auto rx = Make();
+    // Concentrator-stamped with a clock: t' = t + (R - E).
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival);
+    EXPECT_EQ(LastTime(), kArrival);
+    // A second payload that arrives faster than the first: its corrected time
+    // is before the cached start, which is pulled back to it.
+    auto h = Header{.seq = 2, .encode_time = kEncode + kSecond};
+    (void)Send(*rx,
+               Metrics(Reserved(h), {CumulativeSum({Point(1, kAttach, kEncode + kSecond)})}),
+               kArrival - (kEncode - kAttach) - kSecond + 1);
+    EXPECT_LE(LastStart(), LastTime());
+}
+
+// ---------------------------------------------------------------------------
+// Reboots: each trigger re-maps the start and counts leaf_restarts
+// ---------------------------------------------------------------------------
+
+TEST_F(LeafReceiverMetricsTest, EachRebootTriggerRemapsTheStart)
+{
+    auto rx = Make();
+    std::int64_t received = kArrival;
+    std::uint64_t restarts = 0;
+    const auto expect_remap = [&](const Header& h, const char* trigger)
+    {
+        received += 100 * kSecond;
+        (void)Send(*rx, LeafPayload(h), received);
+        ++restarts;
+        EXPECT_EQ(rx->Stats().leaf_restarts, restarts) << trigger;
+        EXPECT_EQ(LastStart(), received - (kEncode - kAttach)) << trigger;
+    };
+    (void)Send(*rx, LeafPayload({.seq = 1, .encode_time = 500 * kSecond}), received);
+    (void)Send(*rx, LeafPayload({.seq = 100, .encode_time = 600 * kSecond}), received);
+    // A second seq 1 that is not an exact duplicate.
+    expect_remap({.seq = 1, .encode_time = kEncode}, "second seq 1");
+    (void)Send(*rx, LeafPayload({.seq = 100, .encode_time = 600 * kSecond}), received);
+    // A seq beyond the reorder window.
+    expect_remap({.seq = 2, .encode_time = 601 * kSecond}, "seq beyond the window");
+    // An uptime more than 60 s below the highest seen.
+    expect_remap({.seq = 3, .encode_time = kEncode}, "uptime fell");
+    // A boot_id: adopted first, then a new one.
+    (void)Send(*rx, LeafPayload({.seq = 4, .encode_time = kEncode, .boot_id = 7}), received);
+    EXPECT_EQ(rx->Stats().leaf_restarts, restarts) << "the first boot_id is adopted";
+    expect_remap({.seq = 1, .encode_time = kEncode, .boot_id = 8}, "new boot_id");
+}
+
+TEST_F(LeafReceiverMetricsTest, APreviousBootPayloadIsStaleAndMovesNothing)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 5, .boot_id = 7}));
+    (void)Send(*rx, LeafPayload({.seq = 1, .boot_id = 8}), kArrival + kSecond);
+    ASSERT_EQ(rx->Stats().leaf_restarts, 1U);
+    const std::int64_t start = LastStart();
+
+    const auto stale = Send(*rx, LeafPayload({.seq = 6, .boot_id = 7}), kArrival + (2 * kSecond));
+    EXPECT_EQ(stale.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(stale.metric_points_dropped, 1U);
+    EXPECT_EQ(metrics_sink.offered.size(), 2U);
+
+    (void)Send(*rx, LeafPayload({.seq = 2, .boot_id = 8}), kArrival + (3 * kSecond));
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.payloads_stale, 1U);
+    EXPECT_EQ(stats.leaf_restarts, 1U);
+    EXPECT_EQ(stats.payloads_lost, 0U);
+    EXPECT_EQ(LastStart(), start);
+}
+
+/// A boot-relative trace payload of one span from boot @p boot_id.
+std::vector<mti::DecodedResourceSpans> TracePayload(std::int64_t boot_id)
+{
+    mti::DecodedResourceSpans rs;
+    rs.resource = {{.key = "microtel.leaf.proto", .value = std::int64_t{1}},
+                   {.key = "microtel.leaf.time_mode",
+                    .value = static_cast<std::int64_t>(mt::LeafTimeMode::BootRelative)},
+                   {.key = "microtel.leaf.encode_time", .value = kEncode},
+                   {.key = "microtel.leaf.boot_id", .value = boot_id}};
+    mti::SpanRecord span;
+    mt::TraceId::Bytes t{};
+    t.fill(1);
+    mt::SpanId::Bytes s{};
+    s.fill(2);
+    span.context = mt::SpanContext{.trace_id = mt::TraceId{t}, .span_id = mt::SpanId{s}};
+    span.start_time = Ns(kAttach);
+    span.end_time = Ns(kEncode);
+    rs.scopes.push_back(mti::DecodedScopeSpans{.scope = {}, .spans = {span}});
+    std::vector<mti::DecodedResourceSpans> v;
+    v.push_back(std::move(rs));
+    return v;
+}
+
+mt::IngestRequest TraceRequest()
+{
+    return mt::IngestRequest{.leaf_id = kLeaf,
+                             .payload = std::span<const std::byte>{kOneByte},
+                             .received_at = Ns(kArrival)};
+}
+
+TEST_F(LeafReceiverMetricsTest, ATracePayloadWithANewBootIdIsARebootForMetricsToo)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 9, .boot_id = 7}));
+    trace_decoder->result_to_return = TracePayload(8);
+    EXPECT_EQ(rx->Ingest(TraceRequest()).status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(rx->Stats().leaf_restarts, 1U);
+
+    // The new boot's metrics count from its own seq 1, from a new start.
+    (void)Send(*rx, LeafPayload({.seq = 2, .boot_id = 8}), kArrival + kSecond);
+    EXPECT_EQ(rx->Stats().payloads_lost, 1U);
+    EXPECT_EQ(LastStart(), kArrival + kSecond - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, ADelayedTraceOfThePreviousBootIsForwardedAndMovesNothing)
+{
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1, .boot_id = 7}));
+    (void)Send(*rx, LeafPayload({.seq = 1, .boot_id = 8}), kArrival + kSecond);
+    const std::int64_t start = LastStart();
+    trace_decoder->result_to_return = TracePayload(7);
+    const auto r = rx->Ingest(TraceRequest());
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(r.spans_accepted, 1U);
+    EXPECT_EQ(processor.received_spans.size(), 1U);
+
+    (void)Send(*rx, LeafPayload({.seq = 2, .boot_id = 8}), kArrival + (2 * kSecond));
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.leaf_restarts, 1U);
+    EXPECT_EQ(stats.payloads_stale, 0U) << "a forwarded trace is not stale";
+    EXPECT_EQ(stats.trace_payloads_accepted, 1U);
+    EXPECT_EQ(stats.payloads_accepted, 4U);
+    EXPECT_EQ(LastStart(), start);
+}
+
+TEST_F(LeafReceiverMetricsTest, EvictingALeafWithACachedStartCountsARemap)
+{
+    options.max_leaves = 1;
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "a");
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "b");
+    EXPECT_EQ(rx->Stats().metric_starts_remapped, 1U);
+    EXPECT_EQ(rx->Stats().leaves_evicted, 1U);
+}
+
+}  // namespace

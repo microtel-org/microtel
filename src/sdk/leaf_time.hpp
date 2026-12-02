@@ -60,6 +60,10 @@ struct SyncLimits
                                                          std::int64_t sync_age,
                                                          const SyncLimits& limits) noexcept;
 
+/// @brief One leaf timestamp @p t, in nanoseconds, corrected: `R` for a fixed
+///        correction, else `t + offset` clamped to `[0, INT64_MAX]`.
+[[nodiscard]] std::int64_t CorrectedTime(std::int64_t t, const TimeCorrection& correction) noexcept;
+
 /// @brief Rewrite a span's start, end and event timestamps (§3.6 step 1).
 void ApplyTimeCorrection(internal::SpanRecord& span, const TimeCorrection& correction) noexcept;
 

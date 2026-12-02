@@ -35,6 +35,9 @@ constexpr std::string_view kSyncAgeKey = "microtel.leaf.sync_age";
 constexpr std::string_view kBootIdKey = "microtel.leaf.boot_id";
 constexpr std::string_view kDroppedSpansKey = "microtel.leaf.dropped_spans";
 constexpr std::string_view kDroppedItemsKey = "microtel.leaf.dropped_items";
+constexpr std::string_view kSignalKey = "microtel.leaf.signal";
+constexpr std::string_view kSeqKey = "microtel.leaf.seq";
+constexpr std::string_view kDroppedMeasurementsKey = "microtel.leaf.dropped_measurements";
 
 constexpr std::string_view kServiceNameKey = "service.name";
 /// What the OTel SDK specification requires for a missing service name.
@@ -65,6 +68,9 @@ constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
         {kBootIdKey, &info.boot_id},
         {kDroppedSpansKey, &info.dropped_spans},
         {kDroppedItemsKey, &info.dropped_items},
+        {kSignalKey, &info.signal},
+        {kSeqKey, &info.seq},
+        {kDroppedMeasurementsKey, &info.dropped_measurements},
     };
     for (const auto& [name, slot] : slots)
     {
@@ -239,6 +245,19 @@ private:
     return std::ranges::find(attrs, key, &KeyValue::key) != attrs.end();
 }
 
+/// The envelope of ICP 0050 Decisions 4-5: the contract version and signal a
+/// payload of @p signal must declare.
+[[nodiscard]] bool EnvelopeAgrees(const LeafWireInfo& info, LeafSignal signal) noexcept
+{
+    if (signal == LeafSignal::Traces)
+    {
+        return info.proto == kLeafProtoVersion && !info.signal.has_value();
+    }
+    return info.proto == kLeafSignalsProtoVersion &&
+           info.signal == static_cast<std::int64_t>(signal) && info.seq.has_value() &&
+           *info.seq >= 1;
+}
+
 }  // namespace
 
 LeafWireInfo ReadWireInfo(const std::vector<KeyValue>& resource) noexcept
@@ -267,7 +286,7 @@ LeafWireInfo ReadWireInfo(const std::vector<KeyValue>& resource) noexcept
     return info;
 }
 
-std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info) noexcept
+std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info, LeafSignal signal) noexcept
 {
     if (!info.declared)
     {
@@ -275,7 +294,7 @@ std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info) noexcept
         // accepted only from a sender configured unix (ICP 0036).
         return LeafTimeMode::Unix;
     }
-    if (info.wrong_type || info.proto != kLeafProtoVersion || !info.time_mode.has_value())
+    if (info.wrong_type || !EnvelopeAgrees(info, signal) || !info.time_mode.has_value())
     {
         return std::nullopt;
     }
@@ -291,7 +310,10 @@ std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info) noexcept
             }
             return LeafTimeMode::SyncRelative;
         case static_cast<std::int64_t>(LeafTimeMode::BootRelative):
-            if (!info.encode_time.has_value() || !info.boot_id.has_value())
+            // A metrics payload carries its boot_id only when it is non-zero
+            // (ICP 0050 Decision 4).
+            if (!info.encode_time.has_value() ||
+                (signal == LeafSignal::Traces && !info.boot_id.has_value()))
             {
                 return std::nullopt;
             }
