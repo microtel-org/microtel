@@ -873,6 +873,66 @@ TEST_F(LeafReceiverMetricsTest, AnOversizedMetricsPayloadIsTooLargeUndecoded)
     EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadTooLarge), 1U);
 }
 
+// A sync-relative leaf sends as concentrator-stamped until it syncs (design
+// §4.3 "Pre-sync payloads"): the start cached then is not moved by the sync.
+TEST_F(LeafReceiverMetricsTest, AStartCachedBeforeTheSyncIsNotMovedByIt)
+{
+    options.max_clock_skew = std::chrono::hours{24 * 365};
+    auto rx = Make();
+    (void)Send(
+        *rx, LeafPayload({.seq = 1, .mode = mt::LeafTimeMode::ConcentratorStamped}), kArrival);
+    const std::int64_t start = LastStart();
+    EXPECT_EQ(start, kArrival - (kEncode - kAttach));
+
+    // Synced: Unix encode times, one second after the concentrator's clock.
+    for (std::int64_t seq = 2; seq <= 4; ++seq)
+    {
+        const std::int64_t unix_encode = kArrival + (seq * kSecond);
+        const Header h{.seq = seq,
+                       .mode = mt::LeafTimeMode::SyncRelative,
+                       .encode_time = unix_encode,
+                       .sync_age = kSecond};
+        auto payload = Metrics(
+            Reserved(h),
+            {CumulativeSum(
+                {Point(seq, unix_encode - (kEncode - kAttach) - (seq * kSecond), unix_encode)})});
+        EXPECT_EQ(Send(*rx, std::move(payload), unix_encode).status, mt::IngestStatus::Accepted);
+        EXPECT_EQ(LastStart(), start) << seq;
+        EXPECT_EQ(LastTime(), unix_encode) << "trusted: t' = t";
+    }
+    EXPECT_EQ(rx->Stats().leaf_restarts, 0U);
+}
+
+// A concentrator that meets a leaf part-way through its boot (it restarted,
+// or evicted the leaf) still reconstructs the start from the time since
+// attach, not from the first payload it happens to see.
+TEST_F(LeafReceiverMetricsTest, AFreshReceiverMeetingALeafLateReconstructsItsStart)
+{
+    constexpr std::int64_t kUp = 3600 * kSecond;
+    auto rx = Make();
+    const auto stamped = Send(*rx,
+                              Metrics(Reserved({.seq = 50, .encode_time = kAttach + kUp}),
+                                      {CumulativeSum({Point(1, kAttach, kAttach + kUp)})}),
+                              kArrival);
+    EXPECT_EQ(stamped.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(LastStart(), kArrival - kUp);
+    EXPECT_EQ(LastTime(), kArrival);
+    EXPECT_EQ(rx->Stats().payloads_lost, 0U);
+
+    options.max_clock_skew = std::chrono::hours{24 * 365};
+    auto synced_rx = Make();
+    constexpr std::int64_t kUnixEncode = kArrival - kSecond;
+    (void)Send(*synced_rx,
+               Metrics(Reserved({.seq = 50,
+                                 .mode = mt::LeafTimeMode::SyncRelative,
+                                 .encode_time = kUnixEncode,
+                                 .sync_age = kSecond}),
+                       {CumulativeSum({Point(1, kUnixEncode - kUp, kUnixEncode)})}),
+               kArrival);
+    EXPECT_EQ(LastStart(), kUnixEncode - kUp);
+    EXPECT_NE(LastStart(), LastTime());
+}
+
 // ---------------------------------------------------------------------------
 // Reboots: each trigger re-maps the start and counts leaf_restarts
 // ---------------------------------------------------------------------------
@@ -1022,24 +1082,29 @@ std::vector<std::byte> ReadVector(const std::filesystem::path& path)
 
 // Every committed golden metrics vector the leaf encodes (tests/leaf/vectors)
 // passes the envelope and validation, and is refused under any other signal.
-TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
+/// A receiver with both upb decoders in place of the mocks.
+std::unique_ptr<mts::SdkLeafReceiver> RealDecoders(LeafReceiverMetricsTest& t)
 {
-    // The upb decoder in place of the mock.
-    auto real = std::make_unique<mts::SdkLeafReceiver>(
-        options,
+    return std::make_unique<mts::SdkLeafReceiver>(
+        t.options,
         mts::LeafReceiverDeps{
             .owner = nullptr,
-            .sampler = &sampler,
-            .processor = &processor,
+            .sampler = &t.sampler,
+            .processor = &t.processor,
             .batch_processor = nullptr,
-            .diagnostics = &sink,
-            .decoder = std::make_unique<mtm::MockOtlpTraceDecoder>(),
+            .diagnostics = &t.sink,
+            .decoder = std::make_unique<mt::wire::OtlpTraceDecoder>(),
             .span_limits = {},
-            .clock = &wall,
-            .steady_clock = &steady,
+            .clock = &t.wall,
+            .steady_clock = &t.steady,
             .metrics_decoder = std::make_unique<mt::wire::OtlpMetricsDecoder>(),
-            .metrics_sink = &metrics_sink,
+            .metrics_sink = &t.metrics_sink,
         });
+}
+
+TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
+{
+    const auto real = RealDecoders(*this);
     int seen = 0;
     for (const auto& entry : std::filesystem::directory_iterator{MICROTEL_LEAF_VECTORS_DIR})
     {
@@ -1051,7 +1116,8 @@ TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
         ++seen;
         const auto bytes = ReadVector(entry.path());
         // A leaf id of its own per vector, so each starts its own sequence.
-        const mt::IngestRequest request{.leaf_id = name,
+        const std::string metrics_id = name + "-metrics";
+        const mt::IngestRequest request{.leaf_id = metrics_id,
                                         .payload = bytes,
                                         .received_at = Ns(kArrival),
                                         .signal = mt::LeafSignal::Metrics};
@@ -1060,12 +1126,41 @@ TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
         EXPECT_GT(r.metric_points_accepted, 0U) << name;
         EXPECT_EQ(r.metric_points_dropped, 0U) << name;
 
+        // The same bytes under the other signal, through the real trace
+        // decoder: the request type disagrees.
         auto as_traces = request;
+        as_traces.leaf_id = name;
         as_traces.signal = mt::LeafSignal::Traces;
         EXPECT_EQ(real->Ingest(as_traces).status, mt::IngestStatus::Malformed) << name;
     }
     EXPECT_GE(seen, 6);
     EXPECT_EQ(metrics_sink.offered.size(), static_cast<std::size_t>(seen));
+    EXPECT_TRUE(processor.received_spans.empty());
+}
+
+// The leaf's golden trace vectors, which the receiver accepts as traces, are
+// Malformed as metrics: the envelope's request type disagrees.
+TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenTraceVectorsAreMalformedAsMetrics)
+{
+    const auto real = RealDecoders(*this);
+    std::size_t traces_accepted = 0;
+    for (const char* const name : {"one_span.bin", "events.bin", "time_boot_relative.bin"})
+    {
+        const auto bytes = ReadVector(std::filesystem::path{MICROTEL_LEAF_VECTORS_DIR} / name);
+        mt::IngestRequest request{.leaf_id = name,
+                                  .payload = bytes,
+                                  .received_at = Ns(kArrival),
+                                  .signal = mt::LeafSignal::Traces};
+        const auto as_traces = real->Ingest(request);
+        EXPECT_EQ(as_traces.status, mt::IngestStatus::Accepted) << name;
+        traces_accepted += as_traces.spans_accepted;
+
+        request.signal = mt::LeafSignal::Metrics;
+        request.leaf_id = std::string_view{"other"};
+        EXPECT_EQ(real->Ingest(request).status, mt::IngestStatus::Malformed) << name;
+    }
+    EXPECT_GT(traces_accepted, 0U);
+    EXPECT_TRUE(metrics_sink.offered.empty());
 }
 
 // ---------------------------------------------------------------------------
