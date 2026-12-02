@@ -21,13 +21,14 @@ paths, the TOML parser and the response-size limits.
 
 ## v1.2 harnesses
 
-`leaf_ingest_fuzz` and `otlp_trace_decoder_fuzz` are built only with
-`MICROTEL_WITH_CONCENTRATOR=ON`, `leaf_backend_diff_fuzz` only with
+`leaf_ingest_fuzz`, `leaf_metrics_ingest_fuzz` and `otlp_trace_decoder_fuzz`
+are built only with `MICROTEL_WITH_CONCENTRATOR=ON`, `leaf_backend_diff_fuzz` only with
 `MICROTEL_BUILD_LEAF=ON`; the fuzz jobs set both.
 
 | File | Surface |
 |---|---|
 | `leaf_ingest_fuzz.cpp` | The concentrator's ingest path ([`leaf-concentrator-design.md`](../../docs/leaf-concentrator-design.md) §7.3, ICP 0031 ship gate 2): byte 0 picks the leaf id, the configured time mode, the unknown-leaf policy and whether `default_time_mode` is `unix` (ICP 0036); the rest is the payload, fed to `LeafReceiver::Ingest` on a live provider with the real upb decoder. It asserts that an accepted payload's three counts add up to the spans it decodes to, that a rejected one moves exactly one of `leaf_payload_malformed`, `leaf_payload_too_large` and `leaf_unknown` by one, that no reserved `microtel.leaf.*` key reaches a Resource, and that an accepted payload carried a span or reported leaf drops. Seeds are well-formed leaf payloads, undeclared full-node payloads under `unix`, header-only leaf payloads with and without drops, plus truncations and single-byte corruptions of each. |
+| `leaf_metrics_ingest_fuzz.cpp` | The concentrator's metrics ingest and its envelope check ([`leaf-metrics-logs-design.md`](../../docs/leaf-metrics-logs-design.md) §4.1, §4.3, §6; [ICP 0050](../../docs/icps/0050-leaf-metrics-logs-wire-and-ingest.md)): byte 0 is `leaf_ingest_fuzz`'s configuration byte, byte 1 picks `IngestRequest::signal` and whether the rest is a raw payload or describes a request built with the real encoder, whose type, every reserved key (`microtel.leaf.signal` included) and point shapes are chosen independently. Fed to `SdkLeafReceiver` with both upb decoders and a recording metrics sink. It asserts that only a logs payload is `Disabled`, that no accepted payload declares a signal other than the request's, that a structured request of the other type carrying a span or point is never accepted, that a rejected payload moves exactly one `leaf_payload_*` counter by one, that an accepted metrics payload's point counts add up to an independent decode's, that every batch offered to the sink has no reserved key in its Resource and `start <= time` on every point, and that both decode arenas stay within their cap. Seeds are the leaf's golden metrics and trace vectors under each signal, structured inputs, and truncations. |
 | `otlp_trace_decoder_fuzz.cpp` | `IOtlpTraceDecoder` alone, bytes 0-2 choosing random `DecodeLimits`, so decoder bugs are not hidden behind the receiver's validation. |
 | `leaf_backend_diff_fuzz.cpp` | Byte identity of the leaf's upb and wire encoder backends ([docs/leaf-concentrator-design.md](../../docs/leaf-concentrator-design.md) §7.2). The input is a program of leaf builder calls (`tests/leaf/diff/`), run on two identical leaves linked through `microtel_leaf_dual`; every call must return the same status on both, and every encode the same status, size and bytes, which must decode with upb. Needs `-DMICROTEL_BUILD_LEAF=ON`. |
 

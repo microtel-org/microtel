@@ -623,9 +623,12 @@ if(MICROTEL_WITH_CONCENTRATOR)
     microtel_add_test(
         NAME    leaf_receiver_metrics_test
         SOURCES leaf_receiver_metrics_test.cpp
-        LIBS    microtel_sdk)
+        LIBS    microtel_sdk microtel_encoder)
     target_include_directories(leaf_receiver_metrics_test
         PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    # The leaf's committed golden metrics vectors, fed through the real decoder.
+    target_compile_definitions(leaf_receiver_metrics_test PRIVATE
+        MICROTEL_LEAF_VECTORS_DIR="${PROJECT_SOURCE_DIR}/tests/leaf/vectors")
     target_compile_options(leaf_receiver_metrics_test PRIVATE
         -Wno-missing-field-initializers)
 

@@ -143,4 +143,15 @@ if(MICROTEL_WITH_CONCENTRATOR)
         NAME    otlp_trace_decoder_fuzz
         SOURCES otlp_trace_decoder_fuzz.cpp
         LIBS    microtel_encoder)
+
+    # v1.5 — the metrics ingest and the envelope check
+    # (docs/leaf-metrics-logs-design.md §6; ICP 0050): the receiver with both
+    # upb decoders, fed raw payloads and requests built with the encoder whose
+    # signal key and request type are chosen independently.
+    microtel_add_fuzz_target(
+        NAME    leaf_metrics_ingest_fuzz
+        SOURCES leaf_metrics_ingest_fuzz.cpp
+        LIBS    microtel_sdk microtel_encoder microtel_common)
+    target_compile_options(leaf_metrics_ingest_fuzz PRIVATE
+        -Wno-missing-field-initializers)
 endif()

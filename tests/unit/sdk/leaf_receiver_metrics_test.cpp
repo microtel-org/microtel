@@ -30,6 +30,7 @@
 #include "sdk/leaf_boot.hpp"
 #include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_receiver.hpp"
+#include "wire/encoder/otlp_metrics_decoder.hpp"
 
 #include <gtest/gtest.h>
 
@@ -37,6 +38,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -873,6 +877,72 @@ TEST_F(LeafReceiverMetricsTest, EvictingALeafWithACachedStartCountsARemap)
     (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "b");
     EXPECT_EQ(rx->Stats().metric_starts_remapped, 1U);
     EXPECT_EQ(rx->Stats().leaves_evicted, 1U);
+}
+
+// ---------------------------------------------------------------------------
+// The leaf's own payloads, through the real decoder
+// ---------------------------------------------------------------------------
+
+std::vector<std::byte> ReadVector(const std::filesystem::path& path)
+{
+    const std::ifstream in{path, std::ios::binary};
+    const std::vector<char> chars{std::istreambuf_iterator<char>{in.rdbuf()},
+                                  std::istreambuf_iterator<char>{}};
+    std::vector<std::byte> out;
+    out.reserve(chars.size());
+    for (const char c : chars)
+    {
+        out.push_back(static_cast<std::byte>(c));
+    }
+    return out;
+}
+
+// Every committed golden metrics vector the leaf encodes (tests/leaf/vectors)
+// passes the envelope and validation, and is refused under any other signal.
+TEST_F(LeafReceiverMetricsTest, TheLeafsGoldenMetricsVectorsAreAccepted)
+{
+    // The upb decoder in place of the mock.
+    auto real = std::make_unique<mts::SdkLeafReceiver>(
+        options,
+        mts::LeafReceiverDeps{
+            .owner = nullptr,
+            .sampler = &sampler,
+            .processor = &processor,
+            .batch_processor = nullptr,
+            .diagnostics = &sink,
+            .decoder = std::make_unique<mtm::MockOtlpTraceDecoder>(),
+            .span_limits = {},
+            .clock = &wall,
+            .steady_clock = &steady,
+            .metrics_decoder = std::make_unique<mt::wire::OtlpMetricsDecoder>(),
+            .metrics_sink = &metrics_sink,
+        });
+    int seen = 0;
+    for (const auto& entry : std::filesystem::directory_iterator{MICROTEL_LEAF_VECTORS_DIR})
+    {
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("metrics_") || entry.path().extension() != ".bin")
+        {
+            continue;
+        }
+        ++seen;
+        const auto bytes = ReadVector(entry.path());
+        // A leaf id of its own per vector, so each starts its own sequence.
+        const mt::IngestRequest request{.leaf_id = name,
+                                        .payload = bytes,
+                                        .received_at = Ns(kArrival),
+                                        .signal = mt::LeafSignal::Metrics};
+        const auto r = real->Ingest(request);
+        EXPECT_EQ(r.status, mt::IngestStatus::Accepted) << name;
+        EXPECT_GT(r.metric_points_accepted, 0U) << name;
+        EXPECT_EQ(r.metric_points_dropped, 0U) << name;
+
+        auto as_traces = request;
+        as_traces.signal = mt::LeafSignal::Traces;
+        EXPECT_EQ(real->Ingest(as_traces).status, mt::IngestStatus::Malformed) << name;
+    }
+    EXPECT_GE(seen, 6);
+    EXPECT_EQ(metrics_sink.offered.size(), static_cast<std::size_t>(seen));
 }
 
 }  // namespace
