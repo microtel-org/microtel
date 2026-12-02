@@ -315,6 +315,8 @@ TEST(OtlpMetricsDecoderTest, AnExponentialHistogramRoundTrips)
     p.time = Ns(200);
     p.count = 5;
     p.sum = 3.0;
+    p.min = 0.5;
+    p.max = 2.0;
     p.scale = -2;
     p.zero_count = 1;
     p.positive = {.offset = -1, .bucket_counts = {1, 2}};
@@ -334,6 +336,8 @@ TEST(OtlpMetricsDecoderTest, AnExponentialHistogramRoundTrips)
     const auto& q = e->points.at(0);
     EXPECT_EQ(q.count, 5U);
     EXPECT_EQ(q.sum, 3.0);
+    EXPECT_EQ(q.min, 0.5);
+    EXPECT_EQ(q.max, 2.0);
     EXPECT_EQ(q.scale, -2);
     EXPECT_EQ(q.zero_count, 1U);
     EXPECT_EQ(q.positive.offset, -1);
@@ -413,6 +417,35 @@ TEST(OtlpMetricsDecoderTest, AHistogramPointWithNoSumIsMalformed)
             opentelemetry_proto_metrics_v1_HistogramDataPoint_set_count(p, 1);
         });
     EXPECT_EQ(FailureOf(bytes), mti::DecodeFailure::Malformed);
+}
+
+TEST(OtlpMetricsDecoderTest, EveryPointTypeRefusesWhatItCannotRepresent)
+{
+    const auto gauge_without_value = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const g = opentelemetry_proto_metrics_v1_Metric_mutable_gauge(metric, arena);
+            (void)opentelemetry_proto_metrics_v1_Gauge_add_data_points(g, arena);
+        });
+    EXPECT_EQ(FailureOf(gauge_without_value), mti::DecodeFailure::Malformed);
+
+    const auto exponential_without_sum = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const e =
+                opentelemetry_proto_metrics_v1_Metric_mutable_exponential_histogram(metric, arena);
+            opentelemetry_proto_metrics_v1_ExponentialHistogram_set_aggregation_temporality(
+                e, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_DELTA);
+            (void)opentelemetry_proto_metrics_v1_ExponentialHistogram_add_data_points(e, arena);
+        });
+    EXPECT_EQ(FailureOf(exponential_without_sum), mti::DecodeFailure::Malformed);
+
+    const auto exponential_unspecified = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena) {
+            (void)opentelemetry_proto_metrics_v1_Metric_mutable_exponential_histogram(metric,
+                                                                                      arena);
+        });
+    EXPECT_EQ(FailureOf(exponential_unspecified), mti::DecodeFailure::Malformed);
 }
 
 TEST(OtlpMetricsDecoderTest, ATimestampPastTheClocksRangeIsMalformed)

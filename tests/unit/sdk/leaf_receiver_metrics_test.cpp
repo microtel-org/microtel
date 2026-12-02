@@ -761,6 +761,50 @@ TEST_F(LeafReceiverMetricsTest, TheTimeIsCorrectedByTheModeAndNeverPrecedesTheSt
     EXPECT_LE(LastStart(), LastTime());
 }
 
+TEST_F(LeafReceiverMetricsTest, AStaleSyncFallsBackToTheArrivalAndCountsIt)
+{
+    auto rx = Make();
+    // A sync an hour and a second old is not trusted (max_sync_age, 1 h).
+    const auto r = Send(
+        *rx, LeafPayload({.mode = mt::LeafTimeMode::SyncRelative, .sync_age = 3601 * kSecond}));
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(rx->Stats().time_fallbacks, 1U);
+    EXPECT_EQ(LastStart(), kArrival - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, APayloadWithNoPointsSetsNoStart)
+{
+    auto rx = Make();
+    const auto empty = Send(*rx, Metrics(Reserved({.seq = 1}), {}));
+    EXPECT_EQ(empty.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(empty.metric_points_accepted, 0U);
+    // The first payload with a point sets it, from its own arrival.
+    (void)Send(*rx, LeafPayload({.seq = 2}), kArrival + kSecond);
+    EXPECT_EQ(LastStart(), kArrival + kSecond - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, AHistogramOnlyPayloadSetsTheStartFromItsPoint)
+{
+    auto rx = Make();
+    EXPECT_EQ(Send(*rx, Metrics(Reserved({}), {HistogramMetric(Histogram(1, 2))})).status,
+              mt::IngestStatus::Accepted);
+    const auto& h =
+        std::get<mti::HistogramData>(metrics_sink.offered.back().scopes.at(0).metrics.at(0).data);
+    EXPECT_EQ(NsOf(h.points.at(0).start_time), kArrival - (kEncode - kAttach));
+}
+
+TEST_F(LeafReceiverMetricsTest, AnOversizedMetricsPayloadIsTooLargeUndecoded)
+{
+    options.max_payload_bytes = 1;
+    auto rx = Make();
+    const std::byte two[2] = {};
+    auto request = MetricsRequest();
+    request.payload = two;
+    EXPECT_EQ(rx->Ingest(request).status, mt::IngestStatus::TooLarge);
+    EXPECT_EQ(metrics_decoder->decode_call_count, 0);
+    EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadTooLarge), 1U);
+}
+
 // ---------------------------------------------------------------------------
 // Reboots: each trigger re-maps the start and counts leaf_restarts
 // ---------------------------------------------------------------------------
