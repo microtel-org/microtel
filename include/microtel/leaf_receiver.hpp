@@ -108,8 +108,9 @@ struct IngestResult
     std::uint32_t spans_sampled_out = 0;
     std::uint32_t spans_dropped = 0;           ///< dropped by limits or the processor
     std::uint32_t metric_points_accepted = 0;  ///< entered the metrics pipeline
-    /// dropped: `Summary` points from a full node, every point of a duplicate
-    /// or late leaf payload, or points the metrics pipeline had no room for
+    /// dropped: `Summary` points and histogram points with no `sum` from a
+    /// full node, every point of a duplicate or late leaf payload, or points
+    /// the metrics pipeline had no room for
     std::uint32_t metric_points_dropped = 0;
     std::uint32_t log_records_accepted = 0;  ///< always 0 until logs are ingested
     std::uint32_t log_records_dropped = 0;   ///< always 0 until logs are ingested

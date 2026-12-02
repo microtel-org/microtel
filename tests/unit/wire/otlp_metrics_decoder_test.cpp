@@ -405,7 +405,10 @@ TEST(OtlpMetricsDecoderTest, ANumberPointWithNoValueIsMalformed)
     EXPECT_EQ(FailureOf(bytes), mti::DecodeFailure::Malformed);
 }
 
-TEST(OtlpMetricsDecoderTest, AHistogramPointWithNoSumIsMalformed)
+// A histogram point with no sum has no HistogramPoint form; the caller
+// refuses it from a leaf and drops it from a full node (design §4.1), so the
+// decoder skips and counts it.
+TEST(OtlpMetricsDecoderTest, HistogramPointsWithNoSumAreSkippedAndCounted)
 {
     const auto bytes = Build(
         [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
@@ -413,10 +416,101 @@ TEST(OtlpMetricsDecoderTest, AHistogramPointWithNoSumIsMalformed)
             auto* const h = opentelemetry_proto_metrics_v1_Metric_mutable_histogram(metric, arena);
             opentelemetry_proto_metrics_v1_Histogram_set_aggregation_temporality(
                 h, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_CUMULATIVE);
-            auto* const p = opentelemetry_proto_metrics_v1_Histogram_add_data_points(h, arena);
-            opentelemetry_proto_metrics_v1_HistogramDataPoint_set_count(p, 1);
+            auto* const unsummed =
+                opentelemetry_proto_metrics_v1_Histogram_add_data_points(h, arena);
+            opentelemetry_proto_metrics_v1_HistogramDataPoint_set_count(unsummed, 1);
+            auto* const summed = opentelemetry_proto_metrics_v1_Histogram_add_data_points(h, arena);
+            opentelemetry_proto_metrics_v1_HistogramDataPoint_set_count(summed, 2);
+            opentelemetry_proto_metrics_v1_HistogramDataPoint_set_sum(summed, 3.0);
         });
-    EXPECT_EQ(FailureOf(bytes), mti::DecodeFailure::Malformed);
+    const auto r = Decode(bytes);
+    ASSERT_TRUE(r.has_value());
+    EXPECT_EQ(r->front().points_without_sum, 1U);
+    const auto& h = std::get<mti::HistogramData>(r->front().scopes.at(0).metrics.at(0).data);
+    ASSERT_EQ(h.points.size(), 1U);
+    EXPECT_EQ(h.points[0].count, 2U);
+
+    const auto exponential = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const e =
+                opentelemetry_proto_metrics_v1_Metric_mutable_exponential_histogram(metric, arena);
+            opentelemetry_proto_metrics_v1_ExponentialHistogram_set_aggregation_temporality(
+                e, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_DELTA);
+            (void)opentelemetry_proto_metrics_v1_ExponentialHistogram_add_data_points(e, arena);
+            (void)opentelemetry_proto_metrics_v1_ExponentialHistogram_add_data_points(e, arena);
+        });
+    const auto e = Decode(exponential);
+    ASSERT_TRUE(e.has_value());
+    EXPECT_EQ(e->front().points_without_sum, 2U);
+    EXPECT_TRUE(std::get<mti::ExponentialHistogramData>(e->front().scopes.at(0).metrics.at(0).data)
+                    .points.empty());
+}
+
+TEST(OtlpMetricsDecoderTest, HistogramMinAndMaxStayAbsentWhenAbsent)
+{
+    auto h = HistPoint(2);
+    h.min.reset();
+    h.max.reset();
+    const auto r = Decode(Encode({mti::MetricRecord{
+        .name = "h",
+        .description = "",
+        .unit = "",
+        .data = mti::HistogramData{.temporality = mti::AggregationTemporality::Cumulative,
+                                   .points = {h}}}}));
+    ASSERT_TRUE(r.has_value());
+    const auto& p =
+        std::get<mti::HistogramData>(r->front().scopes.at(0).metrics.at(0).data).points.at(0);
+    EXPECT_FALSE(p.min.has_value());
+    EXPECT_FALSE(p.max.has_value());
+
+    mti::ExponentialHistogramPoint e;
+    e.time = Ns(200);
+    e.sum = 1.0;
+    const auto er = Decode(Encode({mti::MetricRecord{
+        .name = "e",
+        .description = "",
+        .unit = "",
+        .data = mti::ExponentialHistogramData{.temporality = mti::AggregationTemporality::Delta,
+                                              .points = {e}}}}));
+    ASSERT_TRUE(er.has_value());
+    const auto& q =
+        std::get<mti::ExponentialHistogramData>(er->front().scopes.at(0).metrics.at(0).data)
+            .points.at(0);
+    EXPECT_FALSE(q.min.has_value());
+    EXPECT_FALSE(q.max.has_value());
+}
+
+TEST(OtlpMetricsDecoderTest, AnUnrepresentableHistogramPointAttributeIsMalformed)
+{
+    const auto histogram = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const h = opentelemetry_proto_metrics_v1_Metric_mutable_histogram(metric, arena);
+            opentelemetry_proto_metrics_v1_Histogram_set_aggregation_temporality(
+                h, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_CUMULATIVE);
+            auto* const p = opentelemetry_proto_metrics_v1_Histogram_add_data_points(h, arena);
+            opentelemetry_proto_metrics_v1_HistogramDataPoint_set_sum(p, 1.0);
+            AddKvlist(opentelemetry_proto_metrics_v1_HistogramDataPoint_add_attributes(p, arena),
+                      arena);
+        });
+    EXPECT_EQ(FailureOf(histogram), mti::DecodeFailure::Malformed);
+
+    const auto exponential = Build(
+        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
+        {
+            auto* const e =
+                opentelemetry_proto_metrics_v1_Metric_mutable_exponential_histogram(metric, arena);
+            opentelemetry_proto_metrics_v1_ExponentialHistogram_set_aggregation_temporality(
+                e, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_DELTA);
+            auto* const p =
+                opentelemetry_proto_metrics_v1_ExponentialHistogram_add_data_points(e, arena);
+            opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_set_sum(p, 1.0);
+            AddKvlist(opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_add_attributes(
+                          p, arena),
+                      arena);
+        });
+    EXPECT_EQ(FailureOf(exponential), mti::DecodeFailure::Malformed);
 }
 
 TEST(OtlpMetricsDecoderTest, EveryPointTypeRefusesWhatItCannotRepresent)
@@ -428,17 +522,6 @@ TEST(OtlpMetricsDecoderTest, EveryPointTypeRefusesWhatItCannotRepresent)
             (void)opentelemetry_proto_metrics_v1_Gauge_add_data_points(g, arena);
         });
     EXPECT_EQ(FailureOf(gauge_without_value), mti::DecodeFailure::Malformed);
-
-    const auto exponential_without_sum = Build(
-        [](UpbMetric* metric, UpbResource*, upb_Arena* arena)
-        {
-            auto* const e =
-                opentelemetry_proto_metrics_v1_Metric_mutable_exponential_histogram(metric, arena);
-            opentelemetry_proto_metrics_v1_ExponentialHistogram_set_aggregation_temporality(
-                e, opentelemetry_proto_metrics_v1_AGGREGATION_TEMPORALITY_DELTA);
-            (void)opentelemetry_proto_metrics_v1_ExponentialHistogram_add_data_points(e, arena);
-        });
-    EXPECT_EQ(FailureOf(exponential_without_sum), mti::DecodeFailure::Malformed);
 
     const auto exponential_unspecified = Build(
         [](UpbMetric* metric, UpbResource*, upb_Arena* arena) {

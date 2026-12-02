@@ -20,7 +20,8 @@ namespace microtel::sdk
 {
 
 /// @brief Whether a leaf's payload passes §4.1: `Sum`, `Gauge` and
-///        `Histogram` only (no `Summary`, no exponential histogram),
+///        `Histogram` only (no `Summary`, no exponential histogram, every
+///        histogram point with its `sum`),
 ///        cumulative, `start <= time` on every point, and every histogram
 ///        point with one bucket more than its bounds.
 [[nodiscard]] bool LeafMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept;

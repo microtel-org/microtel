@@ -39,7 +39,7 @@
 //      of leaf_payload_malformed, leaf_payload_too_large and leaf_unknown, by
 //      one, the one its status names.
 //   5. An accepted metrics payload's two point counts add up to the points
-//      an independent decode finds, Summary's included; every batch the sink
+//      an independent decode finds, Summary's and sum-less ones included; every batch the sink
 //      was offered carries a Resource with no `microtel.leaf.*` key and has
 //      `start <= time` on every point.
 //   6. Each decode arena stayed within its cap, and the cap was
@@ -384,7 +384,7 @@ void CheckRejected(const mt::IngestResult& r, const mtm::FakeDiagnosticsSink& si
     Require((r.status == mt::IngestStatus::UnknownLeaf) == (unknown == 1));
 }
 
-/// Points, Summary's included, an independent decode finds.
+/// Points, Summary's and sum-less ones included, an independent decode finds.
 std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
 {
     const mtw::OtlpMetricsDecoder decoder;
@@ -399,7 +399,7 @@ std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
     std::uint64_t n = 0;
     for (const auto& rm : *decoded)
     {
-        n += rm.summary_points + mts::DecodedPoints(rm);
+        n += rm.summary_points + rm.points_without_sum + mts::DecodedPoints(rm);
     }
     return n;
 }

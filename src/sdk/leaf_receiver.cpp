@@ -706,8 +706,10 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     // A leaf's start comes from the per-boot cache; a full node's is its own.
     ApplyMetricTimes(rm, correction, info.declared ? decision.metric_start : std::nullopt);
 
-    // A full node's Summary points have no MetricData: dropped and counted.
-    result.metric_points_dropped = static_cast<std::uint32_t>(rm.summary_points);
+    // A full node's Summary points, and its histogram points with no sum,
+    // have no MetricData: dropped and counted (§4.1).
+    result.metric_points_dropped =
+        static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
     auto resource = ResourceFor(payload, 0);
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
         .leaf_id = payload.leaf_id,

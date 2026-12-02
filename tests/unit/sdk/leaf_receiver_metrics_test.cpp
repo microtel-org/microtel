@@ -594,6 +594,31 @@ TEST_F(LeafReceiverMetricsTest, AFullNodesPayloadIsForwardedAsSentAndItsSummaryC
     EXPECT_EQ(rx->Stats().leaves_tracked, 1U);
 }
 
+// Decision of 2026-12-01 (design §4.1): a full node's histogram point with no
+// sum is dropped and counted as its Summary points are; a leaf always sends
+// one, so a leaf payload without it stays malformed.
+TEST_F(LeafReceiverMetricsTest, AFullNodesHistogramPointsWithNoSumAreDroppedAndCounted)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto payload = Metrics({}, {HistogramMetric(Histogram(1, 2))});
+    payload.points_without_sum = 2;
+    payload.summary_points = 1;
+    payload.summary_metrics = 1;
+    const auto r = Send(*rx, std::move(payload));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 1U);
+    EXPECT_EQ(r.metric_points_dropped, 3U);
+}
+
+TEST_F(LeafReceiverMetricsTest, ALeafsHistogramPointWithNoSumIsMalformed)
+{
+    auto rx = Make();
+    auto payload = Metrics(Reserved({}), {HistogramMetric(Histogram(1, 2))});
+    payload.points_without_sum = 1;
+    ExpectMalformed(*rx, std::move(payload));
+}
+
 TEST_F(LeafReceiverMetricsTest, AnUndeclaredPayloadFromANonUnixSenderIsMalformed)
 {
     auto rx = Make();

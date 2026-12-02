@@ -54,6 +54,11 @@ struct DecodedResourceMetrics
     std::uint64_t summary_metrics = 0;
     /// The data points of those `Summary` metrics.
     std::uint64_t summary_points = 0;
+    /// `Histogram` and `ExponentialHistogram` points with no `sum`, which
+    /// `HistogramPoint` cannot hold: skipped and counted, so the caller can
+    /// refuse them from a leaf and count them as dropped from a full node
+    /// (design §4.1). Their metrics keep the points that have one.
+    std::uint64_t points_without_sum = 0;
     /// Resource attributes lost because `AttributeValue` cannot hold them
     /// (`kvlist_value`, nested or mixed-type arrays), as for traces.
     std::uint64_t dropped_resource_attributes = 0;
@@ -75,12 +80,12 @@ struct DecodedResourceMetrics
 /// - a `Sum`, `Histogram` or `ExponentialHistogram` whose temporality is
 ///   neither delta nor cumulative;
 /// - a number point with no value;
-/// - a histogram point with no `sum`;
 /// - a timestamp past the range of `system_clock`;
 /// - a point attribute `AttributeValue` cannot hold: dropping it would merge
 ///   two series into one, so the payload is refused instead.
 ///
-/// `Summary` metrics are counted and skipped, exemplars are not decoded, and
+/// `Summary` metrics and histogram points with no `sum` are counted and
+/// skipped, exemplars are not decoded, and
 /// Resource attributes `AttributeValue` cannot hold are dropped and counted.
 /// Semantic checks (temporality, `start <= time`, histogram bucket counts, the
 /// reserved leaf attributes) belong to the caller.

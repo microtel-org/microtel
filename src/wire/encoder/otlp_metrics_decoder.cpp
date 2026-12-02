@@ -137,10 +137,6 @@ bool ConvertNumberPoint(const UpbNumberPoint* p, internal::NumberPoint& out)
 
 bool ConvertHistogramPoint(const UpbHistPoint* p, internal::HistogramPoint& out)
 {
-    if (!opentelemetry_proto_metrics_v1_HistogramDataPoint_has_sum(p))
-    {
-        return false;
-    }
     out.count = opentelemetry_proto_metrics_v1_HistogramDataPoint_count(p);
     out.sum = opentelemetry_proto_metrics_v1_HistogramDataPoint_sum(p);
     if (opentelemetry_proto_metrics_v1_HistogramDataPoint_has_min(p))
@@ -181,10 +177,6 @@ internal::ExponentialHistogramBuckets ConvertBuckets(const UpbExpBuckets* b)
 
 bool ConvertExponentialPoint(const UpbExpPoint* p, internal::ExponentialHistogramPoint& out)
 {
-    if (!opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_has_sum(p))
-    {
-        return false;
-    }
     out.count = opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_count(p);
     out.sum = opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_sum(p);
     if (opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_has_min(p))
@@ -230,6 +222,32 @@ bool ConvertPoints(const UpbPoint* const* points,
     return true;
 }
 
+/// Every point of @p points that has a `sum` through @p convert into @p out;
+/// one that has none is skipped and counted in @p unsummed.
+template <typename UpbPoint, typename Point, typename HasSum, typename Convert>
+bool ConvertSummedPoints(const UpbPoint* const* points,
+                         std::size_t n,
+                         std::vector<Point>& out,
+                         std::uint64_t& unsummed,
+                         HasSum has_sum,
+                         Convert convert)
+{
+    out.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        if (!has_sum(points[i]))
+        {
+            ++unsummed;
+            continue;
+        }
+        if (!convert(points[i], out.emplace_back()))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Metrics: one per data case
 // ---------------------------------------------------------------------------
@@ -268,7 +286,7 @@ std::optional<internal::MetricData> ConvertGauge(const UpbMetric* m)
     return data;
 }
 
-std::optional<internal::MetricData> ConvertHistogram(const UpbMetric* m)
+std::optional<internal::MetricData> ConvertHistogram(const UpbMetric* m, std::uint64_t& unsummed)
 {
     const auto* const h = opentelemetry_proto_metrics_v1_Metric_histogram(m);
     const auto temporality =
@@ -280,14 +298,19 @@ std::optional<internal::MetricData> ConvertHistogram(const UpbMetric* m)
     internal::HistogramData data{.temporality = *temporality, .points = {}};
     std::size_t n = 0;
     const UpbHistPoint* const* points = opentelemetry_proto_metrics_v1_Histogram_data_points(h, &n);
-    if (!ConvertPoints(points, n, data.points, ConvertHistogramPoint))
+    if (!ConvertSummedPoints(points,
+                             n,
+                             data.points,
+                             unsummed,
+                             opentelemetry_proto_metrics_v1_HistogramDataPoint_has_sum,
+                             ConvertHistogramPoint))
     {
         return std::nullopt;
     }
     return data;
 }
 
-std::optional<internal::MetricData> ConvertExponential(const UpbMetric* m)
+std::optional<internal::MetricData> ConvertExponential(const UpbMetric* m, std::uint64_t& unsummed)
 {
     const auto* const e = opentelemetry_proto_metrics_v1_Metric_exponential_histogram(m);
     const auto temporality = ToTemporality(
@@ -300,15 +323,21 @@ std::optional<internal::MetricData> ConvertExponential(const UpbMetric* m)
     std::size_t n = 0;
     const UpbExpPoint* const* points =
         opentelemetry_proto_metrics_v1_ExponentialHistogram_data_points(e, &n);
-    if (!ConvertPoints(points, n, data.points, ConvertExponentialPoint))
+    if (!ConvertSummedPoints(points,
+                             n,
+                             data.points,
+                             unsummed,
+                             opentelemetry_proto_metrics_v1_ExponentialHistogramDataPoint_has_sum,
+                             ConvertExponentialPoint))
     {
         return std::nullopt;
     }
     return data;
 }
 
-/// The data of @p m; nullopt for a metric with none.
-std::optional<internal::MetricData> ConvertData(const UpbMetric* m)
+/// The data of @p m; nullopt for a metric with none. Histogram points with no
+/// sum are counted in @p unsummed.
+std::optional<internal::MetricData> ConvertData(const UpbMetric* m, std::uint64_t& unsummed)
 {
     switch (opentelemetry_proto_metrics_v1_Metric_data_case(m))
     {
@@ -317,9 +346,9 @@ std::optional<internal::MetricData> ConvertData(const UpbMetric* m)
         case opentelemetry_proto_metrics_v1_Metric_data_gauge:
             return ConvertGauge(m);
         case opentelemetry_proto_metrics_v1_Metric_data_histogram:
-            return ConvertHistogram(m);
+            return ConvertHistogram(m, unsummed);
         case opentelemetry_proto_metrics_v1_Metric_data_exponential_histogram:
-            return ConvertExponential(m);
+            return ConvertExponential(m, unsummed);
         default:
             return std::nullopt;
     }
@@ -382,7 +411,7 @@ bool ConvertScopeMetrics(const UpbScopeMet* sm, internal::DecodedResourceMetrics
             out.summary_points += PointsOf(metrics[i]);
             continue;
         }
-        auto data = ConvertData(metrics[i]);
+        auto data = ConvertData(metrics[i], out.points_without_sum);
         if (!data.has_value())
         {
             return false;

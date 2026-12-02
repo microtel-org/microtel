@@ -96,7 +96,7 @@ template <typename Data>
 
 bool LeafMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept
 {
-    return rm.summary_metrics == 0 && AllMetrics(rm, LeafMetricValid);
+    return rm.summary_metrics == 0 && rm.points_without_sum == 0 && AllMetrics(rm, LeafMetricValid);
 }
 
 bool NodeMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept
