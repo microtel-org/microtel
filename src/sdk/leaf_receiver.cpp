@@ -226,16 +226,20 @@ void SdkLeafReceiver::IngestOrThrow(const IngestRequest& request, IngestResult& 
     {
         return;
     }
+    // A payload dropped whole (a duplicate, late or stale one) is reported as
+    // such even when it carried no point.
+    bool dropped_whole = false;
     if (metrics)
     {
-        EnqueueMetrics(payload, result);
+        dropped_whole = !EnqueueMetrics(payload, result);
     }
     else
     {
         Enqueue(payload, result);
         m_counters.trace_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     }
-    const bool dropped = result.spans_dropped > 0 || result.metric_points_dropped > 0;
+    const bool dropped =
+        dropped_whole || result.spans_dropped > 0 || result.metric_points_dropped > 0;
     result.status = dropped ? IngestStatus::PartiallyAccepted : IngestStatus::Accepted;
 }
 
@@ -690,7 +694,7 @@ std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& pay
     return update.anchor;
 }
 
-void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
+bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
 {
     auto& rm = payload.metrics.front();
     const LeafWireInfo& info = payload.infos.front();
@@ -701,7 +705,7 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         // A duplicate, late or stale payload: its values are already, or no
         // longer, the leaf's latest (§4.3).
         result.metric_points_dropped = points;
-        return;
+        return false;
     }
     m_counters.metric_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_measurements),
@@ -723,9 +727,15 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     // have no MetricData: dropped and counted (§4.1).
     result.metric_points_dropped =
         static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
+    if (points == 0)
+    {
+        // Nothing to hold: no empty leaf snapshot, and no full-node entry the
+        // queue's point cap could not see (§4.2).
+        return true;
+    }
     auto resource = ResourceFor(payload, 0);
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
-        .leaf_id = payload.leaf_id,
+        .leaf_id = std::move(payload.leaf_id),
         .full_node = !info.declared,
         .boot_epoch = boot.decision.epoch,
         .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
@@ -734,6 +744,7 @@ void SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         .points = points,
     });
     (taken ? result.metric_points_accepted : result.metric_points_dropped) += points;
+    return true;
 }
 
 bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootUpdate& boot)

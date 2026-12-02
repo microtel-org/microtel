@@ -812,6 +812,45 @@ TEST_F(LeafReceiverMetricsTest, APayloadWithNoPointsSetsNoStart)
     EXPECT_EQ(LastStart(), kArrival + kSecond - (kEncode - kAttach));
 }
 
+// A batch with no point is never offered: it would be an empty snapshot of a
+// leaf, or a full node's FIFO entry that the queue's point cap cannot see.
+TEST_F(LeafReceiverMetricsTest, APayloadWithNoPointIsNeverOffered)
+{
+    auto rx = Make();
+    EXPECT_EQ(Send(*rx, Metrics(Reserved({.seq = 1}), {})).status, mt::IngestStatus::Accepted);
+    EXPECT_TRUE(metrics_sink.offered.empty());
+    EXPECT_EQ(rx->Stats().metric_payloads_accepted, 1U);
+}
+
+// A dropped payload is reported the same whether or not it had points.
+TEST_F(LeafReceiverMetricsTest, ADroppedPayloadWithNoPointIsNotReportedAccepted)
+{
+    auto rx = Make();
+    (void)Send(*rx, Metrics(Reserved({.seq = 2}), {}));
+    const auto duplicate = Send(*rx, Metrics(Reserved({.seq = 2}), {}));
+    EXPECT_EQ(duplicate.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(duplicate.metric_points_dropped, 0U);
+    const auto late = Send(*rx, Metrics(Reserved({.seq = 1}), {}));
+    EXPECT_EQ(late.status, mt::IngestStatus::PartiallyAccepted);
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.payloads_duplicate, 1U);
+    EXPECT_EQ(stats.payloads_stale, 1U);
+}
+
+TEST_F(LeafReceiverMetricsTest, AFullNodesSummaryOnlyPayloadIsCountedAndNotOffered)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto payload = Metrics({{.key = "service.name", .value = std::string{"node"}}}, {});
+    payload.summary_metrics = 2;
+    payload.summary_points = 5;
+    const auto r = Send(*rx, std::move(payload));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 0U);
+    EXPECT_EQ(r.metric_points_dropped, 5U);
+    EXPECT_TRUE(metrics_sink.offered.empty());
+}
+
 TEST_F(LeafReceiverMetricsTest, AHistogramOnlyPayloadSetsTheStartFromItsPoint)
 {
     auto rx = Make();

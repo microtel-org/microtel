@@ -196,8 +196,11 @@ private:
     /// sample. @return the anchor, unset when there is none to use.
     [[nodiscard]] std::optional<std::int64_t> ObserveTraceBoot(const Payload& payload,
                                                                std::size_t index);
-    /// Sequence, time correction and hand-off of an admitted metrics payload.
-    void EnqueueMetrics(Payload& payload, IngestResult& result);
+    /// Sequence, time correction and hand-off of an admitted metrics payload;
+    /// a batch with no point is not offered. Moves the leaf id out.
+    /// @return false when the payload was dropped whole as a duplicate, late
+    ///         or stale one.
+    [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
     /// The leaf's boot and sequence state for a metrics payload from a leaf,
     /// counted; false when the payload is to be dropped.
     [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);
