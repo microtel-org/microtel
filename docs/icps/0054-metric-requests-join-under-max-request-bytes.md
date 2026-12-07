@@ -34,4 +34,4 @@ None. No signature changes. A full node whose metric batches fit under its cap s
 
 - **A separate metrics byte cap.** Rejected: the cap exists for the link and the concentrator's `max_payload_bytes`, which do not depend on the signal, and a second knob would let the two disagree.
 - **Concurrent requests, a bounded number at a time** (the first version of PR 4b). Rejected: it kept the transport's queue from overflowing but not the order of a stream's points, nor the count of requests per collection.
-- **A group `Export` for metrics, as `IBatchGroupExporter` is for traces.** Deferred: it is an interface change, and without it a collection leaves as at most two requests (the reader's first batch alone, then the rest).
+- **A group `Export` for metrics, as `IBatchGroupExporter` is for traces.** Deferred: it is an interface change, and without it a collection may be split across the exporter worker's drains, each joined, still in order.

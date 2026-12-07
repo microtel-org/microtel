@@ -1240,8 +1240,9 @@ passed or `Shutdown` has stopped waiting. A collector that has gone quiet so
 costs the drain one deadline, and one that answers, if only on a retry after
 a restart, gets all of it. The metric reader hands
 its batches over one `Export` at a time (there is no group interface for
-metrics), so a collection may leave as two requests: the first batch alone,
-then the rest. No internal interface changes; the byte cap's reach is
+metrics), so a collection may be split across the worker's drains, as many
+as the times it wakes while the reader is still handing batches over; each
+drain is joined, and the requests stay in order. No internal interface changes; the byte cap's reach is
 [ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md).
 
 *Alternative considered:* an `IOtlpEncoder::EncodeMany(std::span<const
