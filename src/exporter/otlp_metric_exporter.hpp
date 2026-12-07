@@ -5,6 +5,7 @@
 
 #include "microtel/internal/clock.hpp"
 #include "microtel/internal/diagnostics_sink.hpp"
+#include "microtel/internal/encoded_payload.hpp"
 #include "microtel/internal/metric_encoder.hpp"
 #include "microtel/internal/metric_exporter.hpp"
 #include "microtel/internal/wire_codec.hpp"
@@ -21,6 +22,10 @@
 namespace microtel::exporter
 {
 
+/// @brief Default most data points in one joined metrics request: the trace
+///        exporter's default request size, in points.
+inline constexpr std::size_t kDefaultMaxPointsPerRequest = 512;
+
 /// @brief Configuration for `OtlpMetricExporter`.
 struct OtlpMetricExporterConfig
 {
@@ -31,6 +36,15 @@ struct OtlpMetricExporterConfig
     std::chrono::milliseconds export_deadline{std::chrono::seconds(10)};
     /// @brief Retry / backoff policy — the same engine and defaults as traces.
     RetryPolicyConfig retry_policy{};
+    /// @brief Most data points one export request may carry when the worker
+    ///        joins a drain's batches into one request (`trace` exporter:
+    ///        `max_spans_per_request`). A batch is never split: one larger
+    ///        than this goes as a request of its own.
+    std::size_t max_points_per_request = kDefaultMaxPointsPerRequest;
+    /// @brief Most encoded bytes one joined request may carry; 0 for no cap.
+    ///        A join stops before the batch that would take the request past
+    ///        it; a batch over it alone still goes alone and whole.
+    std::size_t max_request_bytes = 0;
     /// @brief Called once from `Shutdown`, on the thread running it, when the
     /// drain wait expires, before the worker is joined; empty for none. The
     /// SDK sets it for an application `ExportTransport`, to call its `Cancel`
@@ -44,6 +58,19 @@ struct OtlpMetricExporterConfig
 /// Owns a worker thread. `Export` is non-blocking: it enqueues the batch and
 /// returns immediately. The worker drains the queue, encodes each batch via
 /// `IMetricEncoder`, and submits the encoded bytes to `IWireCodec::Send`.
+///
+/// **One drain, joined.** The batches the worker drains together are joined
+/// into one `ExportMetricsServiceRequest`, up to `max_points_per_request`
+/// points and `max_request_bytes` bytes, by concatenating their encodings
+/// (`wire::ConcatenateMetricsRequests`), as the trace exporter does
+/// (`docs/leaf-concentrator-design.md` §3.6.1). A concentrator's collection
+/// is one batch per leaf, so this is what keeps it to a few requests. When a
+/// drain needs more than one request they go one after another, in queue
+/// order, each resolved, retries included, before the next is sent, so the
+/// order of one stream's points on the wire is the queue's. They share one
+/// deadline, `export_deadline` from the drain's start: once it has passed, or
+/// once `Shutdown` has stopped waiting, the rest are not sent, and each of
+/// their batches is counted as failed (`retry_budget_exhausted`).
 ///
 /// The `IWireCodec` must be pointed at the OTLP metrics endpoint
 /// (`/v1/metrics` for HTTP, metrics gRPC path for gRPC-over-HTTP/2).
@@ -93,6 +120,25 @@ private:
     ///        was exported. Kept by the caller if this throws part-way.
     void ProcessBatches(std::vector<internal::MetricBatchHandle>& batches,
                         std::vector<bool>& delivered);
+
+    /// @brief The batches `[first, first + count)` of one drain, as one
+    ///        request.
+    struct RequestRange
+    {
+        std::size_t first = 0;
+        std::size_t count = 0;
+    };
+
+    /// @brief Split one drain into requests by points and, when set, encoded
+    ///        size. @p parts are the batches' encodings, index for index.
+    [[nodiscard]] std::vector<RequestRange> GroupIntoRequests(
+        const std::vector<internal::MetricBatchHandle>& batches,
+        const std::vector<internal::EncodedPayload>& parts) const;
+    /// @brief Encode the batches of @p request and join them, for a retry.
+    [[nodiscard]] internal::EncodedPayload EncodeRequest(
+        const std::vector<internal::MetricBatchHandle>& batches, const RequestRange& request);
+    /// @brief The data points of @p batch.
+    [[nodiscard]] static std::size_t PointCount(const internal::MetricBatchHandle& batch) noexcept;
 
     /// @name `OtlpExporterBase` hooks.
     /// @{

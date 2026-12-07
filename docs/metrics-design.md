@@ -196,10 +196,16 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
 - **A concentrator's reader** collects from a `CompositeMetricProducer`: the
   SDK's `MetricProducer`, then the leaf metrics queue
   ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
-- **The exporter sends one request per batch**, a drain's requests
-  concurrently but at most 32 at once, half of what the transport lets wait
-  (`ConnectOptions::max_pending_requests`): past that it refuses a request as
-  `transport_busy` and each retry costs a backoff.
+- **The exporter joins what it drains into one request**, up to
+  `max_points_per_request` points (512) and, when set, `max_request_bytes`,
+  as the trace exporter does
+  ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1). A
+  drain that needs more requests sends them one after another, in queue
+  order, each resolved before the next, sharing one `export_deadline`; past
+  it, or once `Shutdown` has stopped waiting, the rest are not sent and are
+  counted failed. A concentrator's collection is one batch per leaf, and
+  sending those as one request each, concurrently, overran the transport's
+  request queue and lost the order of a stream's points.
 - **The metrics pipeline is separate from the span `BatchSpanProcessor`** (its
   own collection + serialization path) but **shares the nghttp2 transport
   connection** to the endpoint. Rationale: metrics collection is pull-at-interval

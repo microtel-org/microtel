@@ -20,14 +20,19 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -91,7 +96,9 @@ TEST(OtlpMetricExporterTest, Export_MultipleExports_AllProcessed)
 
     ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
     EXPECT_EQ(encoder.encode_call_count.load(), 3);
-    EXPECT_EQ(codec.send_call_count.load(), 3);
+    // One request per drain: the worker may take them in one drain or three.
+    EXPECT_GE(codec.send_call_count.load(), 1);
+    EXPECT_LE(codec.send_call_count.load(), 3);
 }
 
 // ---------------------------------------------------------------------------
@@ -735,4 +742,316 @@ TEST(OtlpMetricExporterTest, Shutdown_ABatchThatFailed_ReturnsFailed)
 
     (void)exporter.Export(MakeBatch());
     EXPECT_EQ(exporter.Shutdown(kFlushTimeout), mt::Status::Failed);
+}
+
+// ---------------------------------------------------------------------------
+// One drain, joined into requests (#568; the trace exporter's
+// docs/leaf-concentrator-design.md §3.6.1). A concentrator's collection is one
+// batch per leaf: sent one request each, all at once, they overran the
+// transport, and their order on the wire was lost.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+/// A batch named @p name with @p points points, each of @p name's value.
+mti::MetricBatchHandle PointBatch(const std::string& name, std::size_t points = 1)
+{
+    mti::SumData data{.temporality = mti::AggregationTemporality::Delta,
+                      .is_monotonic = true,
+                      .points = std::vector<mti::NumberPoint>(points)};
+    std::vector<mti::MetricRecord> metrics;
+    metrics.push_back(
+        mti::MetricRecord{.name = name, .description = "", .unit = "", .data = std::move(data)});
+    return mti::MetricBatchHandle{std::move(metrics),
+                                  std::make_shared<mt::Resource>(),
+                                  mti::InstrumentationScope{.name = "test", .version = "0.1"}};
+}
+
+/// Encodes a batch as its first metric's name followed by ';', so a joined
+/// request reads as the names of its batches, in order.
+class NameEncoder final : public mti::IMetricEncoder
+{
+public:
+    [[nodiscard]] mti::EncodedPayload Encode(const mti::MetricBatchHandle& batch) override
+    {
+        const std::span<const mti::MetricRecord> metrics = batch.Metrics();
+        const std::string text = (metrics.empty() ? std::string{} : metrics.front().name) + ";";
+        auto bytes = std::make_unique<std::byte[]>(text.size());
+        std::memcpy(bytes.get(), text.data(), text.size());
+        return mti::EncodedPayload{std::move(bytes), text.size()};
+    }
+};
+
+/// A scripted codec that records every request and when it was sent.
+///
+/// - Serves `script` in order, then `fallback`.
+/// - `hold_first`: the first `Send` waits until `Release`, so the test can
+///   queue batches behind it.
+/// - `blackhole`: every `Send` waits out its deadline, or until `Cancel`,
+///   which wakes only the `Send` in flight, as a real link's does.
+class ScriptedCodec final : public mti::IWireCodec
+{
+public:
+    std::deque<mti::WireResult> script;
+    mti::WireResult fallback{.success = true};
+    bool hold_first = false;
+    bool blackhole = false;
+
+    [[nodiscard]] mti::WireResult Send(mti::EncodedPayload&& payload,
+                                       std::chrono::milliseconds deadline) override
+    {
+        const mti::EncodedPayload request = std::move(payload);
+        std::unique_lock lock{m_mu};
+        const auto bytes = request.Bytes();
+        m_sent.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        m_deadlines.push_back(deadline);
+        ++m_in_flight;
+        m_max_in_flight = std::max(m_max_in_flight, m_in_flight);
+        m_cv.notify_all();
+        if (hold_first && m_sent.size() == 1)
+        {
+            m_cv.wait(lock, [this] { return m_released; });
+        }
+        if (blackhole)
+        {
+            const std::size_t cancels = m_cancels;
+            (void)m_cv.wait_for(lock, deadline, [this, cancels] { return m_cancels > cancels; });
+            --m_in_flight;
+            return mti::WireResult{.success = false, .retryable = true};
+        }
+        --m_in_flight;
+        if (script.empty())
+        {
+            return fallback;
+        }
+        mti::WireResult r = script.front();
+        script.pop_front();
+        return r;
+    }
+
+    void Release()
+    {
+        const std::scoped_lock lock{m_mu};
+        m_released = true;
+        m_cv.notify_all();
+    }
+
+    void Cancel()
+    {
+        const std::scoped_lock lock{m_mu};
+        ++m_cancels;
+        m_cv.notify_all();
+    }
+
+    [[nodiscard]] bool WaitForSends(std::size_t n)
+    {
+        std::unique_lock lock{m_mu};
+        return m_cv.wait_for(
+            lock, std::chrono::seconds(5), [this, n] { return m_sent.size() >= n; });
+    }
+
+    [[nodiscard]] std::vector<std::string> Sent() const
+    {
+        const std::scoped_lock lock{m_mu};
+        return m_sent;
+    }
+
+    [[nodiscard]] std::vector<std::chrono::milliseconds> Deadlines() const
+    {
+        const std::scoped_lock lock{m_mu};
+        return m_deadlines;
+    }
+
+    [[nodiscard]] std::size_t MaxInFlight() const
+    {
+        const std::scoped_lock lock{m_mu};
+        return m_max_in_flight;
+    }
+
+private:
+    mutable std::mutex m_mu;
+    std::condition_variable m_cv;
+    std::vector<std::string> m_sent;
+    std::vector<std::chrono::milliseconds> m_deadlines;
+    std::size_t m_in_flight = 0;
+    std::size_t m_max_in_flight = 0;
+    std::size_t m_cancels = 0;
+    bool m_released = false;
+};
+
+using Names = std::vector<std::string>;
+
+/// Hold the worker in a first request ("first;"), queue @p names behind it,
+/// then let it go: they are drained together.
+void QueueBehindAHeldRequest(mte::OtlpMetricExporter& exporter,
+                             ScriptedCodec& codec,
+                             const Names& names,
+                             std::size_t points = 1)
+{
+    ASSERT_EQ(exporter.Export(PointBatch("first")), mti::ExportResult::Success);
+    ASSERT_TRUE(codec.WaitForSends(1));
+    for (const auto& name : names)
+    {
+        ASSERT_EQ(exporter.Export(PointBatch(name, points)), mti::ExportResult::Success);
+    }
+    codec.Release();
+}
+
+}  // namespace
+
+TEST(OtlpMetricExporterTest, OneDrainIsOneRequestInQueueOrder)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, {}, &sink};
+    QueueBehindAHeldRequest(exporter, codec, {"delta.3", "delta.4", "b", "c"});
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "delta.3;delta.4;b;c;"}));
+    EXPECT_EQ(sink.batches_sent, 5U) << "counted once per batch, as before joining";
+}
+
+TEST(OtlpMetricExporterTest, ADrainOverThePointCapIsSeveralRequestsOneAfterAnother)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 4;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg};
+    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c", "d", "e"}, 2);
+    ASSERT_TRUE(exporter.Export(PointBatch("huge", 9)) == mti::ExportResult::Success);
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    const Names sent = codec.Sent();
+    ASSERT_GE(sent.size(), 4U);
+    EXPECT_EQ(sent[1], "a;b;");
+    EXPECT_EQ(sent[2], "c;d;");
+    EXPECT_EQ(codec.MaxInFlight(), 1U) << "never two requests at once";
+    EXPECT_EQ(sent.back(), "huge;") << "a batch over the cap goes alone, whole";
+}
+
+TEST(OtlpMetricExporterTest, ADrainOverTheByteCapIsSeveralRequests)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_request_bytes = 6;  // "aa;bb;" fits, a third does not
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg};
+    QueueBehindAHeldRequest(exporter, codec, {"aa", "bb", "cc"});
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "aa;bb;", "cc;"}));
+}
+
+// A retried request is resolved before the next is sent, so the order on the
+// wire stays the queue's.
+TEST(OtlpMetricExporterTest, ARetriedRequestIsResolvedBeforeTheNextIsSent)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    codec.script = {mti::WireResult{.success = true}, RetryableFailure()};
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    cfg.retry_policy = ZeroDelayRetry(3);
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;", "a;", "b;", "c;"}));
+    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryableFailureRecovered), 1U);
+    EXPECT_EQ(sink.batches_sent, 4U);
+}
+
+// A collector that cannot be reached: every request fails, each counted once
+// per batch, and the next drain is tried afresh.
+TEST(OtlpMetricExporterTest, AConnectFailureFailsEveryBatchOfTheDrainOnce)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.fallback = mti::WireResult{
+        .success = false,
+        .retryable = true,
+        .error = mt::Error{.kind = mt::Error::Kind::Network, .message = "connect refused"}};
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 2;
+    cfg.retry_policy = ZeroDelayRetry(1);
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    for (const char* const name : {"a", "b", "c"})
+    {
+        (void)exporter.Export(PointBatch(name));
+    }
+    EXPECT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Failed);
+    EXPECT_EQ(sink.batches_failed, 3U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 3U);
+    EXPECT_EQ(sink.last_error_message, "connect refused");
+
+    codec.fallback = mti::WireResult{.success = true};
+    (void)exporter.Export(PointBatch("d"));
+    EXPECT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+}
+
+// The requests of one drain share its deadline: against a collector that never
+// answers, the first takes it all and the rest are not sent, each of their
+// batches counted.
+TEST(OtlpMetricExporterTest, TheRequestsOfADrainShareItsDeadline)
+{
+    constexpr auto kDeadline = std::chrono::milliseconds(200);
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.blackhole = true;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    cfg.export_deadline = kDeadline;
+    cfg.retry_policy = ZeroDelayRetry(1);
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    constexpr std::size_t kBatches = 50;
+    for (std::size_t i = 0; i < kBatches; ++i)
+    {
+        (void)exporter.Export(PointBatch("leaf" + std::to_string(i)));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(exporter.ForceFlush(std::chrono::seconds(10)), mt::Status::Failed);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 5 * kDeadline)
+        << "not one deadline per request";
+    const auto deadlines = codec.Deadlines();
+    ASSERT_FALSE(deadlines.empty());
+    EXPECT_LE(deadlines.front(), kDeadline);
+    EXPECT_LT(codec.Sent().size(), kBatches);
+    EXPECT_EQ(sink.batches_failed, kBatches);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), kBatches);
+}
+
+// Shutdown against a never-answering collector, with many leaves queued:
+// the request in flight is cancelled (the application transport's hook) and
+// no further request of the drain is sent, so Shutdown keeps to its timeout.
+TEST(OtlpMetricExporterTest, ShutdownAgainstABlackholedCollectorKeepsToItsTimeout)
+{
+    constexpr auto kTimeout = std::chrono::milliseconds(300);
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.blackhole = true;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    cfg.export_deadline = std::chrono::seconds(5);
+    cfg.retry_policy = ZeroDelayRetry(1);
+    cfg.on_shutdown_timeout = [&codec] { codec.Cancel(); };
+    constexpr std::size_t kLeaves = 1000;
+    cfg.max_queue_size = kLeaves;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    for (std::size_t i = 0; i < kLeaves; ++i)
+    {
+        (void)exporter.Export(PointBatch("leaf" + std::to_string(i)));
+    }
+    ASSERT_TRUE(codec.WaitForSends(1));
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(exporter.Shutdown(kTimeout), mt::Status::TimedOut);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, kTimeout + std::chrono::milliseconds(500));
+    EXPECT_EQ(codec.Sent().size(), 1U) << "nothing sent after the shutdown timeout";
+    EXPECT_EQ(sink.batches_failed, kLeaves) << "and every batch accounted for";
 }

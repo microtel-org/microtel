@@ -14,7 +14,11 @@
 namespace microtel::wire
 {
 
-internal::EncodedPayload ConcatenateTraceRequests(std::span<internal::EncodedPayload> parts)
+namespace
+{
+
+/// The bytes of @p parts, one after another.
+internal::EncodedPayload Concatenate(std::span<internal::EncodedPayload> parts)
 {
     if (parts.size() == 1)
     {
@@ -41,6 +45,18 @@ internal::EncodedPayload ConcatenateTraceRequests(std::span<internal::EncodedPay
         }
     }
     return internal::EncodedPayload{std::move(bytes), total};
+}
+
+}  // namespace
+
+internal::EncodedPayload ConcatenateTraceRequests(std::span<internal::EncodedPayload> parts)
+{
+    return Concatenate(parts);
+}
+
+internal::EncodedPayload ConcatenateMetricsRequests(std::span<internal::EncodedPayload> parts)
+{
+    return Concatenate(parts);
 }
 
 }  // namespace microtel::wire

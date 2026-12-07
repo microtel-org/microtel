@@ -345,7 +345,17 @@ TEST(ExportTransportBuilderTest, Retry_MetricRequestIsByteIdentical)
             p.GetMeter("m")->CreateCounter<std::int64_t>("a")->Add(7, {});
             p.GetMeter("m2")->CreateCounter<double>("b")->Add(1.5, {});
         });
-    ExpectTheFirstRequestRetriedByteForByte(attempts);
+    // The metric exporter joins what one drain holds into one request
+    // (#568): the two scopes leave as one request, or as two when the worker
+    // took the first before the second was queued. Either way the failed
+    // first attempt is retried byte for byte, and before anything else is
+    // sent.
+    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
+    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
+    if (attempts.size() == 3U)
+    {
+        EXPECT_NE(attempts[2], attempts[0]);
+    }
 }
 
 TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)

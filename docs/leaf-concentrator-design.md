@@ -1222,6 +1222,20 @@ bench found it (issue #345): with 100 leaves, half the spans were refused as
 256 × `max_export_batch_size` spans, the most the handle bound ever admitted,
 and raises the handle bound to match so it never binds first.
 
+*Metrics too* (#568, [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md)
+§4.2). A concentrator's metric collection is one `MetricBatchHandle` per leaf,
+so `OtlpMetricExporter` joins a drain the same way
+(`ConcatenateMetricsRequests`: `ExportMetricsServiceRequest` too has one field,
+`repeated ResourceMetrics resource_metrics = 1`), up to `max_points_per_request`
+points (512) and, when set, `max_request_bytes`. When a drain needs several
+requests they go one after another in queue order, each resolved, retries
+included, before the next, so a stream's points (a full node's deltas) reach
+the collector in order; they share one `export_deadline`, and none is sent
+once it has passed or `Shutdown` has stopped waiting. The metric reader hands
+its batches over one `Export` at a time (there is no group interface for
+metrics), so a collection may leave as two requests: the first batch alone,
+then the rest. No interface changes.
+
 *Alternative considered:* an `IOtlpEncoder::EncodeMany(std::span<const
 BatchHandle>)` that builds one upb message tree for all handles. It produces
 the same bytes up to field order within the request, but changes a locked

@@ -486,6 +486,7 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
   - A payload that still does not fit is dropped whole. Its points are counted `queue_full` (unit: points) and in `IngestResult::metric_points_dropped`.
   - Snapshots are also bounded by `2 × max_leaves`. Evicting a leaf (§4.5) drops its undrained snapshots, counted the same way.
 - **Drain.** Every `Collect` drains the whole queue into one `MetricBatchHandle` per leaf Resource, and per full-node payload (per scope, for a payload with several). That includes the periodic tick, the collection `ForceFlush` runs, and the final collection `Shutdown` runs, so `ForceFlush()` and `Shutdown()` export everything accepted before the call.
+  - The metric exporter joins each drain into one request, up to 512 points, in queue order ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1, metrics), so a collection of a fleet is a few requests, not one per leaf.
   - After `Shutdown` begins, `Ingest` returns `ShutDown` and is counted in `payloads_post_shutdown` (ICP 0035), and the queue is closed before the final collection, so nothing enters it after the final drain: an `Ingest` already past the first check has its points counted `post_shutdown`.
 
 ### 4.3 Sequence numbers, reboots and reordering
