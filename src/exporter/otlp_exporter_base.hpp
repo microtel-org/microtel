@@ -173,7 +173,7 @@ public:
         if (!outcome.in_time)
         {
             // Before the hook: the worker sends no further request after it.
-            m_shutdown_timed_out.store(true, std::memory_order_release);
+            m_shutdown_timed_out.store(true);
         }
         if (!outcome.in_time && on_timeout)
         {
@@ -255,7 +255,7 @@ protected:
     ///        that sends one request after another sends no further one.
     [[nodiscard]] bool ShutdownTimedOut() const noexcept
     {
-        return m_shutdown_timed_out.load(std::memory_order_acquire);
+        return m_shutdown_timed_out.load();
     }
 
     /// @brief Retry loop and final-outcome accounting, for `ProcessBatches`.
