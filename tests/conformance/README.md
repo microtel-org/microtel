@@ -148,14 +148,14 @@ test over both protocols, against `/out/leaf-metrics.jsonl`.
 | Test | What the collector must have decoded |
 |---|---|
 | `EveryKindReachesTheCollector` | a counter, up-down counter, both gauge types and a histogram: each value, cumulative, with the exact time and start; the leaf's Resource with its transport id and no `microtel.leaf.*` key |
-| `ManyLeavesEachUnderItsOwnResource` | 200 leaves in one collection, each exactly once under its own `device.id`, none of their requests refused as `transport_busy` |
+| `ManyLeavesEachUnderItsOwnResource` | 200 leaves in one collection, each exactly once under its own `device.id`, joined into a few requests, none refused as `transport_busy` |
 | `ALostPayloadIsRepairedByTheNext` | a payload dropped on the link counts one in `payloads_lost`, and the next gives the right cumulative value on the same stream (same start) |
 | `PayloadsBetweenCollectionsCoalesce` | only the newest of three payloads, a duplicate and a late one refused |
 | `ARebootKeepsThePreRebootValue` | the old boot's last value and the new boot's, each with its own start |
 | `TimeModesCorrectTimestamps` | sync-relative and boot-relative times and starts, to the nanosecond |
 | `MalformedPayloadsAreRejectedAndCounted` | a truncated payload, and one handed over as traces: both `Malformed`, neither at the collector |
 | `ShutdownExportsWhatWasAccepted` | what `Shutdown`'s final collection drained; a later payload is `ShutDown` |
-| `AFullNodesDeltaPayloadsAreEachForwarded` | a C++ node's two delta payloads, each once, still delta |
+| `AFullNodesDeltaPayloadsAreEachForwarded` | a C++ node's five delta payloads, each once, still delta, and in the order it sent them |
 | `ALeafSendingSpansAndMetricsReachesBothPipelines` | all-on only: one leaf's span and metrics, under one Resource |
 
 ### `support/` — 7 headers, included as `conformance/support/<name>.hpp`

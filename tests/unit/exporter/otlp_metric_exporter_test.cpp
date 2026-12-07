@@ -797,6 +797,9 @@ public:
     std::deque<mti::WireResult> script;
     mti::WireResult fallback{.success = true};
     bool hold_first = false;
+    /// When set, the `Send` of this number (from 1) waits too, until
+    /// `ReleaseHeld`.
+    std::size_t hold_send = 0;
     bool blackhole = false;
 
     [[nodiscard]] mti::WireResult Send(mti::EncodedPayload&& payload,
@@ -813,6 +816,10 @@ public:
         if (hold_first && m_sent.size() == 1)
         {
             m_cv.wait(lock, [this] { return m_released; });
+        }
+        if (hold_send != 0 && m_sent.size() == hold_send)
+        {
+            m_cv.wait(lock, [this] { return m_held_released; });
         }
         if (blackhole)
         {
@@ -835,6 +842,13 @@ public:
     {
         const std::scoped_lock lock{m_mu};
         m_released = true;
+        m_cv.notify_all();
+    }
+
+    void ReleaseHeld()
+    {
+        const std::scoped_lock lock{m_mu};
+        m_held_released = true;
         m_cv.notify_all();
     }
 
@@ -879,6 +893,7 @@ private:
     std::size_t m_max_in_flight = 0;
     std::size_t m_cancels = 0;
     bool m_released = false;
+    bool m_held_released = false;
 };
 
 using Names = std::vector<std::string>;
@@ -1104,4 +1119,32 @@ TEST(OtlpMetricExporterTest, TheBatchCapStillBindsBatchesOfNoPoint)
     EXPECT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
     EXPECT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Dropped);
     codec.Release();
+}
+
+// Shutdown while a drain's first request is in flight, with no hook to cancel
+// it (HTTP, gRPC): that request ends as the collector answers, and the rest
+// of the drain is not sent, each of its batches counted.
+TEST(OtlpMetricExporterTest, ShutdownMidDrainSendsNoFurtherRequestOfIt)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    codec.hold_send = 2;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+    ASSERT_TRUE(codec.WaitForSends(2));
+    std::thread answer{[&codec]
+                       {
+                           std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                           codec.ReleaseHeld();
+                       }};
+    EXPECT_EQ(exporter.Shutdown(std::chrono::milliseconds(50)), mt::Status::TimedOut);
+    answer.join();
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;"}));
+    EXPECT_EQ(sink.batches_sent, 2U);
+    EXPECT_EQ(sink.batches_failed, 2U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 2U);
 }

@@ -545,8 +545,11 @@ private:
     std::shared_ptr<Link> m_link;
 };
 
-// Each of a full node's delta payloads is exported, with the node's own
-// temporality and Resource and no microtel.leaf.* key.
+/// The full node's deltas, one payload each.
+constexpr std::array<std::int64_t, 5> kNodeDeltas{3, 4, 5, 6, 7};
+
+// Each of a full node's delta payloads is exported, in order, with the node's
+// own temporality and Resource and no microtel.leaf.* key.
 TEST_P(LeafMetricsE2e, AFullNodesDeltaPayloadsAreEachForwarded)
 {
     ASSERT_NE(m_receiver, nullptr) << kNoConcentrator;
@@ -565,7 +568,7 @@ TEST_P(LeafMetricsE2e, AFullNodesDeltaPayloadsAreEachForwarded)
     const std::shared_ptr<microtel::Provider> node = std::move(*built);
     const auto counter =
         node->GetMeter("node.e2e", "1.0")->CreateCounter<std::int64_t>(marker + ".node");
-    for (const std::int64_t n : {3, 4})
+    for (const std::int64_t n : kNodeDeltas)
     {
         counter->Add(n, {});
         ASSERT_EQ(node->ForceFlush(kFlushTimeout), microtel::Status::Completed);
@@ -584,13 +587,17 @@ TEST_P(LeafMetricsE2e, AFullNodesDeltaPayloadsAreEachForwarded)
         EXPECT_EQ(r.status, microtel::IngestStatus::Accepted);
         accepted += r.metric_points_accepted;
     }
-    ASSERT_GE(accepted, 2U);
+    ASSERT_GE(accepted, kNodeDeltas.size());
 
     Flush();
-    const auto exports = ReadExports(marker + ".node", 2);
-    for (const char* const value : {R"("asInt":"3")", R"("asInt":"4")"})
+    // In the order the node sent them: each payload of a delta stream must
+    // reach the collector after the one before it.
+    const auto exports = ReadExports(marker + ".node", kNodeDeltas.size());
+    ASSERT_EQ(exports.size(), kNodeDeltas.size());
+    for (std::size_t i = 0; i < kNodeDeltas.size(); ++i)
     {
-        ExpectContains(ExportWith(exports, value), R"("aggregationTemporality":1)");
+        ExpectContains(exports[i], R"("asInt":")" + std::to_string(kNodeDeltas.at(i)) + R"(")");
+        ExpectContains(exports[i], R"("aggregationTemporality":1)");
     }
     const std::string resource = ReadMetric(marker + ".node", kResourceMetricsLevel);
     ExpectContains(resource,
@@ -599,7 +606,8 @@ TEST_P(LeafMetricsE2e, AFullNodesDeltaPayloadsAreEachForwarded)
     ExpectContains(resource, R"("scope":{"name":"node.e2e","version":"1.0"})");
     EXPECT_EQ(resource.find("microtel.leaf."), std::string::npos) << resource;
     Fence();
-    EXPECT_EQ(Exports(marker + ".node"), 2U) << "each once, never coalesced or re-aggregated";
+    EXPECT_EQ(Exports(marker + ".node"), kNodeDeltas.size())
+        << "each once, never coalesced or re-aggregated";
 }
 
 #if MICROTEL_LEAF_TRACES
