@@ -63,6 +63,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -685,6 +686,13 @@ struct ExporterPack
     };
 }
 
+/// @brief @p a + @p b, or the largest `size_t` when that overflows.
+[[nodiscard]] constexpr std::size_t SaturatingAdd(std::size_t a, std::size_t b) noexcept
+{
+    return a > std::numeric_limits<std::size_t>::max() - b ? std::numeric_limits<std::size_t>::max()
+                                                           : a + b;
+}
+
 /// @brief The metric exporter's configuration for either transport.
 ///
 /// @param on_shutdown_timeout `OtlpMetricExporterConfig`'s hook; empty for none.
@@ -701,8 +709,12 @@ struct ExporterPack
         // One collection drains the whole leaf metrics queue as one batch per
         // leaf and per full-node payload (leaf-metrics-logs-design.md §4.2),
         // each of at least one point. Room for all of them besides the
-        // Provider's own, or a fleet's points are accepted and then dropped.
-        ex_cfg.max_queue_size += cfg.concentrator.max_queued_leaf_metric_points;
+        // Provider's own, in batches and in points, or a fleet's points are
+        // accepted and then dropped. Saturated: size_t is 32 bits on some
+        // targets, and the option is a uint32.
+        const std::size_t leaf_points = cfg.concentrator.max_queued_leaf_metric_points;
+        ex_cfg.max_queue_size = SaturatingAdd(ex_cfg.max_queue_size, leaf_points);
+        ex_cfg.max_queued_points = SaturatingAdd(ex_cfg.max_queued_points, leaf_points);
     }
     return ex_cfg;
 }

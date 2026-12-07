@@ -54,6 +54,20 @@ static mti::MetricBatchHandle MakeBatchOf(std::size_t metric_count)
     };
 }
 
+/// A batch named @p name with @p points points, each of @p name's value.
+static mti::MetricBatchHandle PointBatch(const std::string& name, std::size_t points = 1)
+{
+    mti::SumData data{.temporality = mti::AggregationTemporality::Delta,
+                      .is_monotonic = true,
+                      .points = std::vector<mti::NumberPoint>(points)};
+    std::vector<mti::MetricRecord> metrics;
+    metrics.push_back(
+        mti::MetricRecord{.name = name, .description = "", .unit = "", .data = std::move(data)});
+    return mti::MetricBatchHandle{std::move(metrics),
+                                  std::make_shared<mt::Resource>(),
+                                  mti::InstrumentationScope{.name = "test", .version = "0.1"}};
+}
+
 static mti::MetricBatchHandle MakeBatch()
 {
     return MakeBatchOf(0);
@@ -204,7 +218,8 @@ TEST(OtlpMetricExporterTest, Diagnostics_FailedExport_RecordsBatchFailedAndMessa
     EXPECT_EQ(sink.last_error_message, "HTTP 401");
 }
 
-TEST(OtlpMetricExporterTest, Diagnostics_QueueFull_CountsEveryMetricInTheRejectedBatch)
+// Counted in points, the unit of a metric record (docs/error-model.md §3).
+TEST(OtlpMetricExporterTest, Diagnostics_QueueFull_CountsEveryPointInTheRejectedBatch)
 {
     mtmk::MockMetricEncoder encoder;
     mtmk::MockWireCodec codec;
@@ -213,9 +228,9 @@ TEST(OtlpMetricExporterTest, Diagnostics_QueueFull_CountsEveryMetricInTheRejecte
     cfg.max_queue_size = 0;
     mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
 
-    EXPECT_EQ(exporter.Export(MakeBatchOf(3)), mti::ExportResult::Dropped);
+    EXPECT_EQ(exporter.Export(PointBatch("m", 5)), mti::ExportResult::Dropped);
 
-    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 3U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 5U);
 }
 
 TEST(OtlpMetricExporterTest, Diagnostics_ExportAfterShutdown_CountsPostShutdown)
@@ -226,9 +241,9 @@ TEST(OtlpMetricExporterTest, Diagnostics_ExportAfterShutdown_CountsPostShutdown)
     mte::OtlpMetricExporter exporter{&encoder, &codec, {}, &sink};
 
     ASSERT_EQ(exporter.Shutdown(kFlushTimeout), mt::Status::Completed);
-    EXPECT_EQ(exporter.Export(MakeBatchOf(2)), mti::ExportResult::AlreadyShutDown);
+    EXPECT_EQ(exporter.Export(PointBatch("m", 4)), mti::ExportResult::AlreadyShutDown);
 
-    EXPECT_EQ(DropCount(sink, mt::DropReason::PostShutdown), 2U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::PostShutdown), 4U);
 }
 
 TEST(OtlpMetricExporterTest, Diagnostics_NullSink_IsNotDereferenced)
@@ -754,20 +769,6 @@ TEST(OtlpMetricExporterTest, Shutdown_ABatchThatFailed_ReturnsFailed)
 namespace
 {
 
-/// A batch named @p name with @p points points, each of @p name's value.
-mti::MetricBatchHandle PointBatch(const std::string& name, std::size_t points = 1)
-{
-    mti::SumData data{.temporality = mti::AggregationTemporality::Delta,
-                      .is_monotonic = true,
-                      .points = std::vector<mti::NumberPoint>(points)};
-    std::vector<mti::MetricRecord> metrics;
-    metrics.push_back(
-        mti::MetricRecord{.name = name, .description = "", .unit = "", .data = std::move(data)});
-    return mti::MetricBatchHandle{std::move(metrics),
-                                  std::make_shared<mt::Resource>(),
-                                  mti::InstrumentationScope{.name = "test", .version = "0.1"}};
-}
-
 /// Encodes a batch as its first metric's name followed by ';', so a joined
 /// request reads as the names of its batches, in order.
 class NameEncoder final : public mti::IMetricEncoder
@@ -1054,4 +1055,53 @@ TEST(OtlpMetricExporterTest, ShutdownAgainstABlackholedCollectorKeepsToItsTimeou
     EXPECT_LT(std::chrono::steady_clock::now() - start, kTimeout + std::chrono::milliseconds(500));
     EXPECT_EQ(codec.Sent().size(), 1U) << "nothing sent after the shutdown timeout";
     EXPECT_EQ(sink.batches_failed, kLeaves) << "and every batch accounted for";
+}
+
+// ---------------------------------------------------------------------------
+// The queue's points budget (#568, as #345 did for spans): a concentrator's
+// collection is many small batches, so a bound in batches alone let an outage
+// queue far more points than the Provider's own metrics ever made.
+// ---------------------------------------------------------------------------
+
+TEST(OtlpMetricExporterTest, AnOutageFillsThePointsBudgetAndLaterBatchesAreDroppedInPoints)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_queued_points = 10;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    ASSERT_EQ(exporter.Export(PointBatch("first")), mti::ExportResult::Success);
+    ASSERT_TRUE(codec.WaitForSends(1)) << "drained, so its point no longer counts";
+
+    EXPECT_EQ(exporter.Export(PointBatch("a", 4)), mti::ExportResult::Success);
+    EXPECT_EQ(exporter.Export(PointBatch("b", 6)), mti::ExportResult::Success) << "the cap itself";
+    EXPECT_EQ(exporter.Export(PointBatch("c", 1)), mti::ExportResult::Dropped);
+    EXPECT_EQ(exporter.Export(PointBatch("d", 3)), mti::ExportResult::Dropped);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 4U);
+    EXPECT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success)
+        << "a batch of no point still fits";
+
+    codec.Release();
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(exporter.Export(PointBatch("e", 10)), mti::ExportResult::Success)
+        << "a drain frees the whole budget";
+    ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;b;;", "e;"}));
+}
+
+TEST(OtlpMetricExporterTest, TheBatchCapStillBindsBatchesOfNoPoint)
+{
+    mtmk::MockMetricEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_queue_size = 1;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg};
+    ASSERT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
+    ASSERT_TRUE(codec.WaitForSends(1));
+    EXPECT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
+    EXPECT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Dropped);
+    codec.Release();
 }

@@ -449,7 +449,7 @@ TEST(LeafMetricsPipelineTest, ABuiltProviderTakesMetricsWithMetricsOnAndRefusesT
 
 // One collection of a fleet is one export batch per leaf, so the exporter's
 // queue must hold as many batches as the leaf table allows leaves, not the 256
-// that bound a Provider's own scopes.
+// that bound a Provider's own scopes; and they leave as a few joined requests.
 TEST(LeafMetricsPipelineTest, AFleetOfManyLeavesIsExportedWhole)
 {
     constexpr int kLeaves = 1000;
@@ -461,7 +461,12 @@ TEST(LeafMetricsPipelineTest, AFleetOfManyLeavesIsExportedWhole)
                   mt::IngestStatus::Accepted);
     }
     EXPECT_EQ(built.provider->ForceFlush(kTimeout), mt::Status::Completed);
-    EXPECT_EQ(built.transport->Sent().size(), static_cast<std::size_t>(kLeaves));
+    EXPECT_EQ(built.provider->GetExporterHealth().batches_sent,
+              static_cast<std::uint64_t>(kLeaves));
+    // Joined: the reader's first batch alone, then the rest, 512 points a
+    // request.
+    EXPECT_LE(built.transport->Sent().size(),
+              1U + ((static_cast<std::size_t>(kLeaves) + 511U) / 512U));
     EXPECT_EQ(built.provider->GetExporterHealth().drop_counters.at(
                   static_cast<std::size_t>(mt::DropReason::QueueFull)),
               0U);

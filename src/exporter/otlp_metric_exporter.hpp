@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -25,6 +26,11 @@ namespace microtel::exporter
 /// @brief Default most data points in one joined metrics request: the trace
 ///        exporter's default request size, in points.
 inline constexpr std::size_t kDefaultMaxPointsPerRequest = 512;
+
+/// @brief Default points budget of the metric exporter's queue: 256 requests'
+///        worth at the default request size, as the trace exporter's span
+///        budget is 256 batches' (issue #345).
+inline constexpr std::size_t kDefaultMaxQueuedPoints = 256 * kDefaultMaxPointsPerRequest;
 
 /// @brief Configuration for `OtlpMetricExporter`.
 struct OtlpMetricExporterConfig
@@ -36,6 +42,12 @@ struct OtlpMetricExporterConfig
     std::chrono::milliseconds export_deadline{std::chrono::seconds(10)};
     /// @brief Retry / backoff policy — the same engine and defaults as traces.
     RetryPolicyConfig retry_policy{};
+    /// @brief Most data points summed over the queued batches. A batch that
+    ///        would take the queue past it is refused like one that finds the
+    ///        queue full (`Dropped`, `queue_full` per point); the limit is a
+    ///        ceiling the queue may reach. `max_queue_size` still bounds the
+    ///        batches, those of no point included.
+    std::size_t max_queued_points = kDefaultMaxQueuedPoints;
     /// @brief Most data points one export request may carry when the worker
     ///        joins a drain's batches into one request (`trace` exporter:
     ///        `max_spans_per_request`). A batch is never split: one larger
@@ -142,9 +154,24 @@ private:
 
     /// @name `OtlpExporterBase` hooks.
     /// @{
+    /// @brief A batch's items are its data points: what `queue_full` and
+    ///        `post_shutdown` count, and what the budget holds.
     [[nodiscard]] static std::size_t ItemCount(const internal::MetricBatchHandle& batch) noexcept
     {
-        return batch.Metrics().size();
+        return PointCount(batch);
+    }
+    [[nodiscard]] bool AdmitsLocked(std::uint64_t points) const noexcept
+    {
+        return m_queued_points + points <= m_config.max_queued_points;
+    }
+    void OnQueuedLocked(std::uint64_t points) noexcept
+    {
+        m_queued_points += points;
+    }
+    /// @brief The whole queue was taken, so the whole budget is free again.
+    void OnDrainedLocked() noexcept
+    {
+        m_queued_points = 0;
     }
     [[nodiscard]] std::size_t MaxQueueSize() const noexcept
     {
@@ -159,6 +186,9 @@ private:
     internal::IMetricEncoder* m_encoder;
     internal::IWireCodec* m_codec;
     OtlpMetricExporterConfig m_config;
+    /// Summed points of the queued batches, held against `max_queued_points`.
+    /// Guarded by the base's queue mutex.
+    std::uint64_t m_queued_points = 0;
 };
 
 }  // namespace microtel::exporter
