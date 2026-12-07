@@ -481,6 +481,7 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 
 - **Why one snapshot per leaf is lossless.** A leaf's series are never released and every payload carries all of them, so a later payload of the same boot contains every series of an earlier one.
 - **A reboot keeps the old snapshot.** The previous epoch's last snapshot stays until the next collection drains it, so the increments before the reboot are not lost. That makes at most two snapshots per leaf: a third boot before the next collection drops the oldest one, counted `queue_full`.
+- **An evicted leaf's late payload.** A payload accepted by a leaf-table entry that was evicted before it reached the queue is refused, counted `queue_full`, as is one of an entry older than the newest already offered: held, it would be exported after the leaf's next entry's. The queue remembers an evicted leaf for that, and forgets such memories first when it holds twice `max_leaves` leaves; it never forgets a live leaf's sequence.
 - **A payload overtaken on its way to the queue** (two `Ingest` calls of one leaf racing) is superseded, whether the newer one is still held or was already drained, so a cumulative value never goes backwards at the collector.
 - **Cap.** `max_queued_leaf_metric_points` (default 8192) bounds the points held across all snapshots and FIFO entries. Replacing a snapshot frees its points first.
   - A payload that still does not fit is dropped whole. Its points are counted `queue_full` (unit: points) and in `IngestResult::metric_points_dropped`.
