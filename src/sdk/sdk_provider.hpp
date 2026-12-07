@@ -409,6 +409,10 @@ private:
     // Assigned once at construction and never reassigned, so it needs no lock
     // — the same reasoning m_trace->sampler rests on.
     BatchSpanProcessor* m_batch_span_processor;
+    // The SDK's metric producer, built by the first GetMeter or at
+    // construction, guarded by m_meter_mu. Before the composite producer and
+    // the reader that borrow it, so it outlives both.
+    std::shared_ptr<MetricProducer> m_metric_producer;
     // The leaf metrics queue, shared with the leaf receiver, and the producer
     // that adds it to the SDK's. Null unless the receiver takes metrics.
     // shared_ptr for the reason m_trace is one: the receiver may outlive this
@@ -440,7 +444,6 @@ private:
     // Metrics pipeline: lazily initialised on first GetMeter() call, or at
     // construction when the leaf receiver takes metrics.
     std::mutex m_meter_mu;
-    std::shared_ptr<MetricProducer> m_metric_producer;
     std::unordered_map<std::string, std::shared_ptr<SdkMeter>> m_meters;
     // What GetMeter returns when an application ExportTransport has metrics
     // off (ICP 0036 Decision 3). Built on first need, under m_meter_mu.
