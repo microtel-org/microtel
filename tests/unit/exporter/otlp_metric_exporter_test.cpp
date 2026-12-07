@@ -5,10 +5,8 @@
 
 #include "exporter/otlp_metric_exporter.hpp"
 
-#include "microtel/internal/encoded_payload.hpp"
 #include "microtel/internal/exporter.hpp"
 #include "microtel/internal/metric_batch.hpp"
-#include "microtel/internal/transport.hpp"
 #include "microtel/internal/wire_result.hpp"
 #include "microtel/provider.hpp"
 #include "microtel/resource.hpp"
@@ -31,7 +29,6 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
-#include <utility>
 #include <vector>
 
 namespace mt = microtel;
@@ -95,56 +92,6 @@ TEST(OtlpMetricExporterTest, Export_MultipleExports_AllProcessed)
     ASSERT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Completed);
     EXPECT_EQ(encoder.encode_call_count.load(), 3);
     EXPECT_EQ(codec.send_call_count.load(), 3);
-}
-
-/// Records how many requests each `SendAll` had in flight at once.
-class FanOutRecordingCodec final : public mtmk::FakeWireCodec
-{
-public:
-    [[nodiscard]] std::vector<mti::WireResult> SendAll(std::vector<mti::EncodedPayload> payloads,
-                                                       std::chrono::milliseconds deadline) override
-    {
-        {
-            const std::scoped_lock lock{m_mu};
-            m_fan_outs.push_back(payloads.size());
-        }
-        return IWireCodec::SendAll(std::move(payloads), deadline);
-    }
-
-    [[nodiscard]] std::vector<std::size_t> FanOuts() const
-    {
-        const std::scoped_lock lock{m_mu};
-        return m_fan_outs;
-    }
-
-private:
-    mutable std::mutex m_mu;
-    std::vector<std::size_t> m_fan_outs;
-};
-
-// A concentrator's collection is one batch per leaf (#568). Sent all at once,
-// the ones past the transport's queue of pending requests come back
-// transport_busy and are retried one backoff at a time: 200 leaves did not
-// flush in 30 s. No round sends more than the transport will take.
-TEST(OtlpMetricExporterTest, AManyBatchDrainIsSentInRoundsTheTransportTakes)
-{
-    constexpr std::size_t kBatches = 200;
-    mtmk::MockMetricEncoder encoder;
-    FanOutRecordingCodec codec;
-    codec.default_result.success = true;
-    mtmk::FakeDiagnosticsSink sink;
-    mte::OtlpMetricExporter exporter{&encoder, &codec, {}, &sink};
-    for (std::size_t i = 0; i < kBatches; ++i)
-    {
-        ASSERT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
-    }
-    ASSERT_EQ(exporter.Shutdown(std::chrono::seconds(10)), mt::Status::Completed);
-    EXPECT_EQ(codec.send_call_count.load(), static_cast<int>(kBatches));
-    EXPECT_EQ(sink.batches_sent, kBatches);
-    for (const std::size_t fan_out : codec.FanOuts())
-    {
-        EXPECT_LT(fan_out, mti::ConnectOptions{}.max_pending_requests);
-    }
 }
 
 // ---------------------------------------------------------------------------

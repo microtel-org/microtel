@@ -5,11 +5,9 @@
 
 #include "microtel/internal/clock.hpp"
 #include "microtel/internal/diagnostics_sink.hpp"
-#include "microtel/internal/encoded_payload.hpp"
 #include "microtel/internal/metric_encoder.hpp"
 #include "microtel/internal/metric_exporter.hpp"
 #include "microtel/internal/wire_codec.hpp"
-#include "microtel/internal/wire_result.hpp"
 #include "microtel/provider.hpp"
 
 #include "exporter/otlp_exporter_base.hpp"
@@ -95,11 +93,6 @@ private:
     ///        was exported. Kept by the caller if this throws part-way.
     void ProcessBatches(std::vector<internal::MetricBatchHandle>& batches,
                         std::vector<bool>& delivered);
-
-    /// @brief `SendAll`, a round at a time, no round larger than the transport
-    ///        takes at once. One result per payload, in order.
-    [[nodiscard]] std::vector<internal::WireResult> SendInRounds(
-        std::vector<internal::EncodedPayload> payloads);
 
     /// @name `OtlpExporterBase` hooks.
     /// @{
