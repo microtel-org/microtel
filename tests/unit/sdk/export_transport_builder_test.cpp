@@ -389,6 +389,30 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningAndWarnsForAnOversi
     EXPECT_EQ(capture.WarnsContaining("max_request_bytes"), 1U) << "rate-limited";
 }
 
+// ICP 0054: joined metric requests stop at the same cap. With a 1-byte cap
+// every metric batch goes alone, where it would otherwise join the batches
+// queued behind the first while that one is in flight.
+TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
+{
+    const LogCapture capture;
+    Owned t;
+    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Metrics)) = 50ms;
+    const auto provider = BuildWith(
+        std::move(t.owner), mt::ExportTransportOptions{.metrics = true, .max_request_bytes = 1});
+    ASSERT_NE(provider, nullptr);
+
+    for (const char* const scope : {"m1", "m2", "m3"})
+    {
+        provider->GetMeter(scope)->CreateCounter<std::int64_t>("c")->Add(1, {});
+    }
+    ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
+
+    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Metrics), 3U)
+        << "each batch alone: joining any two crosses the cap";
+    EXPECT_EQ(capture.WarnsContaining("metrics request exceeds max_request_bytes"), 1U)
+        << "the metrics codec has the cap too";
+}
+
 TEST(ExportTransportBuilderTest, MaxRequestBytesZero_JoinsBySpanCountOnly)
 {
     Owned t;

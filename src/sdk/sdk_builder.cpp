@@ -791,10 +791,13 @@ struct ExporterPack
 
     if (opts.metrics)
     {
-        pack.metric_codec =
-            std::make_unique<wire::ExportTransportCodec>(channel, ExportSignal::Metrics);
+        // Metric requests are joined under the same cap as traces (ICP 0054).
+        pack.metric_codec = std::make_unique<wire::ExportTransportCodec>(
+            channel, ExportSignal::Metrics, opts.max_request_bytes);
+        exporter::OtlpMetricExporterConfig metric_cfg = MetricExporterConfig(cfg, cancel);
+        metric_cfg.max_request_bytes = opts.max_request_bytes;
         pack.metric_exporter = std::make_unique<exporter::OtlpMetricExporter>(
-            encoder, pack.metric_codec.get(), MetricExporterConfig(cfg, cancel), diag);
+            encoder, pack.metric_codec.get(), metric_cfg, diag);
     }
     if (opts.logs)
     {
