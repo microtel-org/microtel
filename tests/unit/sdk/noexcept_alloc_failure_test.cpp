@@ -384,6 +384,25 @@ TEST(NoexceptAllocFailureTest, LeafMetricsQueueOfferCountsTheBatchItCannotHold)
               3U);
 }
 
+// An eviction notice with no memory to remember the leaf still drops nothing
+// it should not, and the queue keeps working.
+TEST(NoexceptAllocFailureTest, LeafMetricsQueueDropLeafSurvivesAllocationFailure)
+{
+    microtel::sdk::LeafMetricsQueue queue{
+        microtel::sdk::LeafMetricsQueueLimits{.max_points = 8, .max_leaves = 1}, nullptr};
+    const microtel::sdk::EvictedLeaf evicted{.id = "a-leaf-id-too-long-for-sso", .incarnation = 1};
+    {
+        const ScopedAllocFailure fail;
+        queue.DropLeaf(evicted);
+    }
+    microtel::sdk::LeafMetricsBatch batch;
+    batch.leaf_id = "b";
+    batch.incarnation = 1;
+    batch.points = 1;
+    EXPECT_TRUE(queue.Offer(std::move(batch)));
+    EXPECT_EQ(queue.Points(), 1U);
+}
+
 // A drain with no memory for its handles takes nothing: the next one does.
 TEST(NoexceptAllocFailureTest, LeafMetricsQueueDrainThatFailsLeavesTheQueueAsItWas)
 {

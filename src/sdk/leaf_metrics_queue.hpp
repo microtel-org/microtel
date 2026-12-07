@@ -17,6 +17,7 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -120,11 +121,23 @@ private:
         Held::iterator at{};
     };
 
-    /// The two latest boots of one leaf, `previous` unused or older.
+    /// What is known of one leaf: its two latest boots, `previous` unused or
+    /// older, and its incarnations.
     struct Leaf
     {
         Slot current;
         Slot previous;
+        /// The newest incarnation offered: an older one is refused.
+        std::uint64_t newest_incarnation = 0;
+        /// Every incarnation up to this one was evicted: refused too.
+        std::uint64_t evicted_through = 0;
+
+        /// Only an eviction is remembered: nothing held or tracked of a live
+        /// incarnation.
+        [[nodiscard]] bool Forgettable() const noexcept
+        {
+            return !current.used && !previous.used && evicted_through > 0;
+        }
     };
     using Leaves = std::unordered_map<std::string, Leaf, TransparentStringHash, std::equal_to<>>;
 
@@ -149,9 +162,10 @@ private:
     void OfferToBoot(const Leaf& leaf, Slot& slot, Held& incoming, Outcome& outcome) noexcept;
     /// The same for a snapshot of a boot @p leaf has no slot for.
     void OfferNewBoot(Leaf& leaf, Held& incoming, Outcome& outcome) noexcept;
-    /// The entry for @p id, inserted if absent after forgetting, when there
-    /// are already `max_leaves`, the leaves that hold nothing.
-    [[nodiscard]] Leaf& LeafFor(const std::string& id);
+    /// The entry for @p id, inserted if absent. When there are already twice
+    /// `max_leaves` entries, the ones that remember only an eviction are
+    /// forgotten first; a live leaf's sequence is never forgotten.
+    [[nodiscard]] Leaf& LeafFor(std::string_view id);
     /// Whether @p points more fit once @p freed are gone, with @p snapshots
     /// more snapshots.
     [[nodiscard]] bool Fits(std::uint64_t points,

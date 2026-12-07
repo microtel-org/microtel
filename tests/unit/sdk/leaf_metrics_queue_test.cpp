@@ -316,19 +316,33 @@ TEST_F(LeafMetricsQueueTest, AtMostTwiceMaxLeavesSnapshotsAreHeld)
     EXPECT_TRUE(roomy.Offer(NodePayload(1))) << "nor does a full node's payload";
 }
 
-// A leaf's sequence memory outlives a drain, so it is bounded too: past
-// max_leaves, the leaves holding nothing are forgotten.
-TEST_F(LeafMetricsQueueTest, PastMaxLeavesTheLeavesHoldingNothingAreForgotten)
+// A leaf's sequence memory outlives a drain, and however many leaves there
+// are, a live leaf's is kept: only eviction forgets it.
+TEST_F(LeafMetricsQueueTest, ADrainedLeafsSequenceIsKeptPastMaxLeaves)
 {
-    for (std::uint32_t i = 0; i < kMaxLeaves; ++i)
+    for (std::uint32_t i = 0; i < 2 * kMaxLeaves; ++i)
     {
         EXPECT_TRUE(Offer({.id = "leaf" + std::to_string(i), .seq = 5}, i));
     }
     (void)Drain();
-    EXPECT_TRUE(Offer({.id = "held", .seq = 5}, 99)) << "this insert forgets the drained ones";
-    EXPECT_TRUE(Offer({.id = "leaf0", .seq = 1}, 1));
-    EXPECT_EQ(queue.Points(), 2U) << "leaf0 is met afresh";
-    EXPECT_EQ(Drain(), (V{99, 1}));
+    EXPECT_TRUE(Offer({.id = "new", .seq = 5}, 99));
+    EXPECT_TRUE(Offer({.id = "leaf0", .seq = 4}, 4)) << "taken, and superseded";
+    EXPECT_EQ(queue.Points(), 1U) << "leaf0's seq 5 is still known";
+    EXPECT_EQ(Drain(), (V{99}));
+}
+
+// The leaves an eviction forgot are what make room: past twice max_leaves
+// entries, they go first.
+TEST_F(LeafMetricsQueueTest, EvictedLeavesAreForgottenWhenTheMapIsFull)
+{
+    for (std::uint32_t i = 0; i < 2 * kMaxLeaves; ++i)
+    {
+        queue.DropLeaf(mts::EvictedLeaf{.id = "gone" + std::to_string(i), .incarnation = 1});
+    }
+    EXPECT_FALSE(Offer({.id = "gone0", .incarnation = 1}, 1)) << "still remembered";
+    EXPECT_TRUE(Offer({.id = "live", .seq = 5}, 2)) << "this insert forgets the evicted";
+    EXPECT_TRUE(Offer({.id = "gone0", .incarnation = 1}, 3)) << "forgotten";
+    EXPECT_EQ(Drain(), (V{2, 3}));
 }
 
 // ---------------------------------------------------------------------------
@@ -363,6 +377,41 @@ TEST_F(LeafMetricsQueueTest, AnEvictionNeverDropsALaterIncarnationsSnapshot)
     EXPECT_EQ(Drain(), (V{2}));
     EXPECT_TRUE(Offer({.epoch = 0, .seq = 1, .incarnation = 2}, 2));
     EXPECT_EQ(Drain(), V{}) << "its sequence is still known";
+}
+
+// The race of design §4.2: a payload accepted by an incarnation of a leaf, then
+// the leaf evicted, the eviction notice delivered, and only then the payload
+// offered. Held now, it would be exported after the leaf's next incarnation's.
+TEST_F(LeafMetricsQueueTest, APayloadOfAnEvictedIncarnationOfferedLateIsRefused)
+{
+    queue.DropLeaf(mts::EvictedLeaf{.id = "a", .incarnation = 1});
+    EXPECT_FALSE(Offer({.id = "a", .seq = 7, .incarnation = 1}, 70, 2));
+    EXPECT_EQ(QueueFull(), 2U);
+    EXPECT_TRUE(Offer({.id = "a", .seq = 1, .incarnation = 2}, 1));
+    EXPECT_EQ(Drain(), (V{1}));
+}
+
+TEST_F(LeafMetricsQueueTest, APayloadOfAnOlderIncarnationThanOneSeenIsRefused)
+{
+    EXPECT_TRUE(Offer({.id = "a", .seq = 1, .incarnation = 3}, 1));
+    EXPECT_FALSE(Offer({.id = "a", .seq = 9, .incarnation = 2}, 9));
+    EXPECT_EQ(QueueFull(), 1U);
+    (void)Drain();
+    EXPECT_FALSE(Offer({.id = "a", .seq = 9, .incarnation = 2}, 9)) << "and after a drain";
+    EXPECT_EQ(Drain(), V{});
+}
+
+// A batch of no point is nothing to hold (the receiver never offers one).
+TEST_F(LeafMetricsQueueTest, AnOfferOfNoPointHoldsNothing)
+{
+    EXPECT_TRUE(Offer({.id = "a", .seq = 1}, 1, 0));
+    EXPECT_TRUE(queue.Offer(NodePayload(2, 0)));
+    EXPECT_EQ(queue.Points(), 0U);
+    std::vector<mti::MetricBatchHandle> out;
+    queue.DrainInto(out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(Offer({.id = "a", .seq = 1}, 3)) << "and its seq was not taken as seen";
+    EXPECT_EQ(Drain(), (V{3}));
 }
 
 // ---------------------------------------------------------------------------

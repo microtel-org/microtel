@@ -10,12 +10,14 @@
 #include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_table.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -58,6 +60,11 @@ void LeafMetricsQueue::OfferLocked(Held& incoming, Outcome& outcome)
     {
         outcome.post_shutdown = incoming.front().points;
     }
+    else if (incoming.front().points == 0)
+    {
+        // Nothing to hold, and no sequence to take as seen.
+        outcome.taken = true;
+    }
     else if (incoming.front().full_node)
     {
         OfferPayload(incoming, outcome);
@@ -85,6 +92,15 @@ void LeafMetricsQueue::OfferSnapshot(Held& incoming, Outcome& outcome)
     const LeafMetricsBatch& batch = incoming.front();
     const Boot boot{.incarnation = batch.incarnation, .epoch = batch.boot_epoch};
     Leaf& leaf = LeafFor(batch.leaf_id);
+    if ((leaf.evicted_through != 0 && batch.incarnation <= leaf.evicted_through) ||
+        batch.incarnation < leaf.newest_incarnation)
+    {
+        // A payload of an incarnation the leaf table has since evicted, or
+        // replaced: held now, it would be exported after the newer one's.
+        outcome.queue_full = batch.points;
+        return;
+    }
+    leaf.newest_incarnation = batch.incarnation;
     for (auto* const slot : {&leaf.current, &leaf.previous})
     {
         if (slot->used && slot->boot == boot)
@@ -94,7 +110,7 @@ void LeafMetricsQueue::OfferSnapshot(Held& incoming, Outcome& outcome)
         }
     }
     OfferNewBoot(leaf, incoming, outcome);
-    if (!leaf.current.used)
+    if (!leaf.current.used && leaf.evicted_through == 0)
     {
         // Its first payload was refused: nothing to remember.
         m_leaves.erase(incoming.front().leaf_id);
@@ -155,21 +171,20 @@ void LeafMetricsQueue::OfferNewBoot(Leaf& leaf, Held& incoming, Outcome& outcome
     outcome.taken = true;
 }
 
-LeafMetricsQueue::Leaf& LeafMetricsQueue::LeafFor(const std::string& id)
+LeafMetricsQueue::Leaf& LeafMetricsQueue::LeafFor(std::string_view id)
 {
     if (const auto it = m_leaves.find(id); it != m_leaves.end())
     {
         return it->second;
     }
-    if (m_leaves.size() >= m_limits.max_leaves)
+    if (m_leaves.size() >= std::uint64_t{2} * m_limits.max_leaves)
     {
-        // Only a leaf evicted while a payload of it was being ingested can be
-        // left here, so the table's bound is also this one's.
-        std::erase_if(m_leaves,
-                      [this](const auto& entry)
-                      { return !IsHeld(entry.second.current) && !IsHeld(entry.second.previous); });
+        // A live leaf has a leaf-table entry, so there are at most max_leaves
+        // of them; the rest only remember an eviction, for a payload still in
+        // flight, and the oldest such payload is long gone by now.
+        std::erase_if(m_leaves, [](const auto& entry) { return entry.second.Forgettable(); });
     }
-    return m_leaves[id];
+    return m_leaves.try_emplace(std::string{id}).first->second;
 }
 
 void LeafMetricsQueue::DropLeaf(const EvictedLeaf& leaf) noexcept
@@ -178,16 +193,19 @@ void LeafMetricsQueue::DropLeaf(const EvictedLeaf& leaf) noexcept
     std::uint64_t dropped = 0;
     {
         const std::scoped_lock lock{m_mu};
-        const auto it = m_leaves.find(leaf.id);
-        if (it == m_leaves.end())
+        try
         {
-            return;
+            // Remembered even for a leaf that offered nothing yet: a payload
+            // it accepted before the eviction may still be on its way.
+            Leaf& entry = LeafFor(leaf.id);
+            dropped = Forget(entry.previous, leaf.incarnation, garbage) +
+                      Forget(entry.current, leaf.incarnation, garbage);
+            entry.evicted_through = std::max(entry.evicted_through, leaf.incarnation);
         }
-        dropped = Forget(it->second.previous, leaf.incarnation, garbage) +
-                  Forget(it->second.current, leaf.incarnation, garbage);
-        if (!it->second.current.used)
+        catch (const std::exception&)
         {
-            m_leaves.erase(it);
+            // No memory to remember it: a late payload of it may be held.
+            dropped = 0;
         }
     }
     Count(DropReason::QueueFull, dropped);
