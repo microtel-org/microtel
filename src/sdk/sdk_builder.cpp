@@ -32,6 +32,7 @@
 #include "common/config/table_merge.hpp"
 #include "common/config/toml_loader.hpp"
 #include "common/internal_log.hpp"
+#include "common/saturating.hpp"
 #include "exporter/otlp_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
 #include "exporter/otlp_metric_exporter.hpp"
@@ -63,7 +64,6 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -686,13 +686,6 @@ struct ExporterPack
     };
 }
 
-/// @brief @p a + @p b, or the largest `size_t` when that overflows.
-[[nodiscard]] constexpr std::size_t SaturatingAdd(std::size_t a, std::size_t b) noexcept
-{
-    return a > std::numeric_limits<std::size_t>::max() - b ? std::numeric_limits<std::size_t>::max()
-                                                           : a + b;
-}
-
 /// @brief The metric exporter's configuration for either transport.
 ///
 /// @param on_shutdown_timeout `OtlpMetricExporterConfig`'s hook; empty for none.
@@ -713,8 +706,8 @@ struct ExporterPack
         // accepted and then dropped. Saturated: size_t is 32 bits on some
         // targets, and the option is a uint32.
         const std::size_t leaf_points = cfg.concentrator.max_queued_leaf_metric_points;
-        ex_cfg.max_queue_size = SaturatingAdd(ex_cfg.max_queue_size, leaf_points);
-        ex_cfg.max_queued_points = SaturatingAdd(ex_cfg.max_queued_points, leaf_points);
+        ex_cfg.max_queue_size = common::SaturatingAdd(ex_cfg.max_queue_size, leaf_points);
+        ex_cfg.max_queued_points = common::SaturatingAdd(ex_cfg.max_queued_points, leaf_points);
     }
     return ex_cfg;
 }
