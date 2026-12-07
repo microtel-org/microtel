@@ -800,6 +800,10 @@ public:
     /// When set, the `Send` of this number (from 1) waits too, until
     /// `ReleaseHeld`.
     std::size_t hold_send = 0;
+    /// When set, the `Send` of this number (from 1) takes `slow_for` before
+    /// it answers, whatever its deadline.
+    std::size_t slow_send = 0;
+    std::chrono::milliseconds slow_for{0};
     bool blackhole = false;
 
     [[nodiscard]] mti::WireResult Send(mti::EncodedPayload&& payload,
@@ -820,6 +824,12 @@ public:
         if (hold_send != 0 && m_sent.size() == hold_send)
         {
             m_cv.wait(lock, [this] { return m_held_released; });
+        }
+        if (slow_send != 0 && m_sent.size() == slow_send)
+        {
+            lock.unlock();
+            std::this_thread::sleep_for(slow_for);
+            lock.lock();
         }
         if (blackhole)
         {
@@ -1147,4 +1157,49 @@ TEST(OtlpMetricExporterTest, ShutdownMidDrainSendsNoFurtherRequestOfIt)
     EXPECT_EQ(sink.batches_sent, 2U);
     EXPECT_EQ(sink.batches_failed, 2U);
     EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 2U);
+}
+
+// A request delivered restarts the drain's clock: a first attempt that timed
+// out and a retry that got through after the drain's deadline (a collector
+// that restarted) must not cost the rest of the drain.
+TEST(OtlpMetricExporterTest, ARequestDeliveredLateStillLetsTheRestOfTheDrainGo)
+{
+    constexpr auto kDeadline = std::chrono::milliseconds(200);
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    codec.slow_send = 2;  // "a", attempt 0
+    codec.slow_for = kDeadline + std::chrono::milliseconds(150);
+    codec.script = {mti::WireResult{.success = true}, RetryableFailure()};
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    cfg.export_deadline = kDeadline;
+    cfg.retry_policy = ZeroDelayRetry(3);
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+    EXPECT_EQ(exporter.ForceFlush(std::chrono::seconds(10)), mt::Status::Completed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;", "a;", "b;", "c;"}));
+    EXPECT_EQ(sink.batches_sent, 4U);
+    EXPECT_EQ(sink.batches_failed, 0U);
+}
+
+// A request the collector refuses at once leaves the drain's clock running,
+// with time to spare: the rest of the drain still goes.
+TEST(OtlpMetricExporterTest, ARequestRefusedAtOnceLetsTheRestOfTheDrainGo)
+{
+    NameEncoder encoder;
+    ScriptedCodec codec;
+    codec.hold_first = true;
+    codec.script = {mti::WireResult{.success = true},
+                    mti::WireResult{.success = false, .retryable = false}};
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpMetricExporterConfig cfg;
+    cfg.max_points_per_request = 1;
+    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+    EXPECT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Failed);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;", "b;", "c;"}));
+    EXPECT_EQ(sink.batches_sent, 3U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::NonRetryableFailure), 1U);
 }

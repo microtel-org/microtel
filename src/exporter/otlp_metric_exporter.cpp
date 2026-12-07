@@ -147,7 +147,11 @@ void OtlpMetricExporter::ProcessBatches(std::vector<internal::MetricBatchHandle>
     const std::vector<RequestRange> requests = GroupIntoRequests(batches, parts);
     // One deadline for the drain: a collector that does not answer costs it
     // one export_deadline, not one per request.
-    const auto deadline = common::DeadlineAfter<SteadyClock>(m_config.export_deadline);
+    //
+    // A delivered request restarts it: a collector that answers, if late (a
+    // retry after a restart), gets the rest of the drain, and only one that
+    // has gone quiet for a whole export_deadline costs it.
+    auto deadline = common::DeadlineAfter<SteadyClock>(m_config.export_deadline);
     for (const RequestRange& request : requests)
     {
         const auto left = Remaining(deadline);
@@ -170,6 +174,10 @@ void OtlpMetricExporter::ProcessBatches(std::vector<internal::MetricBatchHandle>
             kFailureStage,
             request.count);
         delivered.insert(delivered.end(), request.count, sent);
+        if (sent)
+        {
+            deadline = common::DeadlineAfter<SteadyClock>(m_config.export_deadline);
+        }
     }
 }
 

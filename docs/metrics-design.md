@@ -201,9 +201,11 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   as the trace exporter does
   ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1). A
   drain that needs more requests sends them one after another, in queue
-  order, each resolved before the next, sharing one `export_deadline`; past
-  it, or once `Shutdown` has stopped waiting, the rest are not sent and are
-  counted failed. A concentrator's collection is one batch per leaf, and
+  order, each resolved before the next, under one `export_deadline` from the
+  drain's start, restarted by each request delivered; past it, or once
+  `Shutdown` has stopped waiting, the rest are not sent and are counted
+  failed. A collector that has gone quiet costs one deadline; one that
+  answers, if only on a retry, gets the whole drain. A concentrator's collection is one batch per leaf, and
   sending those as one request each, concurrently, overran the transport's
   request queue and lost the order of a stream's points.
 - **The metrics pipeline is separate from the span `BatchSpanProcessor`** (its

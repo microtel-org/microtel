@@ -80,9 +80,12 @@ struct OtlpMetricExporterConfig
 /// drain needs more than one request they go one after another, in queue
 /// order, each resolved, retries included, before the next is sent, so the
 /// order of one stream's points on the wire is the queue's. They share one
-/// deadline, `export_deadline` from the drain's start: once it has passed, or
-/// once `Shutdown` has stopped waiting, the rest are not sent, and each of
-/// their batches is counted as failed (`retry_budget_exhausted`).
+/// deadline, `export_deadline` from the drain's start, restarted by each
+/// request delivered: once it has passed, or once `Shutdown` has stopped
+/// waiting, the rest are not sent, and each of their batches is counted as
+/// failed (`retry_budget_exhausted`). So a collector that has gone quiet costs
+/// the drain one `export_deadline` and its retries, while one that answers,
+/// if only on a retry after a restart, gets the whole drain.
 ///
 /// The `IWireCodec` must be pointed at the OTLP metrics endpoint
 /// (`/v1/metrics` for HTTP, metrics gRPC path for gRPC-over-HTTP/2).

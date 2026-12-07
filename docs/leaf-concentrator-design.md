@@ -1230,8 +1230,11 @@ so `OtlpMetricExporter` joins a drain the same way
 points (512) and, when set, `max_request_bytes`. When a drain needs several
 requests they go one after another in queue order, each resolved, retries
 included, before the next, so a stream's points (a full node's deltas) reach
-the collector in order; they share one `export_deadline`, and none is sent
-once it has passed or `Shutdown` has stopped waiting. The metric reader hands
+the collector in order; they share one `export_deadline` from the drain's
+start, restarted by each request delivered, and none is sent once it has
+passed or `Shutdown` has stopped waiting. A collector that has gone quiet so
+costs the drain one deadline, and one that answers, if only on a retry after
+a restart, gets all of it. The metric reader hands
 its batches over one `Export` at a time (there is no group interface for
 metrics), so a collection may leave as two requests: the first batch alone,
 then the rest. No interface changes.
