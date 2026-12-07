@@ -67,7 +67,8 @@ Track A — Trace SDK.
   leaves is many small batches (issue #345).
 - The same joining for metrics: `OtlpMetricExporter` joins a drain with
   `wire::ConcatenateMetricsRequests`, up to `max_points_per_request` points
-  and `max_request_bytes` bytes. Its requests go one after another in queue
+  and `max_request_bytes` bytes (an application `ExportTransport`'s cap,
+  ICP 0054). Its requests go one after another in queue
   order, each resolved before the next, under one deadline for the drain
   that each delivered request restarts, and none after `Shutdown` stopped
   waiting (`ShutdownTimedOut`). Its queue

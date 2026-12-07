@@ -197,7 +197,10 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   SDK's `MetricProducer`, then the leaf metrics queue
   ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
 - **The exporter joins what it drains into one request**, up to
-  `max_points_per_request` points (512) and, when set, `max_request_bytes`,
+  `max_points_per_request` points (512) and, on an application
+  `ExportTransport`, its `max_request_bytes`
+  ([ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md));
+  over HTTP and gRPC there is no byte cap,
   as the trace exporter does
   ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1). A
   drain that needs more requests sends them one after another, in queue

@@ -229,7 +229,10 @@ re-encodes the same group and the bytes stay identical.
   with `non_retryable_failure` on the node and `leaf_payload_too_large` on the
   concentrator if it is refused.
 - **Traces only.** The metric and log exporters send one request per handle
-  and never join, so the cap has nothing to act on there.
+  and never join, so the cap has nothing to act on there. *Amended 2026-12-07
+  by [ICP 0054](0054-metric-requests-join-under-max-request-bytes.md)
+  (Draft): the metric exporter now joins a drain's batches, and the cap
+  applies to those joins too; logs still do not join.*
 
 **Why `max_export_batch_size` alone can't do this.** It counts spans, and the
 constraint is bytes. One span with a large attribute and a few events can
