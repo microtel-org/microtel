@@ -1,6 +1,6 @@
 # ICP 0054: metric requests are joined, and `max_request_bytes` caps them as it caps trace requests
 
-**Status:** Draft — 2026-12-07. To be signed off at review of #568 PR 4b.
+**Status:** Accepted — signed off 2026-12-08, at review of #568 PR 4b.
 **Affected interfaces / docs:**
 - [ICP 0036](0036-custom-export-transport.md), its "Traces only" bullet under `max_request_bytes`: the metric exporter now joins a drain's batches (#568, PR 4b), so the cap applies to it too; logs still do not join
 - `include/microtel/export_transport.hpp` (**public API**): the doc comment of `ExportTransportOptions::max_request_bytes`. No signature, type or default change
