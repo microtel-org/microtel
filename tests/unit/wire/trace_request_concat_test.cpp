@@ -3,8 +3,10 @@
 //
 // ConcatenateTraceRequests (docs/leaf-concentrator-design.md §3.6.1): the
 // concatenation of two ExportTraceServiceRequest encodings is a valid request
-// whose resource_spans are the first's followed by the second's. Checked by
-// decoding the output with upb.
+// whose resource_spans are the first's followed by the second's; and
+// ConcatenateMetricsRequests, the same for ExportMetricsServiceRequest
+// (docs/leaf-metrics-logs-design.md §4.2). Checked by decoding the output with
+// upb.
 
 #include "wire/encoder/trace_request_concat.hpp"
 
@@ -13,8 +15,10 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "opentelemetry/proto/collector/metrics/v1/metrics_service.upb.h"
 #include "opentelemetry/proto/collector/trace/v1/trace_service.upb.h"
 #include "opentelemetry/proto/common/v1/common.upb.h"
+#include "opentelemetry/proto/metrics/v1/metrics.upb.h"
 #include "opentelemetry/proto/resource/v1/resource.upb.h"
 #include "opentelemetry/proto/trace/v1/trace.upb.h"
 #include "upb/mem/arena.h"
@@ -22,6 +26,7 @@
 
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/encoded_payload.hpp"
+#include "microtel/internal/metric_batch.hpp"
 #include "microtel/resource.hpp"
 
 #include <gtest/gtest.h>
@@ -173,4 +178,69 @@ TEST(TraceRequestConcatTest, ASubspanJoinsOnlyItsRunOfTheBuffer)
     ASSERT_EQ(decoded.size(), 2U);
     EXPECT_EQ(decoded[0], (std::pair<std::string, std::string>{"leaf-b", "span-b"}));
     EXPECT_EQ(decoded[1], (std::pair<std::string, std::string>{"leaf-c", "span-c"}));
+}
+
+namespace
+{
+
+mti::EncodedPayload EncodeMetricFor(const std::string& device, const std::string& metric)
+{
+    std::vector<mti::MetricRecord> metrics;
+    metrics.push_back(
+        mti::MetricRecord{.name = metric,
+                          .description = "",
+                          .unit = "",
+                          .data = mti::SumData{.temporality = mti::AggregationTemporality::Delta,
+                                               .is_monotonic = true,
+                                               .points = std::vector<mti::NumberPoint>(1)}});
+    const mti::MetricBatchHandle batch{
+        std::move(metrics),
+        std::make_shared<const mt::Resource>(
+            std::vector<mt::KeyValue>{{.key = "device.id", .value = device}}),
+        mti::InstrumentationScope{.name = "scope", .version = "1"}};
+    mtw::OtlpEncoder encoder;
+    return encoder.Encode(batch);
+}
+
+/// The first metric's name of each ResourceMetrics of the request.
+std::vector<std::string> DecodeMetricNames(const mti::EncodedPayload& payload)
+{
+    upb_Arena* const arena = upb_Arena_New();
+    std::vector<std::string> out;
+    const auto bytes = payload.Bytes();
+    const auto* const req =
+        opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_parse(
+            reinterpret_cast<const char*>(bytes.data()), bytes.size(), arena);
+    EXPECT_NE(req, nullptr);
+    std::size_t n = 0;
+    const auto* const* rms =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_resource_metrics(
+                  req, &n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        std::size_t n_sm = 0;
+        const auto* const* sm =
+            opentelemetry_proto_metrics_v1_ResourceMetrics_scope_metrics(rms[i], &n_sm);
+        std::size_t n_m = 0;
+        const auto* const* m = opentelemetry_proto_metrics_v1_ScopeMetrics_metrics(sm[0], &n_m);
+        out.push_back(View(opentelemetry_proto_metrics_v1_Metric_name(m[0])));
+    }
+    upb_Arena_Free(arena);
+    return out;
+}
+
+}  // namespace
+
+TEST(TraceRequestConcatTest, MetricsRequestsConcatenateToTheirResourceMetricsInOrder)
+{
+    std::vector<mti::EncodedPayload> parts;
+    parts.push_back(EncodeMetricFor("leaf-a", "delta.3"));
+    parts.push_back(EncodeMetricFor("leaf-a", "delta.4"));
+    parts.push_back(EncodeMetricFor("leaf-b", "c"));
+
+    const auto merged = mtw::ConcatenateMetricsRequests(parts);
+
+    EXPECT_EQ(DecodeMetricNames(merged), (std::vector<std::string>{"delta.3", "delta.4", "c"}));
 }

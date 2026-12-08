@@ -124,9 +124,17 @@ compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`):
   its times), runs each leaf's boot and sequence state with the per-boot start
   cache ([`leaf_boot.{hpp,cpp}`](leaf_boot.hpp), one per leaf-table entry),
   and offers what it accepts to an `ILeafMetricsSink`
-  ([`leaf_metrics_sink.hpp`](leaf_metrics_sink.hpp)). No sink is attached yet,
-  so a built Provider answers metrics payloads `Disabled` until the leaf
-  metrics queue lands (design §7 item 4b).
+  ([`leaf_metrics_sink.hpp`](leaf_metrics_sink.hpp)), and tells it of every
+  leaf the table evicts.
+- The leaf metrics queue (design §4.2):
+  [`leaf_metrics_queue.{hpp,cpp}`](leaf_metrics_queue.hpp) is that sink — one
+  snapshot per (leaf, boot), FIFO for full nodes, bounded — and
+  [`composite_metric_producer.{hpp,cpp}`](composite_metric_producer.hpp)
+  (`IMetricProducer`) adds it to the SDK producer's batches on every
+  collection. [`leaf_pipeline.hpp`](leaf_pipeline.hpp) is what a receiver that
+  takes metrics shares with its provider. `SdkProvider` builds them, and the
+  reader with them, at construction when a leaf receiver and a metric exporter
+  are both configured; otherwise metrics payloads are `Disabled`.
 - [`noop_leaf_receiver.hpp`](noop_leaf_receiver.hpp): what `GetLeafReceiver`
   returns when the concentrator is off or not compiled in. Always built.
 - [`span_limits.{hpp,cpp}`](span_limits.hpp): the span-limit helpers `SdkSpan`
@@ -192,7 +200,10 @@ left the structure as an M3 implementation choice.
 - `tests/conformance/`: against a real OpenTelemetry Collector (shared
   with `src/exporter/`).
 - The concentrator: `tests/unit/sdk/leaf_receiver_test.cpp`,
-  `leaf_receiver_metrics_test.cpp`, `leaf_boot_test.cpp`,
+  `leaf_receiver_metrics_test.cpp`, `leaf_metrics_queue_test.cpp`,
+  `composite_metric_producer_test.cpp`, `leaf_metrics_pipeline_test.cpp` (a
+  whole Provider, with the TSAN race of `Ingest` against every collection and
+  `Shutdown`), `leaf_boot_test.cpp`,
   `leaf_table_test.cpp`, `leaf_time_test.cpp` and
   `leaf_receiver_builder_test.cpp`;
   `tests/integration/sdk/leaf_ingest_test.cpp` end to end through a recording

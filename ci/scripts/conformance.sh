@@ -265,11 +265,12 @@ export MICROTEL_CONFORMANCE_AUTH_TOKEN="microtel-conformance-token"
 export MICROTEL_CONFORMANCE_OUTPUT_FILE="${OUT_DIR_ABS}/traces.jsonl"
 export MICROTEL_CONFORMANCE_LOGS_OUTPUT_FILE="${OUT_DIR_ABS}/logs.jsonl"
 export MICROTEL_CONFORMANCE_METRICS_OUTPUT_FILE="${OUT_DIR_ABS}/metrics.jsonl"
-# The leaf / concentrator gate's receiver: no batch processor, its own file, so
+# The leaf / concentrator gate's receiver: no batch processor, its own files, so
 # one line is one request (tests/conformance/leaf/). HTTP is TLS, as above.
 export MICROTEL_CONFORMANCE_LEAF_HTTP_ENDPOINT="https://localhost:4358"
 export MICROTEL_CONFORMANCE_LEAF_GRPC_ENDPOINT="http://127.0.0.1:4357"
 export MICROTEL_CONFORMANCE_LEAF_OUTPUT_FILE="${OUT_DIR_ABS}/leaf-traces.jsonl"
+export MICROTEL_CONFORMANCE_LEAF_METRICS_OUTPUT_FILE="${OUT_DIR_ABS}/leaf-metrics.jsonl"
 
 # ---------------------------------------------------------------------------
 # Run

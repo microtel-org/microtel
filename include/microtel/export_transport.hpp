@@ -142,8 +142,9 @@ struct ExportTransportOptions
     /// Export logs through the transport. When false, `GetLogger` returns a
     /// no-op logger and no logs pipeline is built.
     bool logs = false;
-    /// Cap, in encoded uncompressed OTLP bytes, on joining trace batches into
-    /// one request. 0 means no cap. Coalescing only: one batch that alone
+    /// Cap, in encoded uncompressed OTLP bytes, on joining trace batches, and
+    /// metric batches (ICP 0054), into one request; logs are not joined. 0
+    /// means no cap. Coalescing only: one batch that alone
     /// exceeds it is still sent whole, with a rate-limited `Warn`. Keep it at
     /// or below the receiver's own limit (a concentrator's
     /// `max_payload_bytes`, 64 KiB by default) and, to avoid fragmenting, the

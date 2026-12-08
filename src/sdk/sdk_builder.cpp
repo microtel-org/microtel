@@ -14,6 +14,7 @@
 #include "microtel/expected.hpp"
 #include "microtel/export_transport.hpp"
 #include "microtel/internal/batch_group_exporter.hpp"
+#include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/sampler.hpp"
 #include "microtel/internal/transport.hpp"
@@ -31,6 +32,7 @@
 #include "common/config/table_merge.hpp"
 #include "common/config/toml_loader.hpp"
 #include "common/internal_log.hpp"
+#include "common/saturating.hpp"
 #include "exporter/otlp_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
 #include "exporter/otlp_metric_exporter.hpp"
@@ -49,6 +51,7 @@
 #include "wire/custom/export_transport_codec.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
+#include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
 #include "wire/grpc/grpc_wire_codec.hpp"
@@ -60,6 +63,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -682,6 +686,32 @@ struct ExporterPack
     };
 }
 
+/// @brief The metric exporter's configuration for either transport.
+///
+/// @param on_shutdown_timeout `OtlpMetricExporterConfig`'s hook; empty for none.
+[[nodiscard]] exporter::OtlpMetricExporterConfig MetricExporterConfig(
+    const config::Config& cfg, std::function<void()> on_shutdown_timeout)
+{
+    exporter::OtlpMetricExporterConfig ex_cfg{
+        .export_deadline = cfg.timeouts.per_export,
+        .retry_policy = SharedRetryPolicy(cfg),
+        .on_shutdown_timeout = std::move(on_shutdown_timeout),
+    };
+    if (cfg.concentrator.enabled)
+    {
+        // One collection drains the whole leaf metrics queue as one batch per
+        // leaf and per full-node payload (leaf-metrics-logs-design.md §4.2),
+        // each of at least one point. Room for all of them besides the
+        // Provider's own, in batches and in points, or a fleet's points are
+        // accepted and then dropped. Saturated: size_t is 32 bits on some
+        // targets, and the option is a uint32.
+        const std::size_t leaf_points = cfg.concentrator.max_queued_leaf_metric_points;
+        ex_cfg.max_queue_size = common::SaturatingAdd(ex_cfg.max_queue_size, leaf_points);
+        ex_cfg.max_queued_points = common::SaturatingAdd(ex_cfg.max_queued_points, leaf_points);
+    }
+    return ex_cfg;
+}
+
 [[nodiscard]] ExporterPack BuildExporters(wire::OtlpEncoder* encoder,
                                           internal::ITransport* transport,
                                           internal::IAuthProvider* auth,
@@ -712,12 +742,7 @@ struct ExporterPack
     // One sink across all three signals: batches_sent / batches_failed are
     // therefore cross-signal aggregates (see docs/error-model.md §3).
     auto metric_exp = std::make_unique<exporter::OtlpMetricExporter>(
-        encoder,
-        metric_codec.get(),
-        exporter::OtlpMetricExporterConfig{.export_deadline = cfg.timeouts.per_export,
-                                           .retry_policy = SharedRetryPolicy(cfg),
-                                           .on_shutdown_timeout = {}},
-        diag);
+        encoder, metric_codec.get(), MetricExporterConfig(cfg, {}), diag);
     auto log_exp = std::make_unique<exporter::OtlpLogExporter>(
         encoder,
         log_codec.get(),
@@ -766,15 +791,13 @@ struct ExporterPack
 
     if (opts.metrics)
     {
-        pack.metric_codec =
-            std::make_unique<wire::ExportTransportCodec>(channel, ExportSignal::Metrics);
+        // Metric requests are joined under the same cap as traces (ICP 0054).
+        pack.metric_codec = std::make_unique<wire::ExportTransportCodec>(
+            channel, ExportSignal::Metrics, opts.max_request_bytes);
+        exporter::OtlpMetricExporterConfig metric_cfg = MetricExporterConfig(cfg, cancel);
+        metric_cfg.max_request_bytes = opts.max_request_bytes;
         pack.metric_exporter = std::make_unique<exporter::OtlpMetricExporter>(
-            encoder,
-            pack.metric_codec.get(),
-            exporter::OtlpMetricExporterConfig{.export_deadline = cfg.timeouts.per_export,
-                                               .retry_policy = SharedRetryPolicy(cfg),
-                                               .on_shutdown_timeout = cancel},
-            diag);
+            encoder, pack.metric_codec.get(), metric_cfg, diag);
     }
     if (opts.logs)
     {
@@ -827,6 +850,20 @@ struct ExporterPack
     if (enabled)
     {
         return std::make_unique<wire::OtlpTraceDecoder>();
+    }
+#else
+    (void)enabled;
+#endif
+    return nullptr;
+}
+
+/// @brief The metrics decoder the leaf receiver owns, as `MakeLeafDecoder`.
+[[nodiscard]] std::unique_ptr<internal::IOtlpMetricsDecoder> MakeLeafMetricsDecoder(bool enabled)
+{
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (enabled)
+    {
+        return std::make_unique<wire::OtlpMetricsDecoder>();
     }
 #else
     (void)enabled;
@@ -1326,6 +1363,7 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         .profile_name = profile_name,
         .leaf_receiver = leaf_receiver_enabled ? std::optional{cfg.concentrator} : std::nullopt,
         .leaf_decoder = MakeLeafDecoder(leaf_receiver_enabled),
+        .leaf_metrics_decoder = MakeLeafMetricsDecoder(leaf_receiver_enabled),
     });
 
     // --- Step 12: claim the profile -----------------------------------------

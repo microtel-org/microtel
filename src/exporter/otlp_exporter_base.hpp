@@ -170,6 +170,11 @@ public:
                                         });
         }
         const auto& on_timeout = Self().OnShutdownTimeout();
+        if (!outcome.in_time)
+        {
+            // Before the hook: the worker sends no further request after it.
+            m_shutdown_timed_out.store(true);
+        }
         if (!outcome.in_time && on_timeout)
         {
             // Before the join: the worker may be inside a Send only this wakes.
@@ -244,6 +249,13 @@ protected:
         {
             WakeWorker();
         }
+    }
+
+    /// @brief Whether a `Shutdown` stopped waiting for the queue: a worker
+    ///        that sends one request after another sends no further one.
+    [[nodiscard]] bool ShutdownTimedOut() const noexcept
+    {
+        return m_shutdown_timed_out.load();
     }
 
     /// @brief Retry loop and final-outcome accounting, for `ProcessBatches`.
@@ -463,6 +475,8 @@ private:
     /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
     FlushTracker m_flush;
     std::atomic<bool> m_shutdown{false};
+    /// Set by `Shutdown` when its wait for the queue expired.
+    std::atomic<bool> m_shutdown_timed_out{false};
     std::thread m_worker;
 };
 

@@ -345,7 +345,17 @@ TEST(ExportTransportBuilderTest, Retry_MetricRequestIsByteIdentical)
             p.GetMeter("m")->CreateCounter<std::int64_t>("a")->Add(7, {});
             p.GetMeter("m2")->CreateCounter<double>("b")->Add(1.5, {});
         });
-    ExpectTheFirstRequestRetriedByteForByte(attempts);
+    // The metric exporter joins what one drain holds into one request
+    // (#568): the two scopes leave as one request, or as two when the worker
+    // took the first before the second was queued. Either way the failed
+    // first attempt is retried byte for byte, and before anything else is
+    // sent.
+    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
+    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
+    if (attempts.size() == 3U)
+    {
+        EXPECT_NE(attempts[2], attempts[0]);
+    }
 }
 
 TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)
@@ -377,6 +387,30 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningAndWarnsForAnOversi
 
     EXPECT_EQ(t.fake->Sent().size(), 2U) << "each batch alone: joining any two crosses the cap";
     EXPECT_EQ(capture.WarnsContaining("max_request_bytes"), 1U) << "rate-limited";
+}
+
+// ICP 0054: joined metric requests stop at the same cap. With a 1-byte cap
+// every metric batch goes alone, where it would otherwise join the batches
+// queued behind the first while that one is in flight.
+TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
+{
+    const LogCapture capture;
+    Owned t;
+    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Metrics)) = 50ms;
+    const auto provider = BuildWith(
+        std::move(t.owner), mt::ExportTransportOptions{.metrics = true, .max_request_bytes = 1});
+    ASSERT_NE(provider, nullptr);
+
+    for (const char* const scope : {"m1", "m2", "m3"})
+    {
+        provider->GetMeter(scope)->CreateCounter<std::int64_t>("c")->Add(1, {});
+    }
+    ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
+
+    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Metrics), 3U)
+        << "each batch alone: joining any two crosses the cap";
+    EXPECT_EQ(capture.WarnsContaining("metrics request exceeds max_request_bytes"), 1U)
+        << "the metrics codec has the cap too";
 }
 
 TEST(ExportTransportBuilderTest, MaxRequestBytesZero_JoinsBySpanCountOnly)

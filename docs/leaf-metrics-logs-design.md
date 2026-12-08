@@ -469,7 +469,7 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 ### 4.2 The leaf metrics queue
 
 `PeriodicExportingMetricReader` takes exactly one `IMetricProducer&`.
-- **The composite producer.** When a `LeafReceiver` is configured, `SdkBuilder` gives the reader a new `CompositeMetricProducer` instead. It implements `IMetricProducer` and, on each `Collect`, returns the SDK producer's batches followed by the leaf queue's. This is additive: no interface changes.
+- **The composite producer.** When a `LeafReceiver` and a metric exporter are configured, the Provider builds its reader at construction, not on the first `GetMeter`, and gives it a new `CompositeMetricProducer`. It implements `IMetricProducer` and, on each `Collect`, returns the SDK producer's batches followed by the leaf queue's. This is additive: no interface changes.
 - **No temporality conversion.** `CollectRequest::selector` applies to the SDK producer only. Leaf points keep the temporality they arrived with (ICP 0050 Decision 6).
 
 **The queue between collections.** Leaves typically send faster than the reader collects (default every 60 s).
@@ -480,12 +480,15 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 | from a full node (`unix`, ICP 0036) | **FIFO**, one entry per payload | never: its points may be delta and are kept in order |
 
 - **Why one snapshot per leaf is lossless.** A leaf's series are never released and every payload carries all of them, so a later payload of the same boot contains every series of an earlier one.
-- **A reboot keeps the old snapshot.** The previous epoch's last snapshot stays until the next collection drains it, so the increments before the reboot are not lost. That makes at most two snapshots per leaf.
+- **A reboot keeps the old snapshot.** The previous epoch's last snapshot stays until the next collection drains it, so the increments before the reboot are not lost. That makes at most two snapshots per leaf: a third boot before the next collection drops the oldest one, counted `queue_full`.
+- **An evicted leaf's late payload.** A payload accepted by a leaf-table entry that was evicted before it reached the queue is refused, counted `queue_full`, as is one of an entry older than the newest already offered: held, it would be exported after the leaf's next entry's. The queue remembers an evicted leaf for that, and forgets such memories first when it holds twice `max_leaves` leaves; it never forgets a live leaf's sequence.
+- **A payload overtaken on its way to the queue** (two `Ingest` calls of one leaf racing) is superseded, whether the newer one is still held or was already drained, so a cumulative value never goes backwards at the collector.
 - **Cap.** `max_queued_leaf_metric_points` (default 8192) bounds the points held across all snapshots and FIFO entries. Replacing a snapshot frees its points first.
   - A payload that still does not fit is dropped whole. Its points are counted `queue_full` (unit: points) and in `IngestResult::metric_points_dropped`.
   - Snapshots are also bounded by `2 × max_leaves`. Evicting a leaf (§4.5) drops its undrained snapshots, counted the same way.
-- **Drain.** Every `Collect` drains the whole queue into one `MetricBatchHandle` per leaf Resource, and per full-node payload. That includes the periodic tick, the collection `ForceFlush` runs, and the final collection `Shutdown` runs, so `ForceFlush()` and `Shutdown()` export everything accepted before the call.
-  - After `Shutdown` begins, `Ingest` returns `ShutDown` and is counted in `payloads_post_shutdown` (ICP 0035), so nothing enters the queue after the final drain.
+- **Drain.** Every `Collect` drains the whole queue into one `MetricBatchHandle` per leaf Resource, and per full-node payload (per scope, for a payload with several). That includes the periodic tick, the collection `ForceFlush` runs, and the final collection `Shutdown` runs, so `ForceFlush()` and `Shutdown()` export everything accepted before the call.
+  - The metric exporter joins each drain into one request, up to 512 points, in queue order ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1, metrics), so a collection of a fleet is a few requests, not one per leaf.
+  - After `Shutdown` begins, `Ingest` returns `ShutDown` and is counted in `payloads_post_shutdown` (ICP 0035), and the queue is closed before the final collection, so nothing enters it after the final drain: an `Ingest` already past the first check has its points counted `post_shutdown`.
 
 ### 4.3 Sequence numbers, reboots and reordering
 

@@ -37,6 +37,7 @@
 
 #include "conformance/support/collector_output.hpp"
 #include "conformance/support/conformance_env.hpp"
+#include "conformance/support/leaf_link.hpp"
 #include "conformance/support/provider_builder.hpp"
 
 #include <gtest/gtest.h>
@@ -66,37 +67,10 @@
 namespace
 {
 
-constexpr const char* kHttpEndpointEnv = "MICROTEL_CONFORMANCE_LEAF_HTTP_ENDPOINT";
-constexpr const char* kGrpcEndpointEnv = "MICROTEL_CONFORMANCE_LEAF_GRPC_ENDPOINT";
-constexpr const char* kCaEnv = "MICROTEL_CONFORMANCE_CA";
-constexpr const char* kOutputFileEnv = "MICROTEL_CONFORMANCE_LEAF_OUTPUT_FILE";
-
-constexpr const char* kSkipReason =
-    "no conformance collector configured — run ci/scripts/conformance.sh";
-
-// ConformanceEnabled records a failure and returns false when the runner set
-// MICROTEL_CONFORMANCE_REQUIRE but not a variable; gtest then runs the body
-// after SetUp's skip, so each body checks that SetUp got as far as a receiver.
-constexpr const char* kNoConcentrator = "SetUp did not build a concentrator";
-
-#if defined(MICROTEL_LEAF_E2E_BACKEND_UPB)
-constexpr std::string_view kBackend = "upb";
-#elif defined(MICROTEL_LEAF_E2E_BACKEND_WIRE)
-constexpr std::string_view kBackend = "wire";
-#else
-#error "define MICROTEL_LEAF_E2E_BACKEND_UPB or _WIRE (tests/conformance/leaf/CMakeLists.txt)"
-#endif
-
-constexpr auto kFlushTimeout = std::chrono::seconds(30);
-constexpr auto kCollectorPollTimeout = std::chrono::seconds(15);
-constexpr auto kRereadInterval = std::chrono::milliseconds(100);
-// Long enough that only ForceFlush moves a batch, so every payload a test
-// ingests is in the queue when the flush drains it into one request.
-constexpr auto kScheduleDelay = std::chrono::seconds(60);
+using namespace microtel::testing::leaf;  // NOLINT(google-build-using-namespace) — a test body
 
 // §7.5: at least 8 leaves, with distinct ids, into one batch.
 constexpr std::size_t kLeafCount = 8;
-constexpr std::size_t kRecordBufferBytes = 2048;
 
 // Leaf clock readings (nanoseconds in the leaf's own clock) for the scripted
 // span every test builds: start, event, end, encode.
@@ -105,117 +79,8 @@ constexpr std::uint64_t kSpanEvent = 2'000;
 constexpr std::uint64_t kSpanEnd = 3'000;
 constexpr std::uint64_t kEncodeAt = 10'000;
 
-// The receive time every payload is stamped with, so each corrected timestamp
-// is an exact number: 2026-09-26T00:00:00Z.
-constexpr std::int64_t kReceivedAtNs = 1'790'380'800'000'000'000;
-
 constexpr std::int64_t kInt64Attr = 42;
 constexpr double kDoubleAttr = 2.5;
-
-/// The leaf's scripted clock: returns whatever the test last set.
-struct LeafClock
-{
-    std::uint64_t now_ns = 0;
-};
-
-std::uint64_t ReadLeafClock(void* ctx)
-{
-    return static_cast<const LeafClock*>(ctx)->now_ns;
-}
-
-/// Random bytes for ids, from a per-leaf engine seeded by std::random_device,
-/// so ids differ between runs (the collector's file outlives a run).
-void FillRandom(void* ctx, std::uint8_t* out, std::size_t len)
-{
-    auto* const engine = static_cast<std::mt19937_64*>(ctx);
-    for (std::size_t i = 0; i < len; ++i)
-    {
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic) — C callback contract
-        out[i] = static_cast<std::uint8_t>((*engine)());
-    }
-}
-
-microtel_leaf_kv_t StringKv(const std::string& key, const std::string& value)
-{
-    microtel_leaf_kv_t kv{};
-    kv.key = key.data();
-    kv.key_len = key.size();
-    kv.type = MICROTEL_LEAF_VALUE_STRING;
-    kv.value.s.ptr = value.data();
-    kv.value.s.len = value.size();
-    return kv;
-}
-
-microtel_leaf_kv_t IntKv(const std::string& key, std::int64_t value)
-{
-    microtel_leaf_kv_t kv{};
-    kv.key = key.data();
-    kv.key_len = key.size();
-    kv.type = MICROTEL_LEAF_VALUE_INT64;
-    kv.value.i = value;
-    return kv;
-}
-
-/// @brief One C leaf in caller-owned memory, as a device would hold it.
-///
-/// Neither copyable nor movable: the leaf keeps a pointer to its record buffer.
-class TestLeaf
-{
-public:
-    TestLeaf(microtel_leaf_time_mode_t mode, const std::string& service, std::int64_t index)
-        : m_engine(std::random_device{}())
-    {
-        const std::string service_key = "service.name";
-        const std::string index_key = "sensor.index";
-        const std::array<microtel_leaf_kv_t, 2> resource{StringKv(service_key, service),
-                                                         IntKv(index_key, index)};
-        const std::string scope = "leaf.e2e";
-        microtel_leaf_config_t config{};
-        config.struct_size = sizeof(config);
-        config.time_mode = mode;
-        config.now_ns = &ReadLeafClock;
-        config.clock_ctx = &m_clock;
-        config.random_bytes = &FillRandom;
-        config.random_ctx = &m_engine;
-        config.resource = resource.data();
-        config.resource_count = resource.size();
-        config.scope_name = scope.data();
-        config.scope_name_len = scope.size();
-        config.boot_id = static_cast<std::uint32_t>(m_engine()) | 1U;
-        m_status = microtel_leaf_init(
-            &m_leaf, sizeof(m_leaf), &config, m_records.data(), m_records.size());
-    }
-
-    ~TestLeaf()
-    {
-        microtel_leaf_free(&m_leaf);
-    }
-
-    TestLeaf(const TestLeaf&) = delete;
-    TestLeaf& operator=(const TestLeaf&) = delete;
-    TestLeaf(TestLeaf&&) = delete;
-    TestLeaf& operator=(TestLeaf&&) = delete;
-
-    [[nodiscard]] microtel_leaf_status_t InitStatus() const
-    {
-        return m_status;
-    }
-    microtel_leaf_t* Leaf()
-    {
-        return &m_leaf;
-    }
-    void SetClock(std::uint64_t now_ns)
-    {
-        m_clock.now_ns = now_ns;
-    }
-
-private:
-    microtel_leaf_t m_leaf{};
-    std::array<std::uint8_t, kRecordBufferBytes> m_records{};
-    LeafClock m_clock{};
-    std::mt19937_64 m_engine;
-    microtel_leaf_status_t m_status = MICROTEL_LEAF_ERR_STATE;
-};
 
 microtel_leaf_kv_t DoubleKv(const std::string& key, double value)
 {
@@ -289,24 +154,6 @@ microtel_leaf_status_t BuildSpan(TestLeaf& leaf, const std::string& name, std::u
     return st == MICROTEL_LEAF_OK ? microtel_leaf_span_end(leaf.Leaf(), span) : st;
 }
 
-/// One payload in flight on the link, with the id the transport gives it.
-struct Frame
-{
-    std::string leaf_id;
-    std::vector<std::byte> bytes;
-    std::size_t write_calls = 0;
-};
-
-int AppendToFrame(void* ctx, const std::uint8_t* bytes, std::size_t len)
-{
-    auto* const frame = static_cast<Frame*>(ctx);
-    const auto* const first = reinterpret_cast<const std::byte*>(bytes);
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic) — C callback contract
-    frame->bytes.insert(frame->bytes.end(), first, first + len);
-    ++frame->write_calls;
-    return 0;
-}
-
 /// @brief Encodes every ended span of @p leaf into one frame, through the
 ///        streaming encoder, the way a device writes to its link.
 Frame Encode(TestLeaf& leaf, std::string leaf_id, std::uint64_t encode_at)
@@ -321,45 +168,9 @@ Frame Encode(TestLeaf& leaf, std::string leaf_id, std::uint64_t encode_at)
     return frame;
 }
 
-microtel::IngestResult Ingest(microtel::LeafReceiver& receiver,
-                              const Frame& frame,
-                              std::int64_t received_at_ns)
-{
-    const microtel::IngestRequest request{
-        .leaf_id = frame.leaf_id,
-        .payload = std::span<const std::byte>(frame.bytes),
-        .received_at =
-            std::chrono::system_clock::time_point{
-                std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                    std::chrono::nanoseconds{received_at_ns})},
-    };
-    return receiver.Ingest(request);
-}
-
-std::string TimeJson(const char* field, std::int64_t ns)
-{
-    return std::string{"\""} + field + "\":\"" + std::to_string(ns) + "\"";
-}
-
-std::string DeviceIdJson(const std::string& leaf_id)
-{
-    return R"({"key":"device.id","value":{"stringValue":")" + leaf_id + R"("}})";
-}
-
-void ExpectContains(const std::string& text, const std::string& fragment)
-{
-    EXPECT_NE(text.find(fragment), std::string::npos)
-        << "collector output is missing " << fragment << "\n  in: " << text;
-}
-
 // ---------------------------------------------------------------------------
 // A full C++ node on the link (ICP 0036)
 // ---------------------------------------------------------------------------
-
-/// The full node's leaf id is the UDP source address:port the concentrator
-/// reads it from, and the concentrator's resolver trusts every such id as
-/// holding Unix time; the C leaves' ids above never look like this.
-constexpr std::string_view kNodeIdPrefix = "127.0.0.1:";
 
 // The node's span, at fixed Unix times that must reach the collector as they
 // are: a trusted node's clock is its own (t' = t).
@@ -515,13 +326,6 @@ microtel::IngestResult ReceiveAndIngest(const Socket& rx,
     });
 }
 
-std::chrono::system_clock::time_point UnixNs(std::int64_t ns)
-{
-    return std::chrono::system_clock::time_point{
-        std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::nanoseconds{ns})};
-}
-
 /// A full node: a C++ Provider exporting over @p link with its own
 /// ExportTransport, under its own profile name beside the concentrator.
 std::shared_ptr<microtel::Provider> BuildNode(NodeLink& link,
@@ -560,116 +364,6 @@ void TraceNodeSpan(microtel::Provider& node, const std::string& name)
     span->AddEvent("node.event", {}, UnixNs(kNodeEventNs));
     span->End(UnixNs(kNodeEndNs));
 }
-
-std::size_t CountIn(const std::string& text, const std::string& needle)
-{
-    std::size_t count = 0;
-    for (std::size_t pos = text.find(needle); pos != std::string::npos;
-         pos = text.find(needle, pos + needle.size()))
-    {
-        ++count;
-    }
-    return count;
-}
-
-/// The receiver's options: defaults, plus a resolver that names every
-/// "127.0.0.1:<port>" sender, i.e. the full node, as trusted Unix time.
-microtel::LeafReceiverOptions NodeTrustingOptions()
-{
-    microtel::LeafReceiverOptions opts;
-    opts.resolver = [](std::string_view leaf_id) -> std::optional<microtel::LeafConfig>
-    {
-        if (!leaf_id.starts_with(kNodeIdPrefix))
-        {
-            return std::nullopt;
-        }
-        return microtel::LeafConfig{.time_mode = microtel::LeafTimeMode::Unix, .resource = {}};
-    };
-    return opts;
-}
-
-/// A Provider in the concentrator role, aimed at the collector's leaf receiver.
-class LeafE2e : public ::testing::TestWithParam<microtel::Protocol>
-{
-protected:
-    void SetUp() override
-    {
-        const bool http = GetParam() == microtel::Protocol::Http;
-        std::string endpoint;
-        if (!microtel::testing::ConformanceEnabled(http ? kHttpEndpointEnv : kGrpcEndpointEnv,
-                                                   endpoint) ||
-            !microtel::testing::ConformanceEnabled(kOutputFileEnv, m_output_file))
-        {
-            GTEST_SKIP() << kSkipReason;
-        }
-
-        microtel::SdkBuilder builder;
-        microtel::testing::ConfigureConformanceBuilder(builder, endpoint, GetParam())
-            .WithServiceName("microtel-leaf-concentrator")
-            .WithBatch(microtel::BatchOptions{
-                .max_queue_size = microtel::BatchOptions{}.max_queue_size,
-                .max_export_batch_size = microtel::BatchOptions{}.max_export_batch_size,
-                .schedule_delay = kScheduleDelay,
-                .drop_policy = microtel::BatchOptions{}.drop_policy,
-            })
-            .WithLeafReceiver(NodeTrustingOptions());
-        if (http)
-        {
-            // The HTTP leaf port serves TLS, so this stays on HTTP/2: the
-            // collector's plaintext OTLP/HTTP receiver is HTTP/1.1-only (#166).
-            builder.WithTls(microtel::TlsOptions{
-                .ca_bundle = microtel::testing::GetEnv(kCaEnv).value_or(""),
-                .client_cert = {},
-                .client_key = {},
-                .sni_override = {},
-            });
-        }
-        auto result = builder.Build();
-        ASSERT_TRUE(result.has_value()) << result.error().message;
-        m_provider = std::move(*result);
-        m_receiver = m_provider->GetLeafReceiver();
-        ASSERT_NE(m_receiver, nullptr);
-    }
-
-    void TearDown() override
-    {
-        if (m_provider)
-        {
-            EXPECT_EQ(m_provider->Shutdown(kFlushTimeout), microtel::Status::Completed);
-        }
-    }
-
-    /// @brief Flushes, then waits for the collector's line holding @p needle
-    ///        to be complete: the file exporter may still be writing it when
-    ///        the needle first appears, so a line is taken only once it is one
-    ///        whole JSON object.
-    std::string FlushAndRead(const std::string& needle)
-    {
-        EXPECT_EQ(m_provider->ForceFlush(kFlushTimeout), microtel::Status::Completed);
-        const microtel::HealthSnapshot health = m_provider->GetExporterHealth();
-        EXPECT_EQ(health.batches_failed, 0U) << health.last_error_message;
-        const auto deadline = std::chrono::steady_clock::now() + kCollectorPollTimeout;
-        std::string line;
-        while (std::chrono::steady_clock::now() < deadline)
-        {
-            line = microtel::testing::PollForLineContaining(
-                       m_output_file, needle, kCollectorPollTimeout)
-                       .value_or(std::string{});
-            if (!line.empty() && microtel::testing::detail::ObjectEnd(line, 0) == line.size())
-            {
-                return line;
-            }
-            std::this_thread::sleep_for(kRereadInterval);
-        }
-        ADD_FAILURE() << "collector never wrote a whole line containing '" << needle << "' to "
-                      << m_output_file << "; last read: " << line;
-        return {};
-    }
-
-    std::string m_output_file;
-    std::shared_ptr<microtel::Provider> m_provider;
-    std::shared_ptr<microtel::LeafReceiver> m_receiver;
-};
 
 // Eight leaves, one span each, flushed together: the collector must receive
 // ONE request holding eight ResourceSpans, each carrying its leaf's transport
@@ -971,11 +665,6 @@ TEST_P(LeafE2e, FullNodeRequestOverThePayloadLimitIsDropped)
               1U);
     EXPECT_EQ(concentrator->Shutdown(kFlushTimeout), microtel::Status::Completed);
     EXPECT_EQ(microtel::testing::CountOccurrences(m_output_file, marker + ".oversized"), 0U);
-}
-
-std::string ProtocolName(const ::testing::TestParamInfo<microtel::Protocol>& info)
-{
-    return info.param == microtel::Protocol::Http ? "Http" : "Grpc";
 }
 
 INSTANTIATE_TEST_SUITE_P(Protocols,

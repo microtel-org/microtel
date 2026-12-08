@@ -414,6 +414,24 @@ TEST(ExportTransportCodecTest, OversizedRequest_IsSentWholeWithOneRateLimitedWar
     EXPECT_EQ(capture.Warns().size(), 2U) << "the next interval warns again";
 }
 
+// Metric requests are joined under the same cap (ICP 0054): the Warn names
+// the signal it is about, so an operator can tell which exporter it was.
+TEST(ExportTransportCodecTest, OversizedRequest_TheWarnNamesItsSignal)
+{
+    const LogCapture capture;
+    Rig<mtt::FakeExportTransport> rig;
+    mtw::ExportTransportCodec metrics{rig.channel.get(), mt::ExportSignal::Metrics, 16, &rig.clock};
+    mtw::ExportTransportCodec traces{rig.channel.get(), mt::ExportSignal::Traces, 16, &rig.clock};
+
+    (void)metrics.Send(PayloadOf(17), kPerExport);
+    (void)traces.Send(PayloadOf(17), kPerExport);
+
+    ASSERT_EQ(capture.Warns().size(), 2U) << "one rate limit per codec";
+    EXPECT_NE(capture.Warns()[0].find("metrics request"), std::string::npos) << capture.Warns()[0];
+    EXPECT_EQ(capture.Warns()[0].find("trace"), std::string::npos) << capture.Warns()[0];
+    EXPECT_NE(capture.Warns()[1].find("trace request"), std::string::npos) << capture.Warns()[1];
+}
+
 TEST(ExportTransportCodecTest, NoCap_NeverWarns)
 {
     const LogCapture capture;

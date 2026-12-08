@@ -38,6 +38,13 @@ bool RetryEngine::Settle(const internal::WireResult& first_attempt,
     return outcome.success;
 }
 
+void RetryEngine::Abandon(const internal::WireResult& result,
+                          std::string_view failure_stage,
+                          std::uint64_t batches) noexcept
+{
+    RecordOutcome(result, failure_stage, batches);
+}
+
 void RetryEngine::Abort() noexcept
 {
     {

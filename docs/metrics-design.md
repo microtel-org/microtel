@@ -193,6 +193,24 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   the reader thread and then runs its final collection on the caller's
   thread, as `ForceFlush` does, so the collection always runs and shares the
   call's one deadline with the exporter's shutdown.
+- **A concentrator's reader** collects from a `CompositeMetricProducer`: the
+  SDK's `MetricProducer`, then the leaf metrics queue
+  ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
+- **The exporter joins what it drains into one request**, up to
+  `max_points_per_request` points (512) and, on an application
+  `ExportTransport`, its `max_request_bytes`
+  ([ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md));
+  over HTTP and gRPC there is no byte cap,
+  as the trace exporter does
+  ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1). A
+  drain that needs more requests sends them one after another, in queue
+  order, each resolved before the next, under one `export_deadline` from the
+  drain's start, restarted by each request delivered; past it, or once
+  `Shutdown` has stopped waiting, the rest are not sent and are counted
+  failed. A collector that has gone quiet costs one deadline; one that
+  answers, if only on a retry, gets the whole drain. A concentrator's collection is one batch per leaf, and
+  sending those as one request each, concurrently, overran the transport's
+  request queue and lost the order of a stream's points.
 - **The metrics pipeline is separate from the span `BatchSpanProcessor`** (its
   own collection + serialization path) but **shares the nghttp2 transport
   connection** to the endpoint. Rationale: metrics collection is pull-at-interval

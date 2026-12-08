@@ -65,6 +65,14 @@ Track A — Trace SDK.
   drain under one lock. The trace queue is bounded in spans
   (`max_queued_spans`) as well as in batches, because a drain from many
   leaves is many small batches (issue #345).
+- The same joining for metrics: `OtlpMetricExporter` joins a drain with
+  `wire::ConcatenateMetricsRequests`, up to `max_points_per_request` points
+  and `max_request_bytes` bytes (an application `ExportTransport`'s cap,
+  ICP 0054). Its requests go one after another in queue
+  order, each resolved before the next, under one deadline for the drain
+  that each delivered request restarts, and none after `Shutdown` stopped
+  waiting (`ShutdownTimedOut`). Its queue
+  counts points.
 - `on_shutdown_timeout` on all three exporter configs: called by `Shutdown`,
   before joining the worker, when its drain wait expires. The SDK uses it to
   `Cancel` an application `ExportTransport` whose `Send` would otherwise hold
