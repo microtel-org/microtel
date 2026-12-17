@@ -1337,7 +1337,7 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
 
     // --- Step 11: resolve cardinality cap and build view registry ------------
     const std::size_t max_cardinality = ResolveMaxCardinality(metric_limits);
-    auto provider = std::make_shared<sdk::SdkProvider>(sdk::SdkProviderArgs{
+    sdk::SdkProviderArgs args{
         .diagnostics = std::move(diagnostics),
         .encoder = std::move(encoder),
         .auth = std::move(auth),
@@ -1364,7 +1364,8 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         .leaf_receiver = leaf_receiver_enabled ? std::optional{cfg.concentrator} : std::nullopt,
         .leaf_decoder = MakeLeafDecoder(leaf_receiver_enabled),
         .leaf_metrics_decoder = MakeLeafMetricsDecoder(leaf_receiver_enabled),
-    });
+    };
+    auto provider = std::make_shared<sdk::SdkProvider>(std::move(args));
 
     // --- Step 12: claim the profile -----------------------------------------
     // After construction, because the name is compared against providers that

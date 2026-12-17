@@ -244,6 +244,21 @@ TEST(LeafReceiverBuilderTest, BadLeafIdsAreRejected)
 }
 
 
+TEST(LeafReceiverBuilderTest, RetainingAReceiverDoesNotKeepTheProviderRegistered)
+{
+    auto provider = BuildWith({});
+    ASSERT_TRUE(provider.has_value());
+    const auto receiver = (*provider)->GetLeafReceiver();
+    ASSERT_EQ(IngestFrom(*provider, "a"), mt::IngestStatus::Malformed);
+    provider->reset();
+
+    auto replacement = BuildWith({});
+    ASSERT_TRUE(replacement.has_value()) << replacement.error().message;
+    EXPECT_EQ(receiver->Ingest(mt::IngestRequest{.leaf_id = "a", .payload = kPayload}).status,
+              mt::IngestStatus::ShutDown);
+    EXPECT_EQ(IngestFrom(*replacement, "a"), mt::IngestStatus::Malformed);
+}
+
 TEST(LeafReceiverBuilderTest, TheConcentratorTableAloneBuildsALiveReceiver)
 {
     const TomlFile file{"[concentrator]\nenabled = true\n"};
