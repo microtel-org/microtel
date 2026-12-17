@@ -218,6 +218,10 @@ if(MICROTEL_LEAF_TEST_LIBS)
             SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1)
         microtel_leaf_add_library(microtel_leaf_metrics_histogram_${backend} ${backend}
             SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
+        # Every signal the leaf has, and every kind: the all-on profile, for
+        # the collector tests (tests/conformance/leaf/).
+        microtel_leaf_add_library(microtel_leaf_all_on_${backend} ${backend}
+            SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
     endforeach()
 endif()
 

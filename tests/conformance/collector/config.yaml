@@ -19,10 +19,11 @@
 #
 # otlp/leaf is the leaf / concentrator end-to-end gate's own receiver
 # (tests/conformance/leaf/). It feeds a traces pipeline with no processor into
-# its own file, so the file exporter writes exactly one line per request it
-# receives: the test proves that many leaves left the concentrator as one
-# export request (docs/leaf-concentrator-design.md §7.5), which the batch
-# processor of the main pipeline could otherwise fake by merging requests.
+# its own file, and a metrics pipeline the same way into another, so the file
+# exporter writes exactly one line per request it receives: the trace test
+# proves that many leaves left the concentrator as one export request
+# (docs/leaf-concentrator-design.md §7.5), which the batch processor of the
+# main pipeline could otherwise fake by merging requests.
 
 extensions:
   health_check:
@@ -125,6 +126,9 @@ exporters:
   file/leaf:
     path: /out/leaf-traces.jsonl
     flush_interval: 100ms
+  file/leaf_metrics:
+    path: /out/leaf-metrics.jsonl
+    flush_interval: 100ms
   debug:
     verbosity: basic
 
@@ -139,6 +143,9 @@ service:
     traces/leaf:
       receivers: [otlp/leaf]
       exporters: [file/leaf]
+    metrics/leaf:
+      receivers: [otlp/leaf]
+      exporters: [file/leaf_metrics]
     logs:
       receivers: [otlp/plain, otlp/tls, otlp/mtls, otlp/auth]
       processors: [batch]

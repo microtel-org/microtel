@@ -417,6 +417,9 @@ target_include_directories(noexcept_alloc_failure_test
 
 target_compile_options(noexcept_alloc_failure_test PRIVATE
     -Wno-missing-field-initializers)
+if(MICROTEL_WITH_CONCENTRATOR)
+    target_compile_definitions(noexcept_alloc_failure_test PRIVATE MICROTEL_WITH_CONCENTRATOR=1)
+endif()
 endif()
 
 # v1.1 — the multi-profile registry (ICP 0027): the slot array below the line,
@@ -630,6 +633,33 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_compile_definitions(leaf_receiver_metrics_test PRIVATE
         MICROTEL_LEAF_VECTORS_DIR="${PROJECT_SOURCE_DIR}/tests/leaf/vectors")
     target_compile_options(leaf_receiver_metrics_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
+        NAME    leaf_metrics_queue_test
+        SOURCES leaf_metrics_queue_test.cpp
+        LIBS    microtel_sdk)
+    target_include_directories(leaf_metrics_queue_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(leaf_metrics_queue_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
+        NAME    composite_metric_producer_test
+        SOURCES composite_metric_producer_test.cpp
+        LIBS    microtel_sdk)
+    target_include_directories(composite_metric_producer_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(composite_metric_producer_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
+        NAME    leaf_metrics_pipeline_test
+        SOURCES leaf_metrics_pipeline_test.cpp
+        LIBS    microtel_sdk microtel_encoder)
+    target_include_directories(leaf_metrics_pipeline_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(leaf_metrics_pipeline_test PRIVATE
         -Wno-missing-field-initializers)
 
     microtel_add_test(

@@ -6,7 +6,8 @@
 // mutate the signal key and the request type independently"); ICP 0050.
 //
 // Drives `SdkLeafReceiver::Ingest` with the real upb trace and metrics
-// decoders, a recording span processor and a recording metrics sink. Byte 0
+// decoders, a recording span processor and the real leaf metrics queue,
+// drained after the call as a collection would. Byte 0
 // selects the configuration, as in leaf_ingest_fuzz:
 //
 //   bits 0-1  the transport leaf id: "", "can0:0x1a4", "boiler-7" or "x"
@@ -39,9 +40,12 @@
 //      of leaf_payload_malformed, leaf_payload_too_large and leaf_unknown, by
 //      one, the one its status names.
 //   5. An accepted metrics payload's two point counts add up to the points
-//      an independent decode finds, Summary's and sum-less ones included; every batch the sink
-//      was offered carries a Resource with no `microtel.leaf.*` key and has
-//      `start <= time` on every point.
+//      an independent decode finds, Summary's and sum-less ones included.
+//      A drain of the queue then yields exactly the accepted points, each
+//      batch under a Resource with no `microtel.leaf.*` key, with `start <=
+//      time` on every point and no metric without one; the queue, smaller
+//      than a payload may be, counts whatever it refused as `queue_full`,
+//      within the dropped count.
 //   6. Each decode arena stayed within its cap, and the cap was
 //      16 x max_payload_bytes + 16 KiB.
 //
@@ -64,9 +68,9 @@
 
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_span_processor.hpp"
-#include "mocks/mock_leaf_metrics_sink.hpp"
 #include "mocks/mock_sampler.hpp"
 #include "sdk/leaf_metrics.hpp"
+#include "sdk/leaf_metrics_queue.hpp"
 #include "sdk/leaf_receiver.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
@@ -108,6 +112,8 @@ constexpr unsigned kStructuredBit = 0x04U;
 constexpr std::uint32_t kMaxPayloadBytes = 4096;
 constexpr std::uint32_t kMaxSpans = 16;
 constexpr std::uint32_t kMaxPoints = 16;
+// Below kMaxPoints, so the queue refuses some payloads whole.
+constexpr std::uint32_t kQueuedPoints = 12;
 // The decode arena cap the receiver must pass for kMaxPayloadBytes.
 constexpr std::size_t kArenaCap = (std::size_t{16} * kMaxPayloadBytes) + (std::size_t{16} * 1024U);
 // Names that never decode as the other request type: a two-byte metric name
@@ -404,59 +410,70 @@ std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
     return n;
 }
 
-void CheckPoints(const mti::MetricRecord& m)
+/// The points of @p m, after checking each has `start <= time`.
+std::uint64_t CheckPoints(const mti::MetricRecord& m)
 {
-    std::visit(
+    return std::visit(
         [](const auto& data)
         {
             for (const auto& p : data.points)
             {
                 Require(p.start_time <= p.time);
             }
+            Require(!data.points.empty());
+            return static_cast<std::uint64_t>(data.points.size());
         },
         m.data);
 }
 
-void CheckBatch(const mts::LeafMetricsBatch& batch)
+/// One collection: every handle checked; @return the points it carried.
+std::uint64_t DrainAndCheck(mts::LeafMetricsQueue& queue)
 {
-    Require(batch.resource != nullptr);
-    for (const auto& kv : batch.resource->Attributes())
+    std::vector<mti::MetricBatchHandle> handles;
+    queue.DrainInto(handles);
+    std::uint64_t points = 0;
+    for (const auto& handle : handles)
     {
-        Require(!kv.key.starts_with("microtel.leaf."));
+        for (const auto& kv : handle.ResourceRef().Attributes())
+        {
+            Require(!kv.key.starts_with("microtel.leaf."));
+        }
+        for (const auto& metric : handle.Metrics())
+        {
+            points += CheckPoints(metric);
+        }
     }
-    for (const auto& scope : batch.scopes)
-    {
-        std::ranges::for_each(scope.metrics, CheckPoints);
-    }
+    Require(queue.Points() == 0);
+    return points;
 }
 
 void CheckAcceptedMetrics(const mt::IngestResult& r,
                           std::span<const std::byte> payload,
-                          const mtm::MockLeafMetricsSink& sink)
+                          mts::LeafMetricsQueue& queue,
+                          const mtm::FakeDiagnosticsSink& diagnostics)
 {
     const auto decoded = DecodedPoints(payload);
     Require(decoded.has_value());
     Require(std::uint64_t{r.metric_points_accepted} + r.metric_points_dropped ==
             decoded.value_or(0));
     Require(r.spans_accepted == 0 && r.spans_sampled_out == 0 && r.spans_dropped == 0);
-    for (const auto& batch : sink.offered)
-    {
-        CheckBatch(batch);
-    }
+    Require(DrainAndCheck(queue) == r.metric_points_accepted);
+    Require(Drops(diagnostics, mt::DropReason::QueueFull) <= r.metric_points_dropped);
 }
 
 void CheckAccepted(const mt::IngestResult& r,
                    mt::LeafSignal signal,
                    std::span<const std::byte> payload,
-                   const mtm::MockLeafMetricsSink& sink)
+                   mts::LeafMetricsQueue& queue,
+                   const mtm::FakeDiagnosticsSink& diagnostics)
 {
     if (signal == mt::LeafSignal::Metrics)
     {
-        CheckAcceptedMetrics(r, payload, sink);
+        CheckAcceptedMetrics(r, payload, queue, diagnostics);
         return;
     }
     Require(r.metric_points_accepted == 0 && r.metric_points_dropped == 0);
-    Require(sink.offered.empty());
+    Require(DrainAndCheck(queue) == 0);
 }
 
 /// Properties 2 and 3: the envelope's three parts agree on every accepted
@@ -486,7 +503,8 @@ struct Rig
     mtm::FakeSpanProcessor processor;
     mtm::FakeDiagnosticsSink diagnostics;
     mtm::MockSampler sampler;
-    mtm::MockLeafMetricsSink metrics_sink;
+    mts::LeafMetricsQueue metrics_queue{
+        mts::LeafMetricsQueueLimits{.max_points = kQueuedPoints, .max_leaves = 4}, &diagnostics};
 };
 
 std::unique_ptr<mts::SdkLeafReceiver> MakeReceiver(unsigned selector, Rig& rig)
@@ -504,7 +522,7 @@ std::unique_ptr<mts::SdkLeafReceiver> MakeReceiver(unsigned selector, Rig& rig)
             .clock = nullptr,
             .steady_clock = nullptr,
             .metrics_decoder = std::make_unique<mtw::OtlpMetricsDecoder>(&rig.metrics_arena),
-            .metrics_sink = &rig.metrics_sink,
+            .metrics_sink = &rig.metrics_queue,
         });
 }
 
@@ -538,13 +556,13 @@ void CheckStatus(const mt::IngestResult& r,
                  mt::LeafSignal signal,
                  std::span<const std::byte> payload,
                  const mtm::FakeDiagnosticsSink& diagnostics,
-                 const mtm::MockLeafMetricsSink& sink)
+                 mts::LeafMetricsQueue& queue)
 {
     switch (r.status)
     {
         case mt::IngestStatus::Accepted:
         case mt::IngestStatus::PartiallyAccepted:
-            CheckAccepted(r, signal, payload, sink);
+            CheckAccepted(r, signal, payload, queue, diagnostics);
             break;
         case mt::IngestStatus::Malformed:
         case mt::IngestStatus::TooLarge:
@@ -590,6 +608,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                   built,
                   r.status == mt::IngestStatus::Accepted ||
                       r.status == mt::IngestStatus::PartiallyAccepted);
-    CheckStatus(r, signal, payload, rig.diagnostics, rig.metrics_sink);
+    CheckStatus(r, signal, payload, rig.diagnostics, rig.metrics_queue);
     return 0;
 }

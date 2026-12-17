@@ -39,8 +39,10 @@ add_library(microtel_sdk STATIC
 # sdk_provider.cpp and sdk_builder.cpp choose between it and the no-op.
 if(MICROTEL_WITH_CONCENTRATOR)
     target_sources(microtel_sdk PRIVATE
+        composite_metric_producer.cpp
         leaf_boot.cpp
         leaf_metrics.cpp
+        leaf_metrics_queue.cpp
         leaf_options.cpp
         leaf_receiver.cpp
         leaf_resource.cpp

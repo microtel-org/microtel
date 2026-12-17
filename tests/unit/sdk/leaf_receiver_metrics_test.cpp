@@ -612,6 +612,31 @@ TEST_F(LeafReceiverMetricsTest, AFullNodesHistogramPointsWithNoSumAreDroppedAndC
     EXPECT_EQ(r.metric_points_dropped, 3U);
 }
 
+// A metric that lost every point to that (the decoder keeps its name and none
+// of its points), or carried none to begin with, is not forwarded empty, and
+// neither is a scope left with no metric.
+TEST_F(LeafReceiverMetricsTest, AMetricLeftWithNoPointIsNotForwarded)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto emptied = HistogramMetric(Histogram(1, 2));
+    std::get<mti::HistogramData>(emptied.data).points.clear();
+    auto payload = Metrics({}, {emptied, CumulativeSum({Point(1)})});
+    payload.scopes.push_back(
+        mti::DecodedScopeMetrics{.scope = {.name = "all-emptied"}, .metrics = {emptied}});
+    payload.points_without_sum = 2;
+
+    const auto r = Send(*rx, std::move(payload));
+
+    EXPECT_EQ(r.metric_points_accepted, 1U);
+    EXPECT_EQ(r.metric_points_dropped, 2U);
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& scopes = metrics_sink.offered.front().scopes;
+    ASSERT_EQ(scopes.size(), 1U) << "the scope with nothing left is gone";
+    ASSERT_EQ(scopes.front().metrics.size(), 1U);
+    EXPECT_EQ(scopes.front().metrics.front().name, "burner.starts");
+}
+
 TEST_F(LeafReceiverMetricsTest, ALeafsHistogramPointWithNoSumIsMalformed)
 {
     auto rx = Make();
@@ -1062,6 +1087,41 @@ TEST_F(LeafReceiverMetricsTest, EvictingALeafWithACachedStartCountsARemap)
     EXPECT_EQ(rx->Stats().leaves_evicted, 1U);
 }
 
+// Design §4.2: evicting a leaf drops its undrained snapshots, so the metrics
+// sink is told of every eviction, whichever signal's payload caused it.
+TEST_F(LeafReceiverMetricsTest, TheSinkIsToldOfAnEvictedLeafBeforeTheEvictorsOwnBatch)
+{
+    options.max_leaves = 1;
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "a");
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    EXPECT_NE(metrics_sink.offered.front().incarnation, 0U);
+    EXPECT_TRUE(metrics_sink.dropped_leaves.empty());
+
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "b");
+    ASSERT_EQ(metrics_sink.dropped_leaves.size(), 1U);
+    EXPECT_EQ(metrics_sink.dropped_leaves.front().id, "a");
+    EXPECT_EQ(metrics_sink.dropped_leaves.front().incarnation,
+              metrics_sink.offered.front().incarnation);
+
+    (void)Send(*rx, LeafPayload({.seq = 2}), kArrival, "a");
+    ASSERT_EQ(metrics_sink.offered.size(), 3U);
+    EXPECT_GT(metrics_sink.offered.back().incarnation, metrics_sink.offered.front().incarnation);
+}
+
+TEST_F(LeafReceiverMetricsTest, ATracePayloadsEvictionReachesTheSinkToo)
+{
+    options.max_leaves = 1;
+    auto rx = Make();
+    (void)Send(*rx, LeafPayload({.seq = 1}), kArrival, "a");
+    trace_decoder->result_to_return = TracePayload(7);
+    auto request = MetricsRequest(kArrival, "b");
+    request.signal = mt::LeafSignal::Traces;
+    EXPECT_EQ(rx->Ingest(request).status, mt::IngestStatus::Accepted);
+    ASSERT_EQ(metrics_sink.dropped_leaves.size(), 1U);
+    EXPECT_EQ(metrics_sink.dropped_leaves.front().id, "a");
+}
+
 // ---------------------------------------------------------------------------
 // The leaf's own payloads, through the real decoder
 // ---------------------------------------------------------------------------
@@ -1180,6 +1240,8 @@ public:
         offered.fetch_add(1, std::memory_order_relaxed);
         return taken.points > 0;
     }
+
+    void DropLeaf(const mts::EvictedLeaf& /*leaf*/) noexcept override {}
 };
 
 std::vector<std::byte> EncodedLeafPayload(std::int64_t seq)
@@ -1350,6 +1412,8 @@ public:
         offered.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
+
+    void DropLeaf(const mts::EvictedLeaf& /*leaf*/) noexcept override {}
 };
 
 std::vector<std::byte> EncodedBootRelative(std::int64_t seq, std::int64_t boot_id)

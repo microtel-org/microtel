@@ -11,6 +11,12 @@ microtel_add_test(
     SOURCES deadline_test.cpp)
 target_include_directories(deadline_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# #568 — SaturatingAdd, for sums of configured bounds.
+microtel_add_test(
+    NAME    saturating_test
+    SOURCES saturating_test.cpp)
+target_include_directories(saturating_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
 # M6-A: config layer unit tests.
 add_subdirectory(config)
 

@@ -407,7 +407,7 @@ tier itself is documented in
 2. Configure with `-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_STANDARD=20
    -DMICROTEL_BUILD_TESTS=ON -DMICROTEL_BUILD_LEAF=ON
    -DMICROTEL_WITH_CONCENTRATOR=ON`. The last two build the leaf end-to-end
-   gate (`tests/conformance/leaf/`, ICP 0031 gates 3 and 5).
+   gate (`tests/conformance/leaf/`, ICP 0031 gates 3 and 5), traces and metrics.
 3. Build.
 4. Run [`ci/scripts/conformance.sh build`](../ci/scripts/conformance.sh). That
    script generates a throwaway certificate set, starts the collector image

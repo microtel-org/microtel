@@ -274,12 +274,14 @@ void ExportTransportCodec::WarnIfOversized(std::size_t size) noexcept
     m_last_oversize_warn = now;
     try
     {
-        internal::LogImpl(LogLevel::Warn,
-                          "export transport: a " + std::to_string(size) +
-                              "-byte trace request exceeds max_request_bytes (" +
-                              std::to_string(m_max_request_bytes) +
-                              ") and is sent whole; a single batch is never split - lower "
-                              "BatchOptions::max_export_batch_size to bound it");
+        const bool traces = m_signal == ExportSignal::Traces;
+        internal::LogImpl(
+            LogLevel::Warn,
+            "export transport: a " + std::to_string(size) + "-byte " +
+                (traces ? "trace" : "metrics") + " request exceeds max_request_bytes (" +
+                std::to_string(m_max_request_bytes) +
+                ") and is sent whole; a single batch is never split" +
+                (traces ? " - lower BatchOptions::max_export_batch_size to bound it" : ""));
     }
     catch (const std::exception&)
     {

@@ -86,6 +86,13 @@ public:
                 std::string_view failure_stage,
                 std::uint64_t batches = 1);
 
+    /// @brief Record @p result as the final outcome of a request that was not
+    ///        sent, or not retried — its drain's deadline had passed, or
+    ///        `Shutdown` timed out — counted as `Settle` counts it.
+    void Abandon(const internal::WireResult& result,
+                 std::string_view failure_stage,
+                 std::uint64_t batches = 1) noexcept;
+
     /// @brief Wake any backoff sleep and end every retry loop at its next
     ///        sleep, now and from now on. Called by `Shutdown`
     ///        (`docs/sequences/shutdown-drain.md`, edge cases).

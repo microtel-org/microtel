@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace microtel::sdk
 {
@@ -40,18 +41,24 @@ LeafTable::Entry* LeafTable::Touch(std::string_view id, TimePoint now)
     return &*it->second;
 }
 
-void LeafTable::EvictOldest()
+void LeafTable::EvictOldest(std::vector<EvictedLeaf>* evicted)
 {
-    if (m_recency.back().boot.HasMetricStart())
+    const Entry& oldest = m_recency.back();
+    if (evicted != nullptr)
+    {
+        // Before the entry goes, so a failed allocation leaves it in place.
+        evicted->push_back(EvictedLeaf{.id = oldest.id, .incarnation = oldest.incarnation});
+    }
+    if (oldest.boot.HasMetricStart())
     {
         ++m_starts_remapped;
     }
-    m_index.erase(m_recency.back().id);
+    m_index.erase(oldest.id);
     m_recency.pop_back();
     ++m_evicted;
 }
 
-void LeafTable::EvictIdle(TimePoint now)
+void LeafTable::EvictIdle(TimePoint now, std::vector<EvictedLeaf>* evicted)
 {
     if (m_idle_timeout <= std::chrono::nanoseconds::zero())
     {
@@ -61,22 +68,25 @@ void LeafTable::EvictIdle(TimePoint now)
     // back.
     while (!m_recency.empty() && now - m_recency.back().last_seen > m_idle_timeout)
     {
-        EvictOldest();
+        EvictOldest(evicted);
     }
 }
 
-LeafTable::Entry& LeafTable::TouchOrInsert(std::string_view id, TimePoint now)
+LeafTable::Entry& LeafTable::TouchOrInsert(std::string_view id,
+                                           TimePoint now,
+                                           std::vector<EvictedLeaf>* evicted)
 {
     if (auto* const entry = Touch(id, now); entry != nullptr)
     {
         return *entry;
     }
-    EvictIdle(now);
+    EvictIdle(now, evicted);
     if (m_index.size() >= m_max_leaves)
     {
-        EvictOldest();
+        EvictOldest(evicted);
     }
     m_recency.push_front(Entry{.id = std::string{id},
+                               .incarnation = ++m_incarnations,
                                .settings = nullptr,
                                .declared_hash = 0,
                                .resource = nullptr,
@@ -117,10 +127,13 @@ LeafHit LeafTable::Lookup(std::string_view id, std::uint64_t declared_hash, Time
 }
 
 std::shared_ptr<const LeafSettings> LeafTable::AdoptSettings(
-    std::string_view id, std::shared_ptr<const LeafSettings> settings, TimePoint now)
+    std::string_view id,
+    std::shared_ptr<const LeafSettings> settings,
+    TimePoint now,
+    std::vector<EvictedLeaf>* evicted)
 {
     const std::scoped_lock lock{m_mu};
-    Entry& entry = TouchOrInsert(id, now);
+    Entry& entry = TouchOrInsert(id, now, evicted);
     if (entry.settings == nullptr)
     {
         entry.settings = std::move(settings);
@@ -144,10 +157,11 @@ std::shared_ptr<const Resource> LeafTable::Find(std::string_view id,
 std::shared_ptr<const Resource> LeafTable::Insert(std::string_view id,
                                                   std::uint64_t declared_hash,
                                                   std::shared_ptr<const Resource> resource,
-                                                  TimePoint now)
+                                                  TimePoint now,
+                                                  std::vector<EvictedLeaf>* evicted)
 {
     const std::scoped_lock lock{m_mu};
-    Entry& entry = TouchOrInsert(id, now);
+    Entry& entry = TouchOrInsert(id, now, evicted);
     if (entry.resource == nullptr || entry.declared_hash != declared_hash)
     {
         entry.declared_hash = declared_hash;
@@ -160,11 +174,13 @@ BootUpdate LeafTable::ObserveBoot(std::string_view id,
                                   const BootObservation& observation,
                                   std::optional<std::int64_t> start_candidate,
                                   const std::optional<AnchorSample>& sample,
-                                  TimePoint now)
+                                  TimePoint now,
+                                  std::vector<EvictedLeaf>* evicted)
 {
     const std::scoped_lock lock{m_mu};
-    Entry& entry = TouchOrInsert(id, now);
+    Entry& entry = TouchOrInsert(id, now, evicted);
     BootUpdate update{.decision = entry.boot.Observe(observation, start_candidate),
+                      .incarnation = entry.incarnation,
                       .anchor = std::nullopt};
     if (sample.has_value() && update.decision.verdict == BootVerdict::Accept)
     {

@@ -642,10 +642,15 @@ time_mode = "unix"
 may decode to, across every metric and `Summary` points included; a payload
 over it is rejected as `TooLarge` and counted `leaf_payload_too_large`.
 `max_queued_leaf_metric_points` bounds the leaf points held between two
-metric collections, across every leaf (design §4.2). Both must be greater than
-zero. The queue the second bounds is not built yet, so until it is, a live
-receiver answers every metrics payload `IngestStatus::Disabled`, as it does a
-logs payload.
+metric collections, across every leaf (design §4.2): a leaf's newest payload
+replaces its earlier one, and a payload that does not fit is dropped whole and
+counted `queue_full`, in points. Both must be greater than zero. Every
+collection (each `OTEL_METRIC_EXPORT_INTERVAL`, `ForceFlush`'s and
+`Shutdown`'s) exports what the queue holds, joined into a few requests, and
+the metric exporter's queue is deeper by the same number of batches and of
+points, so one whole collection always fits it. A Provider with no metrics
+pipeline (an `ExportTransport` with `metrics` off) answers every metrics
+payload `IngestStatus::Disabled`, as every Provider does a logs payload.
 
 **Values.** A byte size is an integer number of bytes or a string with a `B`,
 `KiB` or `MiB` suffix (`"64KiB"`); the environment takes the same strings. A
@@ -721,7 +726,7 @@ table (design §4.5).
 | `traces` | `true` | Off: the sampler is replaced by always-off, so no span is recorded; one `Warn` at `Build()`. |
 | `metrics` | `false` | Off: `GetMeter` returns a no-op meter and no metrics pipeline or worker is built; one `Warn` the first time. |
 | `logs` | `false` | Off: `GetLogger` returns a no-op logger and no logs pipeline or worker is built; one `Warn` the first time. |
-| `max_request_bytes` | `65536` | Cap, in encoded uncompressed bytes, on joining trace batches into one request; `0` for no cap. A single batch above it is sent whole with a rate-limited `Warn`. Keep it at or below the receiver's limit (a concentrator's `max_payload_bytes`) and, to avoid fragmenting, the link's frame size (UDP: under 65,507). |
+| `max_request_bytes` | `65536` | Cap, in encoded uncompressed bytes, on joining trace batches, and metric batches ([ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md)), into one request; logs are not joined. `0` for no cap. A single batch above it is sent whole with a rate-limited `Warn`. Keep it at or below the receiver's limit (a concentrator's `max_payload_bytes`) and, to avoid fragmenting, the link's frame size (UDP: under 65,507). |
 
 The other exporter settings have no meaning on this path:
 

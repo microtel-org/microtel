@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace mt = microtel;
 namespace mts = microtel::sdk;
@@ -312,6 +313,43 @@ TEST(LeafTableTest, IdleEvictionOfAnEntryWithACachedStartCountsARemap)
     (void)table.ObserveBoot("a", MetricsSeq(1), 1000, std::nullopt, At(0)).decision;
     (void)table.AdoptSettings("b", NewSettings(), At(100));
     EXPECT_EQ(table.StartsRemapped(), 1U);
+}
+
+// What the metrics queue needs to drop an evicted leaf's snapshots (design
+// §4.2): which leaf went, and which of its entries, so one that comes back
+// meanwhile keeps the snapshots of its new entry.
+TEST(LeafTableTest, AnEvictionForRoomIsReportedWithTheEntrysIncarnation)
+{
+    mts::LeafTable table{1};
+    const auto first = table.ObserveBoot("a", MetricsSeq(1), std::nullopt, std::nullopt, At(0));
+    EXPECT_NE(first.incarnation, 0U);
+
+    std::vector<mts::EvictedLeaf> evicted;
+    (void)table.AdoptSettings("b", NewSettings(), At(1), &evicted);
+    ASSERT_EQ(evicted.size(), 1U);
+    EXPECT_EQ(evicted.front().id, "a");
+    EXPECT_EQ(evicted.front().incarnation, first.incarnation);
+
+    evicted.clear();
+    const auto again =
+        table.ObserveBoot("a", MetricsSeq(2), std::nullopt, std::nullopt, At(2), &evicted);
+    ASSERT_EQ(evicted.size(), 1U);
+    EXPECT_EQ(evicted.front().id, "b");
+    EXPECT_GT(again.incarnation, first.incarnation) << "a new entry is a later incarnation";
+    const auto same = table.ObserveBoot("a", MetricsSeq(3), std::nullopt, std::nullopt, At(3));
+    EXPECT_EQ(same.incarnation, again.incarnation) << "and keeps it while it lives";
+}
+
+TEST(LeafTableTest, EveryIdleEvictionIsReported)
+{
+    mts::LeafTable table{8, std::chrono::seconds{60}};
+    (void)table.AdoptSettings("a", NewSettings(), At(0));
+    (void)table.AdoptSettings("b", NewSettings(), At(1));
+    std::vector<mts::EvictedLeaf> evicted;
+    (void)table.Insert("c", 1, NewResource(), At(100), &evicted);
+    ASSERT_EQ(evicted.size(), 2U);
+    EXPECT_EQ(evicted[0].id, "a");
+    EXPECT_EQ(evicted[1].id, "b");
 }
 
 // The anchor follows the boot epoch, not the wire boot_id: a reboot decided

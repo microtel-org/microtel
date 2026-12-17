@@ -104,6 +104,17 @@ bool NodeMetricsValid(const internal::DecodedResourceMetrics& rm) noexcept
     return AllMetrics(rm, NodeMetricValid);
 }
 
+void DropEmptyMetrics(internal::DecodedResourceMetrics& rm)
+{
+    const auto empty = [](const internal::MetricRecord& m)
+    { return std::visit([](const auto& data) { return data.points.empty(); }, m.data); };
+    for (auto& scope : rm.scopes)
+    {
+        std::erase_if(scope.metrics, empty);
+    }
+    std::erase_if(rm.scopes, [](const auto& scope) { return scope.metrics.empty(); });
+}
+
 std::uint64_t DecodedPoints(const internal::DecodedResourceMetrics& rm)
 {
     std::uint64_t n = 0;
