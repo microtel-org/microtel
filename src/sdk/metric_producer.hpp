@@ -76,8 +76,8 @@ public:
     /// Async streams are held to `request.callback_deadline` in collection
     /// order — scope by scope, each scope's streams in registration order
     /// (ICP 0046). A skipped stream is counted as `MetricCallbackTimeout` and
-    /// logged, rate-limited; a scope whose every stream was skipped yields no
-    /// handle.
+    /// logged, rate-limited. A callback that throws loses only its own record
+    /// and is counted separately. A scope without records yields no handle.
     [[nodiscard]] std::vector<internal::MetricBatchHandle> Collect(
         const internal::CollectRequest& request = {}) override;
 
@@ -129,6 +129,8 @@ private:
     /// Async streams skipped for the callback deadline, over this producer's
     /// life; it paces the `Warn`.
     std::atomic<std::uint64_t> m_callback_skips{0};
+    /// Failed invocations, independent of skips due to the deadline.
+    std::atomic<std::uint64_t> m_callback_failures{0};
 };
 
 }  // namespace microtel::sdk

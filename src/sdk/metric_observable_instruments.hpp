@@ -14,8 +14,10 @@
 
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -97,6 +99,25 @@ private:
 /// @brief Signature of an observable instrument callback.
 template <typename T>
 using ObservableCallback = std::function<void(ObservableResult<T>&)>;
+
+/// Run before updating series state. Discard even observations made before
+/// the throw, so a failed cycle cannot advance the next delta's baseline.
+template <typename T>
+void InvokeObservable(std::string_view name,
+                      const ObservableCallback<T>& callback,
+                      ObservableResult<T>& result)
+{
+    result.Clear();
+    try
+    {
+        callback(result);
+    }
+    catch (const std::exception&)
+    {
+        result.Clear();
+        throw MetricCallbackFailure{name};
+    }
+}
 
 // ── ObservableCounter / ObservableUpDownCounter handle ───────────────────────
 
@@ -180,8 +201,7 @@ public:
         const internal::TemporalitySelector& selector,
         std::chrono::system_clock::time_point collection_time) override
     {
-        m_result.Clear();
-        m_callback(m_result);
+        InvokeObservable(m_name, m_callback, m_result);
 
         const internal::AggregationTemporality temporality = selector.For(m_kind);
         internal::SumData data;
@@ -299,8 +319,7 @@ public:
         const internal::TemporalitySelector& /*selector*/,
         std::chrono::system_clock::time_point collection_time) override
     {
-        m_result.Clear();
-        m_callback(m_result);
+        InvokeObservable(m_name, m_callback, m_result);
 
         internal::GaugeData data;
         for (const auto& [attr_set, value] : m_result.Map())

@@ -95,8 +95,9 @@ microtel::Status PeriodicExportingMetricReader::Shutdown(std::chrono::millisecon
     {
         m_thread.join();
     }
-    (void)DoCollectExport(deadline);
-    return m_exporter.Shutdown(Remaining(deadline));
+    const microtel::Status collected = DoCollectExport(deadline);
+    const microtel::Status stopped = m_exporter.Shutdown(Remaining(deadline));
+    return collected == microtel::Status::Failed ? microtel::Status::Failed : stopped;
 }
 
 void PeriodicExportingMetricReader::SetInterval(std::chrono::milliseconds interval) noexcept
