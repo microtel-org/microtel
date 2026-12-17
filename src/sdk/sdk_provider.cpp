@@ -31,6 +31,10 @@
 #include "sdk/sdk_logger.hpp"
 #include "sdk/sdk_meter.hpp"
 #include "sdk/sdk_tracer.hpp"
+#ifdef MICROTEL_WITH_CONCENTRATOR
+#include "wire/encoder/otlp_metrics_decoder.hpp"
+#include "wire/encoder/otlp_trace_decoder.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -131,6 +135,18 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
 }
 
 }  // namespace
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+void SdkProviderArgs::EnableLeafReceiver(const LeafReceiverOptions& options)
+{
+    leaf_receiver = options;
+    leaf_decoder = std::make_unique<wire::OtlpTraceDecoder>();
+    if (metric_exporter != nullptr)
+    {
+        leaf_metrics_decoder = std::make_unique<wire::OtlpMetricsDecoder>();
+    }
+}
+#endif
 
 SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
     : m_trace(std::make_shared<TracePipeline>(TracePipeline{

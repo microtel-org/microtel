@@ -141,15 +141,19 @@ struct SdkProviderArgs
     /// with `enabled`, `leaf_decoder` is non-null, and the library was built
     /// with `MICROTEL_WITH_CONCENTRATOR`; otherwise `GetLeafReceiver` returns
     /// the no-op receiver. `SdkBuilder::Build` validates them first.
-    std::optional<LeafReceiverOptions> leaf_receiver;
+    std::optional<LeafReceiverOptions> leaf_receiver{};
     /// @brief The OTLP decoder the leaf receiver owns. Ignored without
     /// `leaf_receiver`.
-    std::unique_ptr<internal::IOtlpTraceDecoder> leaf_decoder;
+    std::unique_ptr<internal::IOtlpTraceDecoder> leaf_decoder{};
     /// @brief The metrics decoder the leaf receiver owns. With it, a
     /// `metric_exporter` and a live leaf receiver, the provider takes leaf
     /// metrics (`docs/leaf-metrics-logs-design.md` §4.2); without any of them
     /// metrics payloads are `IngestStatus::Disabled`.
-    std::unique_ptr<internal::IOtlpMetricsDecoder> leaf_metrics_decoder;
+    std::unique_ptr<internal::IOtlpMetricsDecoder> leaf_metrics_decoder{};
+
+    /// @brief Attach validated, enabled concentrator options and the decoders
+    ///        for the configured export pipelines. Concentrator builds only.
+    void EnableLeafReceiver(const LeafReceiverOptions& options);
 };
 
 /// @brief Production `Provider` wiring the full export pipeline.
