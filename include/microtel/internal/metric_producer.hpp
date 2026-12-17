@@ -46,10 +46,9 @@ struct CollectRequest
 /// async-instrument callbacks. It is invoked on the reader thread
 /// (`metrics-design.md` §4/§9), never on a caller hot path.
 ///
-/// Not `noexcept`: it performs collection work and runs user callbacks. The
-/// reader invokes it inside a `try`/`catch (const std::exception&)` boundary —
-/// mirroring how `OtlpExporter::DrainQueue` wraps `FanOutAndProcess` — so a
-/// throwing callback is caught and counted, not propagated.
+/// The SDK producer isolates and counts a `std::exception` from each user
+/// callback. The reader catches `std::exception` from collection itself
+/// (for example, a snapshot allocation failure) and reports `Status::Failed`.
 ///
 /// @threadsafety Single-caller (the reader thread).
 /// @see docs/metrics-design.md §5

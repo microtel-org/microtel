@@ -162,10 +162,13 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   cycle, and a cumulative series resumes with its running value and start
   time. A first callback that always overruns starves the ones after it;
   the counter is the signal.
-- The measurement-recording API exposed to a callback is `noexcept`; an
-  exception escaping user callback code is caught at the boundary and counted
-  (no `catch(...)` — caught as `std::exception`, matching the existing exporter
-  boundary).
+- If a callback throws a `std::exception`, the SDK discards that invocation's
+  observations and preserves the stream's previous series state. Other
+  streams still run under the same deadline, and the concentrator still
+  drains its leaf queue. The producer counts failed invocations privately
+  and logs `metric_callback_failure` at Warn on failures 1, 2, 4, 8, … with
+  the instrument name and running count. The exception text stays out of
+  the log. Only deadline skips increment `metric_callback_timeout`.
 - **No re-entrancy:** a callback must not record into the same `Meter` it is
   serving (documented contract; not enforced in v1.2).
 - Duplicate measurements for the same attribute set within one callback →
@@ -192,7 +195,9 @@ time. Threading and re-entrancy must be pinned given the strict threading model.
   ([ICP 0041](icps/0041-flush-and-shutdown-deadlines.md)). `Shutdown` joins
   the reader thread and then runs its final collection on the caller's
   thread, as `ForceFlush` does, so the collection always runs and shares the
-  call's one deadline with the exporter's shutdown.
+  call's one deadline with the exporter's shutdown. A failed final collection
+  or refused batch makes `Shutdown` return `Failed` even if the exporter
+  shuts down cleanly. An isolated callback drop does not fail the collection.
 - **A concentrator's reader** collects from a `CompositeMetricProducer`: the
   SDK's `MetricProducer`, then the leaf metrics queue
   ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).

@@ -7,9 +7,19 @@
 #include "microtel/view.hpp"
 
 #include <chrono>
+#include <exception>
+#include <string_view>
 
 namespace microtel::sdk
 {
+
+/// Identifies an exception from user code, distinct from a failure building
+/// the snapshot. The stream owns the name throughout collection.
+struct MetricCallbackFailure final : std::exception
+{
+    explicit MetricCallbackFailure(std::string_view name) noexcept : instrument(name) {}
+    std::string_view instrument;
+};
 
 /// @brief Type-erased interface for one metric stream — the (instrument, view)
 /// pair that drives collection. Owned by `MetricProducer`.

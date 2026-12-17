@@ -44,6 +44,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -230,6 +231,57 @@ TEST(CallbackDeadlineTest, ObservableStreamsRunCallbacksAndSyncStreamsDoNot)
 }
 
 // ── The producer ──────────────────────────────────────────────────────────────
+
+TEST(CallbackFailureTest, HealthyStreamsAndLaterScopesSurviveEveryCycle)
+{
+    const WarnCapture capture;
+    auto sink = std::make_shared<mt::testing::FakeDiagnosticsSink>();
+    mts::MetricProducer producer{MakeResource(), sink};
+    std::atomic<int> calls{0};
+    AddGauge(producer, "lib", "before", calls);
+    AddGauge(producer, "lib", "bad\ngauge", calls, [] { throw std::runtime_error("private"); });
+    AddGauge(producer, "lib", "after", calls);
+    AddGauge(producer, "other", "last", calls);
+
+    for (int i = 0; i < 5; ++i)
+    {
+        EXPECT_EQ(Names(producer.Collect()), (std::vector<std::string>{"before", "after", "last"}));
+    }
+    EXPECT_EQ(calls.load(), 20);
+    EXPECT_EQ(Timeouts(*sink), 0U);
+    const auto warns = capture.Mentioning("metric_callback_failure");
+    ASSERT_EQ(warns.size(), 3U);
+    EXPECT_NE(warns.front().find("bad\\ngauge"), std::string::npos);
+    EXPECT_NE(warns.at(2).find("4 failed"), std::string::npos);
+    EXPECT_TRUE(capture.Mentioning("private").empty());
+}
+
+TEST(CallbackFailureTest, PartialObservationsDoNotAdvanceDeltaOrLeaveAnEmptyBatch)
+{
+    mts::MetricProducer producer{MakeResource()};
+    std::int64_t value = 10;
+    producer.AddStream(Scope("lib"),
+                       std::make_unique<mts::MetricStreamObservableSum<std::int64_t>>(
+                           "c",
+                           "",
+                           "",
+                           mt::InstrumentKind::ObservableCounter,
+                           [&value](mts::ObservableResult<std::int64_t>& result)
+                           {
+                               result.Observe(value, Series());
+                               if (value == 15)
+                               {
+                                   throw std::runtime_error("incomplete");
+                               }
+                           }));
+    const auto first = SumPoint(producer.Collect({.selector = kDelta}), "c");
+    value = 15;
+    EXPECT_TRUE(producer.Collect({.selector = kDelta}).empty());
+    value = 22;
+    const auto next = SumPoint(producer.Collect({.selector = kDelta}), "c");
+    EXPECT_EQ(next.value, mti::MetricValue{std::int64_t{12}});
+    EXPECT_EQ(next.start_time, first.time);
+}
 
 TEST(CallbackDeadlineTest, EveryCallbackRunsBeforeTheDeadline)
 {

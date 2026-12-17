@@ -256,9 +256,15 @@ TEST(LeafMetricsPipelineTest, ForceFlushExportsWhatWasAcceptedWithNoMeterInThePr
     EXPECT_EQ(c.LeafValues(), (V{20, 1, 2})) << "nothing is exported twice";
 }
 
-TEST(LeafMetricsPipelineTest, ThePeriodicTickExports)
+TEST(LeafMetricsPipelineTest, ThePeriodicTickExportsDespiteAThrowingCallback)
 {
     const Concentrator c{{.interval = 5ms}};
+    const auto meter = c.provider->GetMeter("app");
+    [[maybe_unused]] const auto gauge = meter->CreateObservableGauge<double>(
+        "boom",
+        "",
+        "",
+        [](mt::ObservableResult<double>&) { throw std::runtime_error("callback"); });
     ASSERT_EQ(Ingest(*c.receiver, "a", LeafPayload(1, 10)).status, mt::IngestStatus::Accepted);
     const auto deadline = std::chrono::steady_clock::now() + kTimeout;
     while (c.LeafValues().empty() && std::chrono::steady_clock::now() < deadline)
@@ -297,9 +303,7 @@ TEST(LeafMetricsPipelineTest, TheReceiverMayOutliveItsProvider)
     EXPECT_EQ(Ingest(*c.receiver, "a", LeafPayload(2, 20)).status, mt::IngestStatus::ShutDown);
 }
 
-// A collection that throws exports nothing; at Shutdown there is no next one,
-// so the points left behind are counted.
-TEST(LeafMetricsPipelineTest, AFinalCollectionThatFailsCountsThePointsItLeft)
+TEST(LeafMetricsPipelineTest, AThrowingCallbackCannotStarveLeafPointsAtFlushOrShutdown)
 {
     const Concentrator c;
     const auto meter = c.provider->GetMeter("app");
@@ -309,9 +313,12 @@ TEST(LeafMetricsPipelineTest, AFinalCollectionThatFailsCountsThePointsItLeft)
         "",
         [](mt::ObservableResult<double>&) { throw std::runtime_error("callback"); });
     ASSERT_EQ(Ingest(*c.receiver, "a", LeafPayload(1, 10)).status, mt::IngestStatus::Accepted);
-    (void)c.provider->Shutdown(kTimeout);
-    EXPECT_EQ(c.LeafValues(), V{});
-    EXPECT_EQ(c.Drops(mt::DropReason::PostShutdown), 1U);
+    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    EXPECT_EQ(c.LeafValues(), (V{10}));
+    ASSERT_EQ(Ingest(*c.receiver, "a", LeafPayload(2, 20)).status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(c.provider->Shutdown(kTimeout), mt::Status::Completed);
+    EXPECT_EQ(c.LeafValues(), (V{10, 20}));
+    EXPECT_EQ(c.Drops(mt::DropReason::PostShutdown), 0U);
 }
 
 // A second Shutdown returns while the first is still in its final collection;

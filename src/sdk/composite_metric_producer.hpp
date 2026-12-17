@@ -37,8 +37,8 @@ public:
 
     /// @brief The SDK producer's batches, then the leaf queue's.
     ///
-    /// The SDK producer runs first, so if one of its callbacks throws, the
-    /// leaf points stay queued for the next collection.
+    /// The SDK producer isolates callback exceptions before the leaf drain.
+    /// If the SDK snapshot itself fails, leaf points stay queued.
     [[nodiscard]] std::vector<internal::MetricBatchHandle> Collect(
         const internal::CollectRequest& request = {}) override;
 

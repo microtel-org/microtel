@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -247,6 +248,36 @@ TEST(PeriodicExportingMetricReaderTest, ForceFlushPropagatesExporterResult)
 }
 
 // ── Shutdown ──────────────────────────────────────────────────────────────────
+
+TEST(PeriodicExportingMetricReaderTest, ProducerFailureDuringShutdownIsReported)
+{
+    struct FailingProducer final : mti::IMetricProducer
+    {
+        std::vector<mti::MetricBatchHandle> Collect(const mti::CollectRequest& /*request*/) override
+        {
+            throw std::runtime_error("snapshot failed");
+        }
+    } producer;
+    FakeMetricExporter exporter;
+    mts::PeriodicExportingMetricReader reader{producer, exporter, 60'000ms};
+    EXPECT_EQ(reader.Shutdown(100ms), mt::Status::Failed);
+    EXPECT_EQ(exporter.ShutdownCount(), 1);
+}
+
+TEST(PeriodicExportingMetricReaderTest, FailedFinalCollectionStillShutsDownTheExporter)
+{
+    std::vector<mti::MetricBatchHandle> handles;
+    handles.emplace_back(std::vector<mti::MetricRecord>{},
+                         std::make_shared<const mt::Resource>(),
+                         mti::InstrumentationScope{.name = "lib", .version = "1.0"});
+    FakeMetricProducer producer{std::move(handles)};
+    FakeMetricExporter exporter{mti::ExportResult::Dropped};
+    mts::PeriodicExportingMetricReader reader{producer, exporter, 60'000ms};
+
+    EXPECT_EQ(reader.Shutdown(100ms), mt::Status::Failed);
+    EXPECT_EQ(exporter.ShutdownCount(), 1);
+    EXPECT_EQ(reader.Shutdown(100ms), mt::Status::AlreadyShutDown);
+}
 
 TEST(PeriodicExportingMetricReaderTest, ShutdownDelegatesToExporter)
 {

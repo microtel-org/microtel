@@ -7,6 +7,8 @@
 
 #include "common/internal_log.hpp"
 
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -64,7 +67,28 @@ private:
     std::size_t m_skipped = 0;
 };
 
-/// @brief One record per stream of @p streams that @p deadline admits.
+void RecordCallbackFailure(std::atomic<std::uint64_t>& failures, std::string_view name) noexcept
+{
+    const auto count = failures.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (!std::has_single_bit(count))
+    {
+        return;
+    }
+    try
+    {
+        std::string line{"metrics: dropped observations from throwing callback for '"};
+        internal::AppendEscaped(line, name);
+        line += "' (" + std::to_string(count) + " failed so far, metric_callback_failure)";
+        internal::LogImpl(LogLevel::Warn, line);
+    }
+    catch (const std::exception&)
+    {
+        // Allocation of the warning failed. The invocation is already counted.
+        return;
+    }
+}
+
+/// @brief One record per admitted stream whose callback succeeds.
 ///
 /// A skipped stream is not called at all, so its state is exactly as the last
 /// collection that ran its callback left it (ICP 0046).
@@ -72,16 +96,25 @@ private:
     const std::vector<IMetricStream*>& streams,
     const internal::TemporalitySelector& selector,
     std::chrono::system_clock::time_point collection_time,
-    CallbackDeadline& deadline)
+    CallbackDeadline& deadline,
+    std::atomic<std::uint64_t>& failures)
 {
     std::vector<internal::MetricRecord> records;
     records.reserve(streams.size());
     for (IMetricStream* const stream : streams)
     {
-        if (deadline.Admits(*stream))
+        if (!deadline.Admits(*stream))
+        {
+            continue;
+        }
+        try
         {
             // The stream resolves its temporality from its own kind.
             records.push_back(stream->Collect(selector, collection_time));
+        }
+        catch (const MetricCallbackFailure& failure)
+        {
+            RecordCallbackFailure(failures, failure.instrument);
         }
     }
     return records;
@@ -147,8 +180,8 @@ std::vector<internal::MetricBatchHandle> MetricProducer::Collect(
     handles.reserve(snapshot.size());
     for (const ScopeSnapshot& entry : snapshot)
     {
-        std::vector<internal::MetricRecord> records =
-            CollectAdmitted(entry.streams, request.selector, collection_time, deadline);
+        std::vector<internal::MetricRecord> records = CollectAdmitted(
+            entry.streams, request.selector, collection_time, deadline, m_callback_failures);
         if (!records.empty())
         {
             handles.emplace_back(std::move(records), m_resource, entry.scope);
