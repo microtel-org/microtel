@@ -12,6 +12,7 @@
 #include "microtel/export_transport.hpp"
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/metric_batch.hpp"
+#include "microtel/internal/sampler.hpp"
 #include "microtel/leaf_receiver.hpp"
 #include "microtel/meter.hpp"
 #include "microtel/provider.hpp"
@@ -199,6 +200,20 @@ using V = std::vector<std::int64_t>;
 // ---------------------------------------------------------------------------
 // When there is a pipeline
 // ---------------------------------------------------------------------------
+
+TEST(LeafMetricsPipelineTest, OnlyAllocateAMetricsDecoderWithAMetricExporter)
+{
+    mts::SdkProviderArgs traces{};
+    traces.EnableLeafReceiver({});
+    EXPECT_NE(traces.leaf_decoder, nullptr);
+    EXPECT_EQ(traces.leaf_metrics_decoder, nullptr);
+
+    mts::SdkProviderArgs both{};
+    both.metric_exporter = std::make_unique<mtm::MockMetricExporter>();
+    both.EnableLeafReceiver({});
+    EXPECT_NE(both.leaf_decoder, nullptr);
+    EXPECT_NE(both.leaf_metrics_decoder, nullptr);
+}
 
 TEST(LeafMetricsPipelineTest, WithNoMetricExporterAMetricsPayloadIsDisabled)
 {

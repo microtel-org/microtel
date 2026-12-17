@@ -14,8 +14,6 @@
 #include "microtel/expected.hpp"
 #include "microtel/export_transport.hpp"
 #include "microtel/internal/batch_group_exporter.hpp"
-#include "microtel/internal/otlp_metrics_decoder.hpp"
-#include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/sampler.hpp"
 #include "microtel/internal/transport.hpp"
 #include "microtel/leaf_receiver.hpp"
@@ -50,10 +48,6 @@
 #include "transport/http2_transport.hpp"
 #include "wire/custom/export_transport_codec.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
-#ifdef MICROTEL_WITH_CONCENTRATOR
-#include "wire/encoder/otlp_metrics_decoder.hpp"
-#include "wire/encoder/otlp_trace_decoder.hpp"
-#endif
 #include "wire/grpc/grpc_wire_codec.hpp"
 #include "wire/http/http_wire_codec.hpp"
 
@@ -842,35 +836,6 @@ struct ExporterPack
                                                      group_exporter);
 }
 
-/// @brief The decoder the leaf receiver owns: the upb one when the
-///        concentrator is compiled in and enabled, else none.
-[[nodiscard]] std::unique_ptr<internal::IOtlpTraceDecoder> MakeLeafDecoder(bool enabled)
-{
-#ifdef MICROTEL_WITH_CONCENTRATOR
-    if (enabled)
-    {
-        return std::make_unique<wire::OtlpTraceDecoder>();
-    }
-#else
-    (void)enabled;
-#endif
-    return nullptr;
-}
-
-/// @brief The metrics decoder the leaf receiver owns, as `MakeLeafDecoder`.
-[[nodiscard]] std::unique_ptr<internal::IOtlpMetricsDecoder> MakeLeafMetricsDecoder(bool enabled)
-{
-#ifdef MICROTEL_WITH_CONCENTRATOR
-    if (enabled)
-    {
-        return std::make_unique<wire::OtlpMetricsDecoder>();
-    }
-#else
-    (void)enabled;
-#endif
-    return nullptr;
-}
-
 /// @brief Check the resolved concentrator options — file, environment and
 ///        `WithLeafReceiver` — or refuse them in a build without the
 ///        concentrator (design §6.2).
@@ -1311,7 +1276,6 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
     const std::string& profile_name)
 {
     // --- Steps 7–9: encoder + codecs + exporters ----------------------------
-    const bool leaf_receiver_enabled = cfg.concentrator.enabled;
     auto encoder = std::make_unique<wire::OtlpEncoder>();
     // Created before the exporters because they borrow it; ownership moves
     // into the Provider below, which declares it first and so destroys it last.
@@ -1361,10 +1325,13 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         .log_exporter = std::move(exporters.log_exporter),
         .log_batch_opts = cfg.batch,
         .profile_name = profile_name,
-        .leaf_receiver = leaf_receiver_enabled ? std::optional{cfg.concentrator} : std::nullopt,
-        .leaf_decoder = MakeLeafDecoder(leaf_receiver_enabled),
-        .leaf_metrics_decoder = MakeLeafMetricsDecoder(leaf_receiver_enabled),
     };
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (cfg.concentrator.enabled)
+    {
+        args.EnableLeafReceiver(cfg.concentrator);
+    }
+#endif
     auto provider = std::make_shared<sdk::SdkProvider>(std::move(args));
 
     // --- Step 12: claim the profile -----------------------------------------
