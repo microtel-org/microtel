@@ -157,6 +157,7 @@ SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
       m_encoder(std::move(args.encoder)),
       m_auth(std::move(args.auth)),
       m_transport(std::move(args.transport)),
+      m_transport_shutdown(std::move(args.transport_shutdown)),
       m_export_channel(std::move(args.export_channel)),
       m_codec(std::move(args.codec)),
       m_metric_codec(std::move(args.metric_codec)),
@@ -473,7 +474,11 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
         status = WorseOf(status, m_log_exporter->Shutdown(Remaining(deadline)));
     }
     status = WorseOf(status, m_exporter->Shutdown(Remaining(deadline)));
-    if (m_transport != nullptr)
+    if (m_transport_shutdown != nullptr)
+    {
+        status = WorseOf(status, m_transport_shutdown->Close(Remaining(deadline)));
+    }
+    else if (m_transport != nullptr)
     {
         status = WorseOf(status, m_transport->Close(Remaining(deadline)));
     }

@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -1069,15 +1070,18 @@ TEST(OtlpMetricExporterTest, ShutdownAgainstABlackholedCollectorKeepsToItsTimeou
     cfg.on_shutdown_timeout = [&codec] { codec.Cancel(); };
     constexpr std::size_t kLeaves = 1000;
     cfg.max_queue_size = kLeaves;
-    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
-    for (std::size_t i = 0; i < kLeaves; ++i)
     {
-        (void)exporter.Export(PointBatch("leaf" + std::to_string(i)));
-    }
-    ASSERT_TRUE(codec.WaitForSends(1));
-    const auto start = std::chrono::steady_clock::now();
-    EXPECT_EQ(exporter.Shutdown(kTimeout), mt::Status::TimedOut);
-    EXPECT_LT(std::chrono::steady_clock::now() - start, kTimeout + std::chrono::milliseconds(500));
+        mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+        for (std::size_t i = 0; i < kLeaves; ++i)
+        {
+            (void)exporter.Export(PointBatch("leaf" + std::to_string(i)));
+        }
+        ASSERT_TRUE(codec.WaitForSends(1));
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(exporter.Shutdown(kTimeout), mt::Status::TimedOut);
+        EXPECT_LT(std::chrono::steady_clock::now() - start,
+                  kTimeout + std::chrono::milliseconds(500));
+    }  // Join the late worker before reading its final accounting.
     EXPECT_EQ(codec.Sent().size(), 1U) << "nothing sent after the shutdown timeout";
     EXPECT_EQ(sink.batches_failed, kLeaves) << "and every batch accounted for";
 }
@@ -1143,16 +1147,18 @@ TEST(OtlpMetricExporterTest, ShutdownMidDrainSendsNoFurtherRequestOfIt)
     mtmk::FakeDiagnosticsSink sink;
     mte::OtlpMetricExporterConfig cfg;
     cfg.max_points_per_request = 1;
-    mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
-    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
-    ASSERT_TRUE(codec.WaitForSends(2));
-    std::thread answer{[&codec]
-                       {
-                           std::this_thread::sleep_for(std::chrono::milliseconds(300));
-                           codec.ReleaseHeld();
-                       }};
-    EXPECT_EQ(exporter.Shutdown(std::chrono::milliseconds(50)), mt::Status::TimedOut);
-    answer.join();
+    {
+        mte::OtlpMetricExporter exporter{&encoder, &codec, cfg, &sink};
+        QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+        ASSERT_TRUE(codec.WaitForSends(2));
+        auto shutdown =
+            std::async(std::launch::async,
+                       [&exporter] { return exporter.Shutdown(std::chrono::milliseconds(50)); });
+        const auto result = shutdown.wait_for(std::chrono::seconds(1));
+        codec.ReleaseHeld();
+        EXPECT_EQ(result, std::future_status::ready);
+        EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+    }  // The remaining two batches are accounted for after the timeout.
     EXPECT_EQ(codec.Sent(), (Names{"first;", "a;"}));
     EXPECT_EQ(sink.batches_sent, 2U);
     EXPECT_EQ(sink.batches_failed, 2U);

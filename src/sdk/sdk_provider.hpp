@@ -22,6 +22,7 @@
 #include "microtel/sampler.hpp"
 #include "microtel/sdk_builder.hpp"
 
+#include "exporter/transport_shutdown.hpp"
 #include "sdk/diagnostics_counters.hpp"
 #include "sdk/log_pipeline.hpp"
 #include "sdk/metric_attribute_set.hpp"
@@ -67,6 +68,8 @@ struct SdkProviderArgs
     /// @brief The HTTP/2 transport, or null with an application
     ///        `ExportTransport` (ICP 0036), when `export_channel` is set instead.
     std::unique_ptr<internal::ITransport> transport;
+    /// @brief Built-in exporters register here before their types are erased.
+    std::unique_ptr<exporter::TransportShutdown> transport_shutdown;
     /// @brief The application `ExportTransport`'s channel, or null for the
     ///        HTTP/2 transport. Exactly one of `transport` and this is set.
     std::unique_ptr<wire::ExportTransportChannel> export_channel;
@@ -382,6 +385,8 @@ private:
     // Transport owns the I/O thread; must outlive all codecs and exporters.
     // Null with an application ExportTransport (ICP 0036).
     std::unique_ptr<internal::ITransport> m_transport;
+    // Borrows the transport and outlives the exporter workers that use it.
+    std::unique_ptr<exporter::TransportShutdown> m_transport_shutdown;
     // The application ExportTransport, when there is one. It owns that
     // transport, which the codecs reach on the exporter workers, so it is
     // declared before them and destroyed after every worker is joined
@@ -392,7 +397,8 @@ private:
     std::unique_ptr<internal::IWireCodec> m_metric_codec;
     // Log codec must outlive m_log_exporter (which holds a raw pointer to it).
     std::unique_ptr<internal::IWireCodec> m_log_codec;
-    // Trace exporter thread; must outlive codec and transport.
+    // Exporter destructors join late workers before any borrowed codec,
+    // transport, auth provider, encoder or diagnostics sink is destroyed.
     std::unique_ptr<internal::IExporter> m_exporter;
     // Metric exporter thread; must outlive m_metric_reader.
     std::unique_ptr<internal::IMetricExporter> m_metric_exporter;

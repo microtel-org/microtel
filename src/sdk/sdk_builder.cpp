@@ -34,6 +34,7 @@
 #include "exporter/otlp_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
 #include "exporter/otlp_metric_exporter.hpp"
+#include "exporter/transport_shutdown.hpp"
 #include "sdk/batch_span_processor.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
 #include "sdk/leaf_options.hpp"
@@ -624,6 +625,7 @@ constexpr std::string_view kGrpcLogsPath =
 
 struct ExporterPack
 {
+    std::unique_ptr<exporter::TransportShutdown> transport_shutdown;
     std::unique_ptr<internal::IWireCodec> codec;
     std::unique_ptr<internal::IWireCodec> metric_codec;
     std::unique_ptr<internal::IWireCodec> log_codec;
@@ -731,6 +733,7 @@ struct ExporterPack
                                     diag,
                                     SignalPath(cfg, ExportSignal::Logs));
 
+    auto close = std::make_unique<exporter::TransportShutdown>(*transport);
     const exporter::OtlpExporterConfig ex_cfg = TraceExporterConfig(cfg);
     auto trace_exp = std::make_unique<exporter::OtlpExporter>(encoder, codec.get(), ex_cfg, diag);
     // One sink across all three signals: batches_sent / batches_failed are
@@ -745,7 +748,11 @@ struct ExporterPack
                                         .on_shutdown_timeout = {}},
         diag);
 
+    trace_exp->RegisterTransportWorker(*close);
+    metric_exp->RegisterTransportWorker(*close);
+    log_exp->RegisterTransportWorker(*close);
     return ExporterPack{
+        .transport_shutdown = std::move(close),
         .codec = std::move(codec),
         .metric_codec = std::move(metric_codec),
         .log_codec = std::move(log_codec),
@@ -1306,6 +1313,7 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         .encoder = std::move(encoder),
         .auth = std::move(auth),
         .transport = std::move(transport),
+        .transport_shutdown = std::move(exporters.transport_shutdown),
         .export_channel = std::move(export_channel),
         .codec = std::move(exporters.codec),
         .exporter = std::move(exporters.exporter),
