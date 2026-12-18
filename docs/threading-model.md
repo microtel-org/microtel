@@ -56,7 +56,7 @@ Seven, not eight: the producer row is the application's own thread, not one micr
 
 The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger` call has only the trace pipeline's two workers plus the I/O thread: the metrics and logs pipelines are built lazily (`SdkProvider::GetMeter`, `SdkProvider::GetLogger`) and spawn nothing until they are. One exception: a concentrator with a metric exporter builds its metric reader at construction, because the leaf metrics queue is drained by nothing else ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
 
-**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once, before joining that worker; a `Send` that ignores both its deadline and `Cancel` blocks the join, and so the `Provider` destructor, forever.
+**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once. The call must return promptly. A `Send` that ignores both its deadline and `Cancel` can block the eventual join in the `Provider` destructor forever.
 
 ### 2.1 Caller thread (any application thread)
 
@@ -85,7 +85,7 @@ The two roles are separated by a queue, and conflating them is what the old text
 - **Calls into:** `IExporter::Export` / `ILogExporter::Export`, which **enqueues** to the exporter's own queue and returns (`BatchSpanProcessor::ExportBatch`). The hand-off is where this thread's work ends.
 - **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: the enqueue that brings the queue to exactly `max_export_batch_size` (notified after the processor's lock is released), batch-deadline timer, `ForceFlush` request, `SetOptions` (ICP 0026), `Shutdown` request.
 
-**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction; joined at `Shutdown` or destruction.
+**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction. `Shutdown` waits for the worker to finish under the same deadline as the drain. The exporter joins a finished worker immediately and retains a late worker until destruction ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
 
 - **Owns:** retry orchestration state for the in-flight batch, the per-thread randomness source for backoff jitter.
 - **Drains:** the exporter's batch queue, filled by the processor worker (or, for metrics, by the reader thread).
@@ -281,7 +281,7 @@ m_shut_down = true
   → metric reader (or the bare metric exporter, if no reader)
   → log processor → log exporter
   → trace exporter
-  → transport (Close)
+  → transport (request close)
 ```
 
 - **The flag's only job** is to stop `GetMeter` / `GetLogger` from building a new
@@ -301,8 +301,11 @@ m_shut_down = true
   tear down next.
 - Each component implements its own drain against the timeout it is handed —
   the worker finishing its in-flight batch, the I/O thread completing its
-  in-flight request and closing the socket. Those contracts belong to the
-  components, not to a Provider-level state machine.
+  in-flight request and closing the socket. The built-in transport closes
+  once the provider has requested close and all exporter workers have left
+  their codecs. The last participant calls `Close` outside exporter locks
+  (`src/exporter/transport_shutdown.hpp`). This keeps teardown from racing
+  a late worker in lazy connection setup or request submission.
 
 `Shutdown` is **idempotent** (LOCKED — cites `src/sdk/sdk_provider.cpp:WorseOf`) — but by composition, not by a
 Provider-level short-circuit. A second call re-runs the whole sequence; each
@@ -337,11 +340,11 @@ The flush does not wait for the queue to empty: under sustained load it never do
 ### 6.2 `Shutdown(timeout)`
 
 **Caller.** Any caller thread, but in practice the application's shutdown path.
-**Effect.** Sets `m_shut_down`, then shuts down each pipeline component in the order given in §5.3 — each signalling and joining its own thread within the timeout — and folds their statuses into one `Completed` / `TimedOut` / `AlreadyShutDown` / `Failed`.
+**Effect.** Sets `m_shut_down`, then shuts down each pipeline component in the order given in §5.3 under one deadline and folds their statuses into one `Completed` / `TimedOut` / `AlreadyShutDown` / `Failed`.
 
 After `Shutdown` returns, no further records are accepted; producers see `post_shutdown` drops.
 
-**Destructor of `Provider`.** Invokes `Shutdown(small_finite_timeout)` if not already shut down. The destructor itself is `noexcept` (LOCKED — cites `src/sdk/sdk_provider.cpp:~SdkProvider`) — if `Shutdown` returns `TimedOut` or `Failed`, the destructor logs a diagnostic and returns. It does not block indefinitely.
+**Destructor of `Provider`.** Invokes `Shutdown(small_finite_timeout)` if not already shut down. The destructor itself is `noexcept` (LOCKED — cites `src/sdk/sdk_provider.cpp:~SdkProvider`). It joins late batch workers before releasing exporters. Each exporter joins its own worker before the provider releases codecs, transport, encoder, auth provider and diagnostics. Destruction can still block if application code never returns from `Send`.
 
 The full sequence diagram for `Shutdown` is `docs/sequences/shutdown-drain.md`.
 

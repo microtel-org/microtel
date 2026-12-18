@@ -73,10 +73,14 @@ Track A — Trace SDK.
   that each delivered request restarts, and none after `Shutdown` stopped
   waiting (`ShutdownTimedOut`). Its queue
   counts points.
-- `on_shutdown_timeout` on all three exporter configs: called by `Shutdown`,
-  before joining the worker, when its drain wait expires. The SDK uses it to
-  `Cancel` an application `ExportTransport` whose `Send` would otherwise hold
-  the join (ICP 0036 Decision 2).
+- `Shutdown` waits for worker exit under one deadline (#588). On timeout it
+  runs `on_shutdown_timeout` once, outside the lock. For an application
+  `ExportTransport` this calls `Cancel` (ICP 0036 Decision 2). The derived
+  destructor joins a late worker while its codec and diagnostics are alive.
+- [`TransportShutdown`](transport_shutdown.hpp) coordinates the three
+  built-in exporters and their provider. Normally the provider closes the
+  transport. If workers are still using it, the last one closes it after
+  leaving the codec, so teardown cannot race a lazy connect or submission.
 - Drop accounting at the export boundary: `retryable_failure_recovered`,
   `retry_budget_exhausted`, `non_retryable_failure`,
   `partial_success_rejection`, and `queue_full` / `post_shutdown` when a batch

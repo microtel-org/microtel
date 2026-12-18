@@ -222,7 +222,7 @@ This sentence previously read "Reconnect is internal — clients do not see it",
 
 #### Lifetime
 
-Created by the `Provider` at `Build()` time. Owned by the `Provider`. Destroyed when the `Provider` is destroyed. `Close` is invoked by the `Provider` during `Shutdown`.
+Created by the `Provider` at `Build()` time. Owned by the `Provider`. Destroyed when the `Provider` is destroyed. The `Provider` requests close during `Shutdown`. If an exporter is still using the built-in transport, its last worker calls `Close` after leaving the codec ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
 
 #### Threading
 
@@ -432,7 +432,7 @@ enum class ExportResult : std::uint8_t
 
 #### Lifetime
 
-Created by the `Provider` at `Build()`. Owned by the `Provider`. `Shutdown` joins the worker thread; the destructor calls `Shutdown(small_finite_timeout)` if not already shut down.
+Created by the `Provider` at `Build()`. Owned by the `Provider`. `Shutdown` waits for worker exit up to its deadline and joins on timely exit. On timeout the exporter retains the worker. Its destructor calls `Shutdown(small_finite_timeout)` if needed and joins any late worker while its dependencies are still alive ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
 
 #### Threading
 
@@ -449,7 +449,7 @@ The exporter increments: `retryable_failure_recovered`, `retry_budget_exhausted`
 
 #### Allocation behavior
 
-- Worker thread is allocated at construction, joined at `Shutdown`.
+- Worker thread is allocated at construction and joined during `Shutdown` or, after a timeout, at destruction.
 - Per-batch retry state is stack-allocated on the worker.
 - No allocation on the `Export` enqueue path beyond the task-queue node.
 

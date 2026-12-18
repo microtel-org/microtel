@@ -10,9 +10,11 @@
 #include "microtel/provider.hpp"
 #include "microtel/status.hpp"
 
+#include "common/deadline.hpp"
 #include "exporter/flush_tracker.hpp"
 #include "exporter/retry_engine.hpp"
 #include "exporter/retry_policy.hpp"
+#include "exporter/transport_shutdown.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -87,7 +89,7 @@ namespace microtel::exporter
 /// cannot land on the other. `m_work_cv` wakes the worker when the queue goes
 /// from empty to non-empty and on `Shutdown`, notified after `m_mu` is
 /// released. `m_flush_cv` wakes `ForceFlush` and `Shutdown` after each
-/// drained round's `m_flush.Complete`.
+/// drained round and when the worker exits.
 ///
 /// @tparam Derived the exporter; `final`.
 /// @tparam Interface the exporter interface it realises, whose `Export`,
@@ -106,6 +108,14 @@ public:
     OtlpExporterBase& operator=(const OtlpExporterBase&) = delete;
     OtlpExporterBase(OtlpExporterBase&&) = delete;
     OtlpExporterBase& operator=(OtlpExporterBase&&) = delete;
+
+    /// @brief Register once during pipeline assembly, before Shutdown.
+    /// @param close borrowed from the provider until the worker exits.
+    void RegisterTransportWorker(TransportShutdown& close) noexcept
+    {
+        close.RegisterWorker();
+        m_transport_shutdown = &close;
+    }
 
     /// @brief Enqueue a batch for export. Non-blocking.
     ///
@@ -136,55 +146,53 @@ public:
     [[nodiscard]] microtel::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override
     {
         std::unique_lock lock{m_mu};
-        return m_flush.Wait(lock, m_flush_cv, timeout).status;
+        return m_flush.Wait(lock, m_flush_cv, timeout);
     }
 
-    /// @brief Stop accepting batches, wait up to @p timeout for the queued
-    ///        ones, then join the worker.
+    /// @brief Stop accepting batches and wait up to @p timeout for the worker.
     ///
-    /// The drain wait aborts the retry engine, so a backoff sleep ends at
-    /// once. When the wait expires, `OnShutdownTimeout` runs before the join:
-    /// the worker may be inside a `Send` only it wakes. The join itself is not
-    /// bounded by @p timeout.
-    ///
-    /// @return the drain wait's status, or `AlreadyShutDown` on every call
-    ///         after the first.
+    /// Wake the worker and interrupt retry backoff. On expiry, run the
+    /// cancellation hook once and leave the join to the derived destructor.
+    /// A failure in the flush range still takes precedence over a timeout.
+    /// Subsequent calls return `AlreadyShutDown`.
     [[nodiscard]] microtel::Status Shutdown(std::chrono::milliseconds timeout) noexcept override
     {
-        FlushTracker::Outcome outcome;
+        const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
+        microtel::Status status;
         {
             std::unique_lock lock{m_mu};
             if (m_shutdown.exchange(true, std::memory_order_relaxed))
             {
                 return microtel::Status::AlreadyShutDown;
             }
-            // The worker is woken with the lock released. It reads
-            // m_shutdown under m_mu, so it cannot miss the flag set above.
-            outcome = m_flush.WaitAfter(lock,
-                                        m_flush_cv,
-                                        timeout,
-                                        [this]() noexcept
-                                        {
-                                            WakeWorker();
-                                            m_retry.Abort();
-                                        });
+            // Register before unlocking so overlapping flushes cannot consume
+            // failures in our range. No more admissions: exit covers the drain.
+            const FlushTracker::Waiter waiter{m_flush};
+            lock.unlock();
+            WakeWorker();
+            m_retry.Abort();
+            lock.lock();
+            const bool exited =
+                timeout > std::chrono::milliseconds::zero() &&
+                m_flush_cv.wait_until(lock, deadline, [this] { return m_worker_done; });
+            status = waiter.StatusOf(exited);
+            if (!exited)
+            {
+                m_shutdown_timed_out.store(true);
+            }
         }
-        const auto& on_timeout = Self().OnShutdownTimeout();
-        if (!outcome.in_time)
+        if (ShutdownTimedOut())
         {
-            // Before the hook: the worker sends no further request after it.
-            m_shutdown_timed_out.store(true);
+            if (const auto& on_timeout = Self().OnShutdownTimeout(); on_timeout)
+            {
+                on_timeout();
+            }
         }
-        if (!outcome.in_time && on_timeout)
-        {
-            // Before the join: the worker may be inside a Send only this wakes.
-            on_timeout();
-        }
-        if (m_worker.joinable())
+        else
         {
             m_worker.join();
         }
-        return outcome.status;
+        return status;
     }
 
     /// @brief A snapshot of the flush accounting, for tests that must wait on
@@ -225,6 +233,11 @@ protected:
     void ShutdownAndJoinWorker() noexcept
     {
         (void)OtlpExporterBase::Shutdown(kDestructorShutdownTimeout);
+        // A timed-out worker still borrows the derived exporter and its codec.
+        if (m_worker.joinable())
+        {
+            m_worker.join();
+        }
     }
 
     /// @brief Queue every batch of @p batches under one lock, so the worker
@@ -352,10 +365,14 @@ private:
                 break;
             }
         }
-
-        // The worker is gone and every batch was drained, the last round's
-        // Complete reported: wake any flush still waiting.
+        // Registration precedes Shutdown, observed under m_mu above. A late
+        // worker may close the transport here, so hold no exporter lock.
+        if (m_transport_shutdown != nullptr)
+        {
+            m_transport_shutdown->WorkerDone();
+        }
         const std::scoped_lock lock{m_mu};
+        m_worker_done = true;
         m_flush_cv.notify_all();
     }
 
@@ -468,15 +485,15 @@ private:
     std::mutex m_mu;
     /// @brief Wakes the worker, its only waiter. See `WakeWorker`.
     std::condition_variable m_work_cv;
-    /// @brief Wakes `ForceFlush` and `Shutdown`, which wait on `m_flush`.
-    ///        Notified after each `m_flush.Complete`, the only change to what
-    ///        they wait for.
+    /// Wakes flushes after each drain and shutdown on worker exit.
     std::condition_variable m_flush_cv;
-    /// @brief What `ForceFlush` and `Shutdown` wait for. Guarded by `m_mu`.
+    // Both guarded by m_mu. Shutdown waits on exit and tracks batch failures.
+    bool m_worker_done = false;
     FlushTracker m_flush;
     std::atomic<bool> m_shutdown{false};
     /// Set by `Shutdown` when its wait for the queue expired.
     std::atomic<bool> m_shutdown_timed_out{false};
+    TransportShutdown* m_transport_shutdown = nullptr;
     std::thread m_worker;
 };
 

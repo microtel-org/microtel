@@ -72,10 +72,11 @@ struct SendResult
 /// been joined.
 ///
 /// **Cancellation — read this before implementing.** A `Send` that ignores
-/// both its deadline and `Cancel` makes `Provider::Shutdown` wait for it, and
-/// makes the `Provider` destructor block **forever**. A blocking socket or
-/// UART write with no timeout and a `Cancel` that does nothing is exactly
-/// that. Decide how a blocked `Send` is woken: `shutdown()` or close the fd,
+/// both its deadline and `Cancel` can block the `Provider` destructor
+/// **forever**. When the wait expires, `Provider::Shutdown` calls `Cancel`
+/// synchronously and leaves any unfinished worker for the destructor to
+/// join. `Cancel` itself must return promptly. To wake a blocked `Send`,
+/// use `shutdown()` or close the fd,
 /// set a flag the write loop checks, or bound every write by
 /// `ExportRequest::deadline` (for a socket, `SO_SNDTIMEO` computed from it —
 /// never zero, which means "no timeout"). `examples/leaf/udp_full_node.cpp`

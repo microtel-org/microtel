@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
-#include <utility>
 #include <vector>
 
 namespace microtel::exporter
@@ -113,15 +112,6 @@ public:
         bool m_failed;
     };
 
-    /// @brief How a wait ended.
-    struct Outcome
-    {
-        /// @brief What `ForceFlush` or `Shutdown` returns.
-        microtel::Status status = microtel::Status::TimedOut;
-        /// @brief Every batch was processed before the timeout.
-        bool in_time = false;
-    };
-
     FlushTracker() noexcept = default;
     ~FlushTracker() = default;
 
@@ -135,34 +125,19 @@ public:
     ///        non-empty.
     /// @param lock holds the owning exporter's `m_mu`; released while waiting.
     /// @param cv the owning exporter's flush condition variable.
-    Outcome Wait(std::unique_lock<std::mutex>& lock,
-                 std::condition_variable& cv,
-                 std::chrono::milliseconds timeout) noexcept
+    microtel::Status Wait(std::unique_lock<std::mutex>& lock,
+                          std::condition_variable& cv,
+                          std::chrono::milliseconds timeout) noexcept
     {
         const Waiter waiter{*this};
-        return WaitFor(waiter, lock, cv, timeout);
-    }
-
-    /// @brief `Shutdown`: as `Wait`, but first runs @p unlocked with @p lock
-    ///        released.
-    ///
-    /// The flush registers before the lock is released, so every batch
-    /// queued now counts towards its status.
-    /// @param unlocked a `noexcept` step that must not run under `m_mu`: waking
-    ///        the exporter's worker, which waits on its own condition
-    ///        variable, and aborting the retry engine, whose lock is a leaf
-    ///        (threading-model.md §4).
-    template <typename Unlocked>
-    Outcome WaitAfter(std::unique_lock<std::mutex>& lock,
-                      std::condition_variable& cv,
-                      std::chrono::milliseconds timeout,
-                      Unlocked&& unlocked) noexcept
-    {
-        const Waiter waiter{*this};
-        lock.unlock();
-        std::forward<Unlocked>(unlocked)();
-        lock.lock();
-        return WaitFor(waiter, lock, cv, timeout);
+        // wait_until on a saturated deadline, not wait_for: libstdc++'s
+        // wait_for adds the timeout to now() unsaturated, so a caller's
+        // milliseconds::max() wrapped into the past (issue #572).
+        const bool in_time =
+            cv.wait_until(lock,
+                          common::DeadlineAfter<std::chrono::steady_clock>(timeout),
+                          [&waiter] { return waiter.Reached(); });
+        return waiter.StatusOf(in_time);
     }
 
     /// @brief Count one batch into the queue. Call in queue order.
@@ -207,21 +182,6 @@ public:
     }
 
 private:
-    static Outcome WaitFor(const Waiter& waiter,
-                           std::unique_lock<std::mutex>& lock,
-                           std::condition_variable& cv,
-                           std::chrono::milliseconds timeout) noexcept
-    {
-        // wait_until on a saturated deadline, not wait_for: libstdc++'s
-        // wait_for adds the timeout to now() unsaturated, so a caller's
-        // milliseconds::max() wrapped into the past (issue #572).
-        const bool in_time =
-            cv.wait_until(lock,
-                          common::DeadlineAfter<std::chrono::steady_clock>(timeout),
-                          [&waiter] { return waiter.Reached(); });
-        return Outcome{.status = waiter.StatusOf(in_time), .in_time = in_time};
-    }
-
     void MarkFailed(std::uint64_t seq) noexcept
     {
         m_last_failed = seq;
