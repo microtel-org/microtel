@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -649,6 +650,40 @@ TEST(ExportTransportBuilderTest, Shutdown_CancelsASendBlockedPastItsDeadline_InB
 
     EXPECT_EQ(t.fake->CancelCalls(), 1);
     EXPECT_LT(elapsed, 5s) << "bounded: Cancel woke the Send the worker was joined inside";
+}
+
+// Model an application that ignores cancellation. Only the test can
+// release its Send, using the fake's real Cancel implementation.
+TEST(ExportTransportBuilderTest, Shutdown_ReturnsWhileSendIgnoresCancel)
+{
+    class IgnoresCancel final : public mtt::FakeExportTransport
+    {
+    public:
+        void Cancel() noexcept override
+        {
+            ++attempts;
+        }
+        std::atomic<int> attempts{0};
+    };
+
+    auto owner = std::make_unique<IgnoresCancel>();
+    auto* const transport = owner.get();
+    transport->block_until_cancel = true;
+    const auto provider = BuildWith(std::move(owner));
+    ASSERT_NE(provider, nullptr);
+    EndOneSpan(*provider);
+    (void)provider->ForceFlush(50ms);
+    const bool entered = transport->WaitForSends(1, 5s);
+    auto shutdown =
+        std::async(std::launch::async, [&provider] { return provider->Shutdown(50ms); });
+    const auto result = shutdown.wait_for(1s);
+    transport->FakeExportTransport::Cancel();
+
+    EXPECT_TRUE(entered);
+    EXPECT_EQ(result, std::future_status::ready);
+    EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+    EXPECT_EQ(transport->attempts.load(), 1);
+    EXPECT_EQ(provider->GetExporterHealth().connection_state, mt::ConnectionState::Closed);
 }
 
 TEST(ExportTransportBuilderTest, Shutdown_WithNothingInFlight_NeverCallsCancel)

@@ -11,10 +11,12 @@
 #include "microtel/resource.hpp"
 #include "microtel/status.hpp"
 
+#include "exporter/transport_shutdown.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_steady_clock.hpp"
 #include "fakes/fake_wire_codec.hpp"
 #include "mocks/mock_otlp_encoder.hpp"
+#include "mocks/mock_transport.hpp"
 #include "mocks/mock_wire_codec.hpp"
 
 #include <gtest/gtest.h>
@@ -1600,6 +1602,83 @@ TEST(OtlpExporterTest, ForceFlush_UnboundedTimeout_WaitsForTheBusyWorker)
 
     EXPECT_TRUE(waited) << "ForceFlush(milliseconds::max()) returned while the batch was sending";
     EXPECT_EQ(flush.get(), mt::Status::Completed);
+}
+
+// A Send that ignores its deadline must not turn a bounded Shutdown into
+// an unbounded join (#588). Always release it, even on the failing path.
+TEST(OtlpExporterTest, Shutdown_TimesOutBeforeBlockedSendReturns)
+{
+    mtmk::MockOtlpEncoder encoder;
+    encoder.bytes_to_return = Encoded();
+    GatedCodec codec;
+    codec.default_result = mti::WireResult{.success = true};
+    mte::OtlpExporter exporter{&encoder, &codec};
+    ASSERT_EQ(exporter.Export(MakeBatch()), mti::ExportResult::Success);
+    codec.WaitUntilEntered();
+
+    constexpr auto kTimeout = std::chrono::milliseconds(50);
+    const auto start = std::chrono::steady_clock::now();
+    auto shutdown = std::async(std::launch::async,
+                               [&exporter, kTimeout] { return exporter.Shutdown(kTimeout); });
+    const auto result = shutdown.wait_for(std::chrono::seconds(1));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    codec.Release();
+
+    EXPECT_GE(elapsed, kTimeout);
+    EXPECT_EQ(result, std::future_status::ready);
+    EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+    EXPECT_EQ(exporter.Shutdown(kFlushTimeout), mt::Status::AlreadyShutDown);
+}
+
+TEST(OtlpExporterTest, Shutdown_LastLateWorkerClosesTheSharedTransport)
+{
+    mtmk::MockTransport transport;
+    mte::TransportShutdown close{transport};
+    mtmk::MockOtlpEncoder encoder;
+    encoder.bytes_to_return = Encoded();
+    GatedCodec codec;
+    codec.default_result = mti::WireResult{.success = true};
+    {
+        mte::OtlpExporter busy{&encoder, &codec};
+        mte::OtlpExporter idle{&encoder, &codec};
+        busy.RegisterTransportWorker(close);
+        idle.RegisterTransportWorker(close);
+        ASSERT_EQ(busy.Export(MakeBatch()), mti::ExportResult::Success);
+        codec.WaitUntilEntered();
+        auto shutdown =
+            std::async(std::launch::async,
+                       [&busy] { return busy.Shutdown(std::chrono::milliseconds::zero()); });
+        if (shutdown.wait_for(std::chrono::seconds(1)) != std::future_status::ready)
+        {
+            codec.Release();
+            FAIL() << "Shutdown(0ms) waited for the blocked worker";
+        }
+        EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
+        EXPECT_EQ(idle.Shutdown(kFlushTimeout), mt::Status::Completed);
+        EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::TimedOut);
+        EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::AlreadyShutDown);
+        EXPECT_EQ(transport.close_call_count, 0);
+        codec.Release();
+    }
+    EXPECT_EQ(transport.close_call_count, 1);
+    EXPECT_EQ(transport.last_close_timeout, std::chrono::milliseconds::zero());
+}
+
+TEST(OtlpExporterTest, Shutdown_WorkersFinished_PropagatesTransportCloseStatus)
+{
+    mtmk::MockTransport transport;
+    transport.close_result = mt::Status::Failed;
+    mte::TransportShutdown close{transport};
+    mtmk::MockOtlpEncoder encoder;
+    mtmk::FakeWireCodec codec;
+    mte::OtlpExporter exporter{&encoder, &codec};
+    exporter.RegisterTransportWorker(close);
+    EXPECT_EQ(exporter.Shutdown(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(transport.close_call_count, 0);
+    EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::Failed);
+    EXPECT_EQ(transport.last_close_timeout, kFlushTimeout);
+    EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::AlreadyShutDown);
+    EXPECT_EQ(transport.close_call_count, 1);
 }
 
 TEST(OtlpExporterTest, Shutdown_UnboundedTimeout_WaitsForTheBusyWorker)
