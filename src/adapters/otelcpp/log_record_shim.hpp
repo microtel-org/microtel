@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -29,7 +30,9 @@
 ///
 /// **Severity** is a plain numeric cast: otel-cpp's `Severity` and
 /// `microtel::SeverityNumber` share the same 0–24 numbering (OTLP
-/// `SeverityNumber`), pinned by a `static_assert` below.
+/// `SeverityNumber`), pinned by a `static_assert` below. The severity text is set
+/// too, from otel-cpp's own table. Both match the reference OTLP exporter, which
+/// sends a value outside the enum as unspecified, with the text `INVALID`.
 ///
 /// **`SetEventId(id, name)`** has no full microtel counterpart —
 /// `microtel::LogRecord` carries `event_name` but no integer id. Applying
@@ -70,8 +73,14 @@ public:
 
     void SetSeverity(opentelemetry::logs::Severity severity) noexcept override
     {
-        m_record.severity_number =
-            static_cast<microtel::SeverityNumber>(static_cast<std::uint8_t>(severity));
+        auto number = static_cast<std::uint8_t>(severity);
+        if (number >= std::size(opentelemetry::logs::SeverityNumToText))
+        {
+            number = static_cast<std::uint8_t>(opentelemetry::logs::Severity::kInvalid);
+        }
+        m_record.severity_number = static_cast<microtel::SeverityNumber>(number);
+        const auto text = opentelemetry::logs::SeverityNumToText[number];
+        m_record.severity_text.assign(text.data(), text.size());
     }
 
     void SetBody(const opentelemetry::common::AttributeValue& message) noexcept override
