@@ -94,6 +94,11 @@ first attempt succeed instead of being the only attempt).
 
 ### 2. Concurrent first-export races are resolved by `Connect`'s existing CAS, not new synchronization
 
+> **Superseded by [ICP 0057](0057-connect-waits-for-a-running-attempt.md)
+> (Draft).** The "one wasted attempt" below is a lost batch when `Shutdown` is
+> what triggers the first export, because `Shutdown` turns retries off (#629).
+> The other callers now wait for the running attempt and share its result.
+
 One `Http2Transport` is shared across all three signals' exporters
 (`src/sdk/sdk_builder.cpp:312`), each with its own `IWireCodec` instance and
 its own exporter worker thread. If traces, metrics, and logs all attempt their
