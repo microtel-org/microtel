@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       duration:
-        description: 'Fuzz duration per harness in seconds'
+        description: 'Fuzz duration per harness in seconds (at most 1800)'
         required: false
         default: '120'
 
@@ -40,8 +40,13 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
+    # 11 harnesses at the 1800 s maximum take 330 minutes, which leaves 30 for
+    # the build. 360 is also the most a GitHub-hosted runner allows.
+    timeout-minutes: 360
 
     env:
+      DURATION: ${{ inputs.duration || 120 }}
+      MAX_DURATION: 1800
       # One list for both loops. It was two, and response_decompression_fuzz
       # sat in the replay list and not the fuzz list from the day it landed —
       # built, replayed against an empty crashes/ dir, never mutated (#263).
@@ -59,6 +64,13 @@ jobs:
         http1_response_fuzz
 
     steps:
+      - name: Check the duration
+        run: |
+          if ! [[ "${DURATION}" =~ ^[1-9][0-9]{0,3}$ ]] || (( DURATION > MAX_DURATION )); then
+            echo "::error::duration must be a whole number from 1 to ${MAX_DURATION}."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Install dependencies
@@ -100,10 +112,12 @@ jobs:
           done
           exit ${any_crash}
 
+      # A crash does not stop the loop: the harnesses after it still run, and the
+      # step fails at the end naming every one that crashed.
       - name: Fuzz (${{ inputs.duration || 120 }}s per harness)
         run: |
           mkdir -p fuzz-findings
-          DURATION="${{ inputs.duration || 120 }}"
+          crashed=()
           # shellcheck disable=SC2086
           for harness in ${HARNESSES}; do
             echo "=== Fuzzing ${harness} for ${DURATION}s ==="
@@ -112,11 +126,12 @@ jobs:
               -max_total_time="${DURATION}" \
               -artifact_prefix="fuzz-findings/${harness}-" \
               -print_final_stats=1 \
-              "${seed_dir}" || {
-                echo "::error::${harness} found a new crash — see artifact for repro input."
-                exit 1
-              }
+              "${seed_dir}" || crashed+=("${harness}")
           done
+          if [ "${#crashed[@]}" -gt 0 ]; then
+            echo "::error::New crashes in: ${crashed[*]} — see artifact for repro inputs."
+            exit 1
+          fi
 
       - name: Upload crash artifacts
         if: failure()
