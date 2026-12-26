@@ -4,9 +4,9 @@
 #include "transport/connect_gate.hpp"
 
 #include "common/deadline.hpp"
+#include "common/scope_exit.hpp"
 
-#include <chrono>
-#include <exception>
+#include <algorithm>
 #include <utility>
 
 namespace microtel::transport
@@ -22,7 +22,19 @@ namespace
 
 }  // namespace
 
-ConnectGate::Result ConnectGate::Run(const internal::ConnectOptions& opts,
+std::chrono::milliseconds SumTimeouts(
+    std::initializer_list<std::chrono::milliseconds> timeouts) noexcept
+{
+    using std::chrono::milliseconds;
+    milliseconds sum{0};
+    for (const milliseconds timeout : timeouts)
+    {
+        sum += std::clamp(timeout, milliseconds{0}, milliseconds::max() - sum);
+    }
+    return sum;
+}
+
+ConnectGate::Result ConnectGate::Run(std::chrono::milliseconds max_wait,
                                      const std::function<Result()>& attempt)
 {
     const auto self = std::this_thread::get_id();
@@ -49,36 +61,51 @@ ConnectGate::Result ConnectGate::Run(const internal::ConnectOptions& opts,
             m_waiters = 0;
         }
     }
-
     if (running.valid())
     {
-        const auto deadline = common::DeadlineAfter(
-            common::DeadlineAfter<std::chrono::steady_clock>(opts.connect_timeout),
-            opts.tls_handshake_timeout);
-        if (running.wait_until(deadline) != std::future_status::ready)
-        {
-            return Fail(microtel::Error::Kind::Cancelled,
-                        "timed out waiting for another thread's connect");
-        }
-        const Outcome& outcome = running.get();
-        return outcome ? *outcome : Fail(microtel::Error::Kind::Network, "transport is closed");
+        return Await(running, max_wait);
     }
 
-    try
+    common::ScopeExit abandon{[this]() noexcept { Publish({.end = End::Threw, .error = {}}); }};
+    Result result = attempt();
+    Outcome outcome;
+    if (!result)
     {
-        Result result = attempt();
-        Publish(result);
-        return result;
+        outcome.error = result.error();  // may throw
     }
-    catch (const std::exception&)
-    {
-        // Short enough not to allocate: this may be running out of memory.
-        Publish(Fail(microtel::Error::Kind::InternalFailure, "connect failed"));
-        throw;
-    }
+    abandon.Release();
+    Publish(std::move(outcome));
+    return result;
 }
 
-void ConnectGate::Publish(Result result)
+// static
+ConnectGate::Result ConnectGate::Await(const std::shared_future<Outcome>& running,
+                                       std::chrono::milliseconds max_wait)
+{
+    const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(max_wait);
+    if (running.wait_until(deadline) != std::future_status::ready)
+    {
+        return Fail(microtel::Error::Kind::Cancelled,
+                    "timed out waiting for another thread's connect");
+    }
+    const Outcome& outcome = running.get();
+    switch (outcome.end)
+    {
+        case End::Closed:
+            return Fail(microtel::Error::Kind::Network, "transport is closed");
+        case End::Threw:
+            return Fail(microtel::Error::Kind::InternalFailure, "connect failed");
+        case End::Returned:
+            break;
+    }
+    if (outcome.error)
+    {
+        return microtel::make_unexpected(microtel::Error{*outcome.error});
+    }
+    return {};
+}
+
+void ConnectGate::Publish(Outcome outcome) noexcept
 {
     std::optional<std::promise<Outcome>> promise;
     {
@@ -88,7 +115,7 @@ void ConnectGate::Publish(Result result)
     }
     if (promise)
     {
-        promise->set_value(std::move(result));
+        promise->set_value(std::move(outcome));
     }
 }
 
@@ -102,7 +129,7 @@ void ConnectGate::Close() noexcept
     }
     if (promise)
     {
-        promise->set_value(std::nullopt);
+        promise->set_value({.end = End::Closed, .error = {}});
     }
 }
 

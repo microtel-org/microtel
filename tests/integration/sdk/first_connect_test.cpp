@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -230,6 +231,9 @@ TEST_P(FirstConnectTest, ShutdownAsFirstExport_DeliversEverySignal)
     ExpectAllDeliveredFirstTime();
 }
 
+// Passed before ICP 0057 too: ForceFlush runs its stages one after another, so
+// the traces have connected before the metrics and logs are sent. It guards the
+// acceptance criterion, not the wait.
 TEST_P(FirstConnectTest, ForceFlushAsFirstExport_DeliversEverySignalWithoutARetry)
 {
     ASSERT_NO_FATAL_FAILURE(Start());
@@ -318,7 +322,107 @@ TEST(FirstConnectFailureTest, HangingConnect_ShutdownReturnsAtItsOwnDeadline)
     EXPECT_LT(Clock::now() - start, kConnect) << "Shutdown waited for the connect";
 
     // The destructor joins the workers: the one connecting, and those waiting
-    // for it. They leave together, when the attempt gives up.
+    // for it. How long that takes is not asserted: a worker that is scheduled
+    // only after the attempt has failed makes one of its own.
     provider.reset();
-    EXPECT_LT(Clock::now() - start, 2 * kConnect) << "a waiter outlived the attempt it waited for";
+}
+
+// ---------------------------------------------------------------------------
+// Provider::Connect alongside an export's lazy connect, and alongside Shutdown
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+bool IsConnecting(const mt::Provider& provider)
+{
+    return provider.GetExporterHealth().connection_state == mt::ConnectionState::Connecting;
+}
+
+/// Wait for some thread to be inside a connect attempt.
+bool WaitUntilConnecting(const mt::Provider& provider)
+{
+    const auto deadline = Clock::now() + kGenerous;
+    while (!IsConnecting(provider) && Clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return IsConnecting(provider);
+}
+
+}  // namespace
+
+TEST_P(FirstConnectTest, ProviderConnectDuringALazyConnect_SharesItsSuccess)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    m_provider->GetTracer("first-connect")->StartSpan("op")->End();
+    auto flushed =
+        std::async(std::launch::async, [this] { return m_provider->ForceFlush(kGenerous); });
+    ASSERT_TRUE(WaitUntilConnecting(*m_provider));
+
+    EXPECT_TRUE(m_provider->Connect().has_value());
+    EXPECT_EQ(flushed.get(), mt::Status::Completed);
+    EXPECT_EQ(Drops(m_provider->GetExporterHealth(), mt::DropReason::ConnectFailure), 0U);
+}
+
+// One failed attempt, two callers that needed it: two connect_failure.
+TEST(ProviderConnectTest, DuringALazyConnectThatFails_EachCallerCountsIt)
+{
+    PathRecordingServer peer{{.handshake_delay = kHang}};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    // A retry budget too small for any backoff, so the export does not retry.
+    auto built = mt::SdkBuilder{}
+                     .WithServiceName("first-connect-test")
+                     .WithEndpoint("http://127.0.0.1:" + std::to_string(port))
+                     .WithProtocol(mt::Protocol::Grpc)
+                     .WithTimeouts({.connect = std::chrono::milliseconds{500},
+                                    .retry_budget = std::chrono::milliseconds{1}})
+                     .Build();
+    ASSERT_TRUE(built.has_value()) << built.error().message;
+    const auto& provider = *built;
+    provider->GetTracer("first-connect")->StartSpan("op")->End();
+    auto flushed = std::async(std::launch::async, [&] { return provider->ForceFlush(kGenerous); });
+    ASSERT_TRUE(WaitUntilConnecting(*provider));
+
+    const auto connected = provider->Connect();
+    ASSERT_FALSE(connected.has_value());
+    EXPECT_EQ(connected.error().message, "SETTINGS ACK timeout");
+    EXPECT_EQ(flushed.get(), mt::Status::Failed);
+    EXPECT_EQ(Drops(provider->GetExporterHealth(), mt::DropReason::ConnectFailure), 2U);
+}
+
+// No worker is using the transport, so before ICP 0057 Shutdown closed it, and
+// freed its socket and session, while Connect was still using them.
+TEST(ProviderConnectTest, ShutdownDuringConnect_LeavesTheCloseToConnect)
+{
+    PathRecordingServer peer{{.handshake_delay = kHang}};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    const auto provider = BuildProvider(port, mt::Protocol::Http, std::chrono::seconds{2});
+    ASSERT_NE(provider, nullptr);
+    auto connected = std::async(std::launch::async, [&] { return provider->Connect(); });
+    ASSERT_TRUE(WaitUntilConnecting(*provider));
+
+    EXPECT_EQ(provider->Shutdown(std::chrono::milliseconds{50}), mt::Status::TimedOut);
+    EXPECT_TRUE(IsConnecting(*provider)) << "the transport was closed under Connect";
+    const auto late = provider->Connect();
+    ASSERT_FALSE(late.has_value());
+    EXPECT_EQ(late.error().message, "transport is closed");
+
+    const auto result = connected.get();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "SETTINGS ACK timeout");
+    EXPECT_EQ(provider->GetExporterHealth().connection_state, mt::ConnectionState::Closed);
+}
+
+TEST_P(FirstConnectTest, ShutdownDuringConnect_WaitsForItWithinItsDeadline)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    auto connected = std::async(std::launch::async, [this] { return m_provider->Connect(); });
+    ASSERT_TRUE(WaitUntilConnecting(*m_provider));
+
+    EXPECT_EQ(m_provider->Shutdown(kGenerous), mt::Status::Completed);
+    EXPECT_TRUE(connected.get().has_value());
+    EXPECT_EQ(m_provider->GetExporterHealth().connection_state, mt::ConnectionState::Closed);
 }

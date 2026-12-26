@@ -369,7 +369,7 @@ private:
         // worker may close the transport here, so hold no exporter lock.
         if (m_transport_shutdown != nullptr)
         {
-            m_transport_shutdown->WorkerDone();
+            m_transport_shutdown->Leave();
         }
         const std::scoped_lock lock{m_mu};
         m_worker_done = true;

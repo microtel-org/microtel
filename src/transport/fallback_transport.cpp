@@ -7,6 +7,7 @@
 #include "microtel/protocol.hpp"
 
 #include "common/internal_log.hpp"
+#include "common/scope_exit.hpp"
 
 #include <exception>
 #include <future>
@@ -123,7 +124,16 @@ bool FallbackTransport::IsHttp1() const noexcept
 microtel::Expected<void, microtel::Error> FallbackTransport::Connect(
     const internal::ConnectOptions& opts)
 {
-    return m_connect_gate.Run(opts, [this, &opts] { return ConnectOnce(opts); });
+    return m_connect_gate.Run(ConnectBudget(opts), [this, &opts] { return ConnectOnce(opts); });
+}
+
+// static
+std::chrono::milliseconds FallbackTransport::ConnectBudget(
+    const internal::ConnectOptions& opts) noexcept
+{
+    return SumTimeouts({Http2Transport::ConnectBudget(opts),
+                        kSwitchCloseTimeout,
+                        Http1Transport::ConnectBudget(opts)});
 }
 
 microtel::Expected<void, microtel::Error> FallbackTransport::ConnectOnce(
@@ -167,6 +177,12 @@ microtel::Expected<void, microtel::Error> FallbackTransport::SwitchToHttp1(
         retiring = std::move(m_http2);
         m_retiring = retiring.get();
     }
+    // If the rest throws, the next Connect must find the switch over.
+    const common::ScopeExit switched{[this]() noexcept
+                                     {
+                                         const std::scoped_lock lk{m_mu};
+                                         m_switching = false;
+                                     }};
     // 1. Joins the HTTP/2 I/O thread, whatever the timeout, and fails what it
     //    held with the retryable "transport closed".
     (void)retiring->Close(kSwitchCloseTimeout);
@@ -177,8 +193,10 @@ microtel::Expected<void, microtel::Error> FallbackTransport::SwitchToHttp1(
     // 2. No Cancel can reach it now.
     retiring.reset();
 
-    internal::LogImpl(microtel::LogLevel::Info, kFallbackMessage);
+    // Before anything that can throw: m_http2 is gone, so the next Connect must
+    // not look for it.
     m_fell_back.store(true, std::memory_order_release);
+    internal::LogImpl(microtel::LogLevel::Info, kFallbackMessage);
     return ConnectHttp1(opts);
 }
 
@@ -195,20 +213,24 @@ microtel::Expected<void, microtel::Error> FallbackTransport::ConnectHttp1(
     if (need_transport)
     {
         auto reactor = m_reactor_factory();
-        auto http1 = reactor ? Http1Transport::Create(std::move(*reactor))
-                             : microtel::Expected<std::unique_ptr<Http1Transport>, microtel::Error>{
-                                   microtel::Unexpected<microtel::Error>{reactor.error()}};
-        const std::scoped_lock lk{m_mu};
-        m_switching = false;
-        if (!http1)
+        if (!reactor)
         {
-            return microtel::Unexpected<microtel::Error>{http1.error()};
+            return microtel::Unexpected<microtel::Error>{reactor.error()};
         }
+        // Checked and created under one lock, so that no I/O thread starts
+        // once Close has run.
+        const std::scoped_lock lk{m_mu};
         if (m_closed)
         {
             return microtel::Unexpected<microtel::Error>{ClosedError()};
         }
+        auto http1 = Http1Transport::Create(std::move(*reactor));
+        if (!http1)
+        {
+            return microtel::Unexpected<microtel::Error>{http1.error()};
+        }
         m_http1 = std::move(*http1);
+        m_switching = false;
     }
     return m_http1->Connect(opts);
 }
@@ -259,17 +281,16 @@ void FallbackTransport::Cancel(const internal::RequestHandle& handle) noexcept
 microtel::ConnectionState FallbackTransport::GetState() const noexcept
 {
     const std::scoped_lock lk{m_mu};
+    if (m_closed)
+    {
+        return microtel::ConnectionState::Closed;  // also when it caught a switch
+    }
     if (m_switching)
     {
         return microtel::ConnectionState::Connecting;
     }
     const auto* const active = ActiveLocked();
-    if (active == nullptr)
-    {
-        return m_closed ? microtel::ConnectionState::Closed
-                        : microtel::ConnectionState::Disconnected;
-    }
-    return active->GetState();
+    return active == nullptr ? microtel::ConnectionState::Disconnected : active->GetState();
 }
 
 microtel::Status FallbackTransport::Close(std::chrono::milliseconds timeout) noexcept

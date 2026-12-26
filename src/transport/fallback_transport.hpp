@@ -72,6 +72,15 @@ public:
 
     [[nodiscard]] microtel::Expected<void, microtel::Error> Connect(
         const internal::ConnectOptions& opts) override;
+
+    /// @brief The longest an attempt with @p opts can take, DNS apart: HTTP/2,
+    ///        the switch, then HTTP/1.1.
+    ///
+    /// The switch joins the HTTP/2 I/O thread, and one that is wedged can hold
+    /// it past the time allowed for here (ICP 0042 §2).
+    [[nodiscard]] static std::chrono::milliseconds ConnectBudget(
+        const internal::ConnectOptions& opts) noexcept;
+
     [[nodiscard]] internal::RequestHandle Send(internal::RequestSpec spec) noexcept override;
     void Cancel(const internal::RequestHandle& handle) noexcept override;
     [[nodiscard]] microtel::ConnectionState GetState() const noexcept override;

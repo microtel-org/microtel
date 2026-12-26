@@ -71,6 +71,12 @@ public:
     [[nodiscard]] microtel::Expected<void, microtel::Error> Connect(
         const internal::ConnectOptions& opts) override;
 
+    /// @brief The longest an attempt with @p opts can take, DNS apart: the
+    ///        resolver has its own timeouts, which microtel does not set.
+    ///        Assumes TLS, whatever the endpoint.
+    [[nodiscard]] static std::chrono::milliseconds ConnectBudget(
+        const internal::ConnectOptions& opts) noexcept;
+
     /// @brief Stub — stream submission in M3-D5.
     [[nodiscard]] internal::RequestHandle Send(internal::RequestSpec spec) noexcept override;
 

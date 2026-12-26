@@ -101,6 +101,12 @@ public:
     [[nodiscard]] microtel::Expected<void, microtel::Error> Connect(
         const internal::ConnectOptions& opts) override;
 
+    /// @brief The longest an attempt with @p opts can take, DNS apart: the
+    ///        resolver has its own timeouts, which microtel does not set.
+    ///        Assumes TLS, whatever the endpoint.
+    [[nodiscard]] static std::chrono::milliseconds ConnectBudget(
+        const internal::ConnectOptions& opts) noexcept;
+
     /// @brief Queue a request; the I/O thread sends it when the one before it
     ///        has completed.
     ///
@@ -170,7 +176,9 @@ private:
         Failed,
     };
 
-    explicit Http1Transport(std::unique_ptr<internal::IReactor> reactor) noexcept;
+    /// Not `noexcept`: libstdc++'s `std::deque` allocates when constructed.
+    /// `Create` reports it.
+    explicit Http1Transport(std::unique_ptr<internal::IReactor> reactor);
 
     /// @brief One connect attempt, on the calling thread. `m_connect_gate`
     ///        runs one at a time.

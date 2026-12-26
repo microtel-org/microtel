@@ -43,6 +43,9 @@ struct PathRecordingServerOptions
     /// Accept the TCP connection, then say nothing for this long, so the
     /// client stays inside its HTTP/2 handshake.
     std::chrono::milliseconds handshake_delay{0};
+    /// Start with a full accept queue, so that Linux drops the client's first
+    /// SYN and its TCP connect takes the retransmission timeout, about 1 s.
+    bool drop_first_syn = false;
 };
 
 /// See the file comment.
@@ -73,7 +76,7 @@ public:
         socklen_t len = sizeof(addr);
         // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
         if (::bind(m_listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
-            ::listen(m_listen_fd, 1) < 0 ||
+            ::listen(m_listen_fd, m_options.drop_first_syn ? 0 : 1) < 0 ||
             ::getsockname(m_listen_fd, reinterpret_cast<sockaddr*>(&addr), &len) < 0)
         // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
         {
@@ -81,7 +84,12 @@ public:
             m_listen_fd = -1;
             return -1;
         }
-        // The fd is passed by value: Stop() rewrites m_listen_fd from another thread.
+        if (m_options.drop_first_syn)
+        {
+            m_filler_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            (void)::connect(m_filler_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        }
         m_thread = std::thread([this, listen_fd = m_listen_fd] { Serve(listen_fd); });
         return ntohs(addr.sin_port);
     }
@@ -102,15 +110,16 @@ public:
     void Stop()
     {
         m_stop.store(true, std::memory_order_release);
-        if (m_listen_fd >= 0)
-        {
-            ::shutdown(m_listen_fd, SHUT_RDWR);
-            ::close(m_listen_fd);
-            m_listen_fd = -1;
-        }
         if (m_thread.joinable())
         {
             m_thread.join();
+        }
+        // After the join: the thread polls this descriptor, and its number can
+        // be reused as soon as it is closed.
+        if (m_listen_fd >= 0)
+        {
+            ::close(m_listen_fd);
+            m_listen_fd = -1;
         }
     }
 
@@ -128,8 +137,31 @@ private:
         return m_paths;
     }
 
+    /// Leave the filler queued until the client's first SYN is long gone, and
+    /// take it out before the second.
+    void DrainFiller(int listen_fd) const
+    {
+        constexpr std::chrono::milliseconds kQueueFull{500};
+        std::this_thread::sleep_for(kQueueFull);
+        ::close(::accept(listen_fd, nullptr, nullptr));
+        ::close(m_filler_fd);
+    }
+
     void Serve(int listen_fd)
     {
+        if (m_options.drop_first_syn)
+        {
+            DrainFiller(listen_fd);
+        }
+        constexpr int kAcceptPollMs = 20;
+        pollfd pfd{.fd = listen_fd, .events = POLLIN, .revents = 0};
+        while (::poll(&pfd, 1, kAcceptPollMs) <= 0)
+        {
+            if (m_stop.load(std::memory_order_acquire))
+            {
+                return;
+            }
+        }
         const int fd = ::accept(listen_fd, nullptr, nullptr);
         if (fd < 0)
         {
@@ -335,6 +367,7 @@ private:
 
     PathRecordingServerOptions m_options;
     int m_listen_fd = -1;
+    int m_filler_fd = -1;
     std::thread m_thread;
     std::atomic<bool> m_stop{false};
     mutable std::mutex m_mu;

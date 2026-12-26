@@ -161,6 +161,13 @@ public:
         return ntohs(addr.sin_port);
     }
 
+    /// Accept each TCP connection, then wait this long before the TLS
+    /// handshake. Call before `Start`.
+    void DelayTlsHandshakes(std::chrono::milliseconds delay) noexcept
+    {
+        m_tls_delay = delay;
+    }
+
     /// Stop serving and close the listener, so later connects are refused.
     void Stop()
     {
@@ -323,6 +330,7 @@ private:
 
     bool Accept(Conn& conn)
     {
+        std::this_thread::sleep_for(m_tls_delay);
         conn.ssl.reset(::SSL_new(m_ctx.get()));
         ::SSL_set_fd(conn.ssl.get(), conn.fd);
         while (!m_stop.load(std::memory_order_acquire))
@@ -492,6 +500,7 @@ private:
 
     Script m_script;
     PeerTls m_tls;
+    std::chrono::milliseconds m_tls_delay{0};
     std::unique_ptr<SSL_CTX, SslCtxFree> m_ctx;
     int m_listen_fd = -1;
     std::thread m_thread;

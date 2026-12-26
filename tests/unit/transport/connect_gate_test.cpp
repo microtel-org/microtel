@@ -7,21 +7,21 @@
 
 #include "microtel/error.hpp"
 #include "microtel/expected.hpp"
-#include "microtel/internal/transport.hpp"
 
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <future>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace mt = microtel;
-namespace mti = microtel::internal;
 namespace mtt = microtel::transport;
 
 using Result = mtt::ConnectGate::Result;
@@ -31,14 +31,6 @@ namespace
 
 constexpr std::chrono::seconds kPatience{20};
 constexpr std::size_t kWaiters = 3;
-
-mti::ConnectOptions Options(std::chrono::milliseconds connect_timeout = kPatience)
-{
-    mti::ConnectOptions opts;
-    opts.connect_timeout = connect_timeout;
-    opts.tls_handshake_timeout = std::chrono::milliseconds{0};
-    return opts;
-}
 
 Result Refused()
 {
@@ -51,77 +43,105 @@ std::string Message(const Result& r)
     return r ? std::string{"connected"} : r.error().message;
 }
 
-/// A gate with one attempt under way on its own thread, held until `Finish`.
+/// A gate with one attempt under way on its own thread, held until `Finish`,
+/// or until this object goes if a test fails before then.
 class HeldAttempt
 {
 public:
-    explicit HeldAttempt(Result result)
+    /// @param end How the attempt ends once released: returns or throws.
+    explicit HeldAttempt(std::function<Result()> end)
         : m_connector(std::async(std::launch::async,
-                                 [this, result]
+                                 [this, end = std::move(end)]
                                  {
-                                     return gate.Run(Options(),
-                                                     [this, &result]
+                                     return gate.Run(kPatience,
+                                                     [this, &end]
                                                      {
                                                          m_started.set_value();
                                                          m_release.get_future().wait();
-                                                         return result;
+                                                         return end();
                                                      });
                                  }))
     {
         m_started.get_future().wait();
     }
+    ~HeldAttempt()
+    {
+        Release();
+    }
+    HeldAttempt(const HeldAttempt&) = delete;
+    HeldAttempt& operator=(const HeldAttempt&) = delete;
+    HeldAttempt(HeldAttempt&&) = delete;
+    HeldAttempt& operator=(HeldAttempt&&) = delete;
 
     /// Let the attempt end. @return What the connecting caller got.
     Result Finish()
     {
-        m_release.set_value();
+        Release();
         return m_connector.get();
     }
 
-    /// Start a caller, and return once it is waiting for the attempt.
-    std::future<Result> AddWaiter(std::chrono::milliseconds connect_timeout = kPatience)
+    /// Start a caller, and return once it is waiting for the attempt. Kept
+    /// here too, so that a test which fails early does not block on the
+    /// future before the attempt is released.
+    std::shared_future<Result> AddWaiter(std::chrono::milliseconds max_wait = kPatience)
     {
         const std::size_t before = gate.WaitersForTesting();
-        auto waiter = std::async(std::launch::async,
-                                 [this, connect_timeout]
-                                 {
-                                     return gate.Run(Options(connect_timeout),
-                                                     [this]
-                                                     {
-                                                         extra_attempts.fetch_add(1);
-                                                         return Result{};
-                                                     });
-                                 });
+        m_waiters.push_back(std::async(std::launch::async,
+                                       [this, max_wait]
+                                       {
+                                           return gate.Run(max_wait,
+                                                           [this]
+                                                           {
+                                                               extra_attempts.fetch_add(1);
+                                                               return Result{};
+                                                           });
+                                       })
+                                .share());
         while (gate.WaitersForTesting() == before)
         {
             std::this_thread::yield();
         }
-        return waiter;
+        return m_waiters.back();
     }
 
     mtt::ConnectGate gate;
     std::atomic<int> extra_attempts{0};
 
 private:
+    void Release()
+    {
+        if (!std::exchange(m_released, true))
+        {
+            m_release.set_value();
+        }
+    }
+
+    bool m_released = false;
     std::promise<void> m_started;
     std::promise<void> m_release;
+    std::vector<std::shared_future<Result>> m_waiters;
     std::future<Result> m_connector;
 };
+
+Result Connected()
+{
+    return {};
+}
 
 }  // namespace
 
 TEST(ConnectGateTest, OneCaller_GetsItsAttemptsResult)
 {
     mtt::ConnectGate gate;
-    EXPECT_EQ(Message(gate.Run(Options(), [] { return Refused(); })), "connection refused");
-    EXPECT_EQ(Message(gate.Run(Options(), [] { return Result{}; })), "connected")
+    EXPECT_EQ(Message(gate.Run(kPatience, [] { return Refused(); })), "connection refused");
+    EXPECT_EQ(Message(gate.Run(kPatience, [] { return Result{}; })), "connected")
         << "a failed attempt must not block the next one";
 }
 
 TEST(ConnectGateTest, Waiters_ShareASuccessfulAttempt)
 {
-    HeldAttempt held{Result{}};
-    std::vector<std::future<Result>> waiters;
+    HeldAttempt held{Connected};
+    std::vector<std::shared_future<Result>> waiters;
     for (std::size_t i = 0; i < kWaiters; ++i)
     {
         waiters.push_back(held.AddWaiter());
@@ -136,8 +156,8 @@ TEST(ConnectGateTest, Waiters_ShareASuccessfulAttempt)
 
 TEST(ConnectGateTest, Waiters_ShareAFailedAttempt_AndNoneStartsAnother)
 {
-    HeldAttempt held{Refused()};
-    std::vector<std::future<Result>> waiters;
+    HeldAttempt held{Refused};
+    std::vector<std::shared_future<Result>> waiters;
     for (std::size_t i = 0; i < kWaiters; ++i)
     {
         waiters.push_back(held.AddWaiter());
@@ -152,7 +172,7 @@ TEST(ConnectGateTest, Waiters_ShareAFailedAttempt_AndNoneStartsAnother)
 
 TEST(ConnectGateTest, Waiter_LeavesAtItsOwnDeadline)
 {
-    HeldAttempt held{Result{}};
+    HeldAttempt held{Connected};
     auto impatient = held.AddWaiter(std::chrono::milliseconds{10});
     auto patient = held.AddWaiter();
 
@@ -167,7 +187,7 @@ TEST(ConnectGateTest, Waiter_LeavesAtItsOwnDeadline)
 
 TEST(ConnectGateTest, Waiter_UnboundedTimeout_Waits)
 {
-    HeldAttempt held{Result{}};
+    HeldAttempt held{Connected};
     auto waiter = held.AddWaiter(std::chrono::milliseconds::max());
     EXPECT_EQ(Message(held.Finish()), "connected");
     EXPECT_EQ(Message(waiter.get()), "connected");
@@ -175,13 +195,13 @@ TEST(ConnectGateTest, Waiter_UnboundedTimeout_Waits)
 
 TEST(ConnectGateTest, Close_WakesWaitersAndRefusesLaterCallers)
 {
-    HeldAttempt held{Result{}};
+    HeldAttempt held{Connected};
     auto waiter = held.AddWaiter();
     held.gate.Close();
     EXPECT_EQ(Message(waiter.get()), "transport is closed");  // the attempt is still held
 
     bool ran = false;
-    const Result late = held.gate.Run(Options(),
+    const Result late = held.gate.Run(kPatience,
                                       [&ran]
                                       {
                                           ran = true;
@@ -198,46 +218,42 @@ TEST(ConnectGateTest, ConnectFromInsideTheAttempt_IsRefusedAtOnce)
 {
     mtt::ConnectGate gate;
     std::string inner;
-    const Result outer =
-        gate.Run(Options(std::chrono::milliseconds::max()),
-                 [&]
-                 {
-                     inner = Message(gate.Run(Options(std::chrono::milliseconds::max()),
-                                              [] { return Result{}; }));
-                     return Result{};
-                 });
+    const Result outer = gate.Run(
+        std::chrono::milliseconds::max(),
+        [&]
+        {
+            inner = Message(gate.Run(std::chrono::milliseconds::max(), [] { return Result{}; }));
+            return Result{};
+        });
     EXPECT_EQ(inner, "already connecting");
     EXPECT_EQ(Message(outer), "connected");
 }
 
 TEST(ConnectGateTest, AttemptThatThrows_ReleasesWaitersAndTheGate)
 {
-    mtt::ConnectGate gate;
-    std::promise<void> release;
-    std::promise<void> started;
-    auto connector = std::async(std::launch::async,
-                                [&]
-                                {
-                                    return gate.Run(Options(),
-                                                    [&]() -> Result
-                                                    {
-                                                        started.set_value();
-                                                        release.get_future().wait();
-                                                        throw std::runtime_error{"no memory"};
-                                                    });
-                                });
-    started.get_future().wait();
-    auto waiter = std::async(std::launch::async,
-                             [&] { return gate.Run(Options(), [] { return Result{}; }); });
-    while (gate.WaitersForTesting() == 0)
-    {
-        std::this_thread::yield();
-    }
-    release.set_value();
-
-    EXPECT_THROW((void)connector.get(), std::runtime_error);
+    HeldAttempt held{[]() -> Result { throw std::runtime_error{"no memory"}; }};
+    const auto waiter = held.AddWaiter();
+    EXPECT_THROW((void)held.Finish(), std::runtime_error);
     EXPECT_EQ(Message(waiter.get()), "connect failed");
-    EXPECT_EQ(Message(gate.Run(Options(), [] { return Result{}; })), "connected");
+    EXPECT_EQ(Message(held.gate.Run(kPatience, Connected)), "connected");
+}
+
+TEST(ConnectGateTest, AttemptThatThrowsANonStandardException_ReleasesTheGateToo)
+{
+    mtt::ConnectGate gate;
+    // NOLINTNEXTLINE(hicpp-exception-baseclass)
+    EXPECT_THROW((void)gate.Run(kPatience, []() -> Result { throw 1; }), int);
+    EXPECT_EQ(Message(gate.Run(kPatience, Connected)), "connected");
+}
+
+TEST(SumTimeoutsTest, SaturatesAndIgnoresNegatives)
+{
+    using std::chrono::milliseconds;
+    EXPECT_EQ(mtt::SumTimeouts({milliseconds{1}, milliseconds{2}, milliseconds{3}}),
+              milliseconds{6});
+    EXPECT_EQ(mtt::SumTimeouts({milliseconds::max(), milliseconds{1}, milliseconds::max()}),
+              milliseconds::max());
+    EXPECT_EQ(mtt::SumTimeouts({milliseconds::min(), milliseconds{2}}), milliseconds{2});
 }
 
 namespace
@@ -263,7 +279,7 @@ void HammerGate(mtt::ConnectGate& gate, HammerCounts& counts)
     };
     for (int i = 0; i < kRounds; ++i)
     {
-        const Result r = gate.Run(Options(), attempt);
+        const Result r = gate.Run(kPatience, attempt);
         counts.unexpected.fetch_add(Message(r) == "connection refused" ? 0 : 1);
     }
 }

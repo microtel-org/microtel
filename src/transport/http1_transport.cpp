@@ -9,6 +9,7 @@
 
 #include "common/deadline.hpp"
 #include "common/internal_log.hpp"
+#include "common/scope_exit.hpp"
 #include "transport/nosignal_io.hpp"
 
 #include <openssl/err.h>
@@ -183,7 +184,7 @@ private:
 // Construction / destruction
 // ---------------------------------------------------------------------------
 
-Http1Transport::Http1Transport(std::unique_ptr<internal::IReactor> reactor) noexcept
+Http1Transport::Http1Transport(std::unique_ptr<internal::IReactor> reactor)
     : m_reactor(std::move(reactor))
 {
 }
@@ -308,7 +309,14 @@ void Http1Transport::CloseConnection() noexcept
 microtel::Expected<void, microtel::Error> Http1Transport::Connect(
     const internal::ConnectOptions& opts)
 {
-    return m_connect_gate.Run(opts, [this, &opts] { return ConnectOnce(opts); });
+    return m_connect_gate.Run(ConnectBudget(opts), [this, &opts] { return ConnectOnce(opts); });
+}
+
+// static
+std::chrono::milliseconds Http1Transport::ConnectBudget(
+    const internal::ConnectOptions& opts) noexcept
+{
+    return SumTimeouts({opts.connect_timeout, opts.tls_handshake_timeout});
 }
 
 microtel::Expected<void, microtel::Error> Http1Transport::ConnectOnce(
@@ -319,17 +327,21 @@ microtel::Expected<void, microtel::Error> Http1Transport::ConnectOnce(
     {
         return UnclaimedConnectResult(prior);
     }
+    // For every way out but success, an exception included.
+    common::ScopeExit rollback{[this, prior]() noexcept
+                               {
+                                   CloseConnection();
+                                   m_state.store(prior, std::memory_order_release);
+                               }};
 
     auto endpoint = ParseEndpoint(opts.endpoint, opts.insecure);
     if (!endpoint)
     {
-        m_state.store(prior, std::memory_order_release);
         return microtel::Unexpected<microtel::Error>{endpoint.error()};
     }
     auto conn = OpenConnection(opts, *endpoint);
     if (!conn)
     {
-        m_state.store(prior, std::memory_order_release);
         return microtel::Unexpected<microtel::Error>{conn.error()};
     }
 
@@ -341,12 +353,11 @@ microtel::Expected<void, microtel::Error> Http1Transport::ConnectOnce(
     m_conn = std::move(*conn);
     if (!RegisterConnection())
     {
-        CloseConnection();
-        m_state.store(prior, std::memory_order_release);
         return microtel::Unexpected<microtel::Error>{
             {.kind = microtel::Error::Kind::InternalFailure, .message = "reactor register failed"}};
     }
 
+    rollback.Release();
     m_state.store(microtel::ConnectionState::Connected, std::memory_order_release);
     return {};
 }

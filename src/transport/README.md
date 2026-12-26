@@ -63,6 +63,7 @@ tracks A, B, C and E could unblock).
   `epoll_reactor_test.cpp` against a real epoll instance,
   `nosignal_io_test.cpp`, `connect_error_test.cpp`,
   `connect_gate_test.cpp` (sharing one connect attempt),
+  `connect_alloc_failure_test.cpp` (a `Connect` whose allocations fail),
   `connection_setup_test.cpp` (the setup error paths),
   `event_log_limiter_test.cpp`, and
   `http1_response_parser_test.cpp` (every case fed whole and one byte at a
@@ -70,6 +71,8 @@ tracks A, B, C and E could unblock).
 - [`tests/integration/transport/`](../../tests/integration/transport/) runs
   against a small in-process nghttp2 server over loopback:
   - `http2_connect_test.cpp`: connect, refused, drop, reconnect, HTTP/1.1 peer.
+  - `concurrent_connect_test.cpp`: several callers of one `Connect` (ICP 0057),
+    and one cut short by an exception or by `Close`.
   - `http2_send_test.cpp`: request/response, concurrent `Send`, peer
     TCP reset, the frame-level peer behaviour from
     `docs/sequences/goaway-handling.md` and

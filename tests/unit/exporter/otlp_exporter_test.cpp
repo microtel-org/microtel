@@ -1655,7 +1655,7 @@ TEST(OtlpExporterTest, Shutdown_LastLateWorkerClosesTheSharedTransport)
         }
         EXPECT_EQ(shutdown.get(), mt::Status::TimedOut);
         EXPECT_EQ(idle.Shutdown(kFlushTimeout), mt::Status::Completed);
-        EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::TimedOut);
+        EXPECT_EQ(close.Close(std::chrono::milliseconds::zero()), mt::Status::TimedOut);
         EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::AlreadyShutDown);
         EXPECT_EQ(transport.close_call_count, 0);
         codec.Release();
@@ -1676,7 +1676,8 @@ TEST(OtlpExporterTest, Shutdown_WorkersFinished_PropagatesTransportCloseStatus)
     EXPECT_EQ(exporter.Shutdown(kFlushTimeout), mt::Status::Completed);
     EXPECT_EQ(transport.close_call_count, 0);
     EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::Failed);
-    EXPECT_EQ(transport.last_close_timeout, kFlushTimeout);
+    EXPECT_GT(transport.last_close_timeout, std::chrono::milliseconds::zero());
+    EXPECT_LE(transport.last_close_timeout, kFlushTimeout);
     EXPECT_EQ(close.Close(kFlushTimeout), mt::Status::AlreadyShutDown);
     EXPECT_EQ(transport.close_call_count, 1);
 }
