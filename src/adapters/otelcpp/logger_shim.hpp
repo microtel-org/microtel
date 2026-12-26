@@ -14,10 +14,12 @@
 #include <utility>
 
 #include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <opentelemetry/logs/logger.h>
 #include <opentelemetry/logs/logger_provider.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/unique_ptr.h>
+#include <opentelemetry/trace/context.h>
 
 /// @file
 /// `LoggerShim` / `LoggerProviderShim` — implement otel-cpp's `logs::Logger`
@@ -57,11 +59,26 @@ public:
         return m_name;
     }
 
+    /// @brief A new record, stamped with the active span's ids if there is one.
+    ///
+    /// The reference SDK's `Logger::CreateLogRecord` does the same. It has to
+    /// happen here, not in microtel's logger: a `trace::Scope` installs into
+    /// otel-cpp's own `RuntimeContext`, which microtel never reads. A later
+    /// `SetTraceId` / `SetSpanId` on the record still wins.
     [[nodiscard]] opentelemetry::nostd::unique_ptr<opentelemetry::logs::LogRecord>
     CreateLogRecord() noexcept override
     {
-        return opentelemetry::nostd::unique_ptr<opentelemetry::logs::LogRecord>{
-            std::make_unique<LogRecordShim>(m_options)};
+        auto record = std::make_unique<LogRecordShim>(m_options);
+        const auto active =
+            opentelemetry::trace::GetSpan(opentelemetry::context::RuntimeContext::GetCurrent());
+        if (active != nullptr && active->GetContext().IsValid())
+        {
+            const auto context = active->GetContext();
+            record->SetTraceId(context.trace_id());
+            record->SetSpanId(context.span_id());
+            record->SetTraceFlags(context.trace_flags());
+        }
+        return opentelemetry::nostd::unique_ptr<opentelemetry::logs::LogRecord>{std::move(record)};
     }
 
     void EmitLogRecord(opentelemetry::nostd::unique_ptr<opentelemetry::logs::LogRecord>&&

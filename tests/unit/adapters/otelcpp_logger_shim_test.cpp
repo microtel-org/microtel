@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -21,6 +22,9 @@
 #include <variant>
 
 #include <opentelemetry/logs/provider.h>
+#include <opentelemetry/trace/default_span.h>
+#include <opentelemetry/trace/scope.h>
+#include <opentelemetry/trace/span_context.h>
 
 namespace
 {
@@ -28,6 +32,20 @@ namespace
 using microtel::adapters::otelcpp::LoggerProviderShim;
 using microtel::adapters::otelcpp::LoggerShim;
 namespace otel_logs = opentelemetry::logs;
+namespace otel_trace = opentelemetry::trace;
+
+/// An otel-cpp span context with every id byte set to @p id_byte.
+otel_trace::SpanContext MakeContext(std::uint8_t id_byte)
+{
+    std::array<std::uint8_t, otel_trace::TraceId::kSize> trace_id{};
+    std::array<std::uint8_t, otel_trace::SpanId::kSize> span_id{};
+    trace_id.fill(id_byte);
+    span_id.fill(id_byte);
+    return {otel_trace::TraceId{trace_id},
+            otel_trace::SpanId{span_id},
+            otel_trace::TraceFlags{otel_trace::TraceFlags::kIsSampled},
+            false};
+}
 
 TEST(OtelCppLoggerShim, GetNameReturnsTheResolvedScopeName)
 {
@@ -81,6 +99,53 @@ TEST(OtelCppLoggerShim, CreatedRecordsInheritTheLoggerOptions)
     ASSERT_EQ(fake->emitted.size(), 1U);
     ASSERT_EQ(fake->emitted[0].attributes.size(), 1U);
     EXPECT_EQ(fake->emitted[0].attributes[0].key, "host");
+}
+
+// ── Trace correlation ─────────────────────────────────────────────────────────
+
+TEST(OtelCppLoggerShim, RecordCreatedInsideAScopeCarriesTheActiveSpan)
+{
+    auto fake = std::make_shared<microtel::testing::FakeLogger>();
+    LoggerShim shim{"my.scope", fake};
+    const otel_trace::Scope scope{opentelemetry::nostd::shared_ptr<otel_trace::Span>{
+        std::make_shared<otel_trace::DefaultSpan>(MakeContext(0xab))}};
+
+    shim.EmitLogRecord(shim.CreateLogRecord());
+
+    ASSERT_EQ(fake->emitted.size(), 1U);
+    EXPECT_EQ(fake->emitted[0].trace_id.ToHex(), "abababababababababababababababab");
+    EXPECT_EQ(fake->emitted[0].span_id.ToHex(), "abababababababab");
+    EXPECT_TRUE(fake->emitted[0].trace_flags.IsSampled());
+}
+
+TEST(OtelCppLoggerShim, ExplicitIdsOverrideTheActiveSpan)
+{
+    auto fake = std::make_shared<microtel::testing::FakeLogger>();
+    LoggerShim shim{"my.scope", fake};
+    const otel_trace::Scope scope{opentelemetry::nostd::shared_ptr<otel_trace::Span>{
+        std::make_shared<otel_trace::DefaultSpan>(MakeContext(0xab))}};
+    const auto explicit_context = MakeContext(0xcd);
+
+    auto record = shim.CreateLogRecord();
+    record->SetTraceId(explicit_context.trace_id());
+    record->SetSpanId(explicit_context.span_id());
+    shim.EmitLogRecord(std::move(record));
+
+    ASSERT_EQ(fake->emitted.size(), 1U);
+    EXPECT_EQ(fake->emitted[0].trace_id.ToHex(), "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd");
+    EXPECT_EQ(fake->emitted[0].span_id.ToHex(), "cdcdcdcdcdcdcdcd");
+}
+
+TEST(OtelCppLoggerShim, RecordCreatedOutsideAnyScopeHasNoTraceContext)
+{
+    auto fake = std::make_shared<microtel::testing::FakeLogger>();
+    LoggerShim shim{"my.scope", fake};
+
+    shim.EmitLogRecord(shim.CreateLogRecord());
+
+    ASSERT_EQ(fake->emitted.size(), 1U);
+    EXPECT_FALSE(fake->emitted[0].trace_id.IsValid());
+    EXPECT_FALSE(fake->emitted[0].span_id.IsValid());
 }
 
 // ── LoggerProviderShim ────────────────────────────────────────────────────────

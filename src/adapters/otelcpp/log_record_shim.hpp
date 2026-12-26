@@ -11,7 +11,9 @@
 #include "adapters/otelcpp/shim_options.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -29,7 +31,8 @@
 ///
 /// **Severity** is a plain numeric cast: otel-cpp's `Severity` and
 /// `microtel::SeverityNumber` share the same 0–24 numbering (OTLP
-/// `SeverityNumber`), pinned by a `static_assert` below.
+/// `SeverityNumber`), pinned by a `static_assert` below. The severity text is set
+/// too, from otel-cpp's own table, because the reference OTLP exporter sends it.
 ///
 /// **`SetEventId(id, name)`** has no full microtel counterpart —
 /// `microtel::LogRecord` carries `event_name` but no integer id. Applying
@@ -72,6 +75,12 @@ public:
     {
         m_record.severity_number =
             static_cast<microtel::SeverityNumber>(static_cast<std::uint8_t>(severity));
+        const auto index = static_cast<std::size_t>(severity);
+        if (index < std::size(opentelemetry::logs::SeverityNumToText))
+        {
+            const auto text = opentelemetry::logs::SeverityNumToText[index];
+            m_record.severity_text.assign(text.data(), text.size());
+        }
     }
 
     void SetBody(const opentelemetry::common::AttributeValue& message) noexcept override

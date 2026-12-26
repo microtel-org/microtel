@@ -65,6 +65,24 @@ TEST(OtelCppLogRecordShim, SeverityNumericValuesAreIdentical)
     EXPECT_EQ(warn_shim.ReleaseRecord().severity_number, microtel::SeverityNumber::Warn);
 }
 
+TEST(OtelCppLogRecordShim, SetSeverityAlsoSetsTheTextTheReferenceExporterSends)
+{
+    LogRecordShim info_shim;
+    info_shim.SetSeverity(otel_logs::Severity::kInfo);
+    EXPECT_EQ(info_shim.ReleaseRecord().severity_text, "INFO");
+
+    LogRecordShim fatal_shim;
+    fatal_shim.SetSeverity(otel_logs::Severity::kFatal4);
+    EXPECT_EQ(fatal_shim.ReleaseRecord().severity_text, "FATAL4");
+}
+
+TEST(OtelCppLogRecordShim, SeverityOutsideTheEnumGetsNoText)
+{
+    LogRecordShim shim;
+    shim.SetSeverity(static_cast<otel_logs::Severity>(200));
+    EXPECT_EQ(shim.ReleaseRecord().severity_text, "");
+}
+
 TEST(OtelCppLogRecordShim, SetBodyConvertsViaAttributeConversion)
 {
     LogRecordShim shim;
