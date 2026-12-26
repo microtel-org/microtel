@@ -795,4 +795,148 @@ TEST(BatchLogRecordProcessorTest, EnqueueAfterShutdownRefusesAndReleasesTheResou
     EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 0U);
 }
 
+// ---------------------------------------------------------------------------
+// DropOldest eviction
+// ---------------------------------------------------------------------------
+
+// The evicted record may hold the last reference to its Resource, so its
+// destruction can be any amount of work: not work every other caller should
+// wait for behind m_mu. The Resource's deleter has another thread take m_mu.
+TEST(BatchLogRecordProcessorTest, DropOldestDestroysTheEvictedRecordOffTheLock)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 1;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    mtfk::FakeLogExporter exp;
+    auto blp = MakeBlp(exp, opts);
+    std::future<void> locker;
+    bool destroyed = false;
+    bool lock_was_free = false;
+    const auto probe = [&](const mt::Resource* resource)
+    {
+        destroyed = true;
+        locker = std::async(std::launch::async, [&] { blp->SetOptions(opts); });
+        lock_was_free = locker.wait_for(kTimeout) == std::future_status::ready;
+        const std::unique_ptr<const mt::Resource> owned{resource};
+    };
+    ResourcePtr last{std::make_unique<const mt::Resource>().release(), probe};
+    ASSERT_TRUE(blp->Enqueue(mt::LogRecord{}, Scope("s"), std::move(last)));
+    EXPECT_FALSE(destroyed);
+
+    Emit(*blp);
+
+    EXPECT_TRUE(destroyed);
+    EXPECT_TRUE(lock_was_free) << "the evicted record was destroyed under m_mu";
+    (void)blp->Shutdown(kShort);
+}
+
+// SetOptions can lower max_queue_size below what is queued: the next record
+// evicts down to the new bound, one count per record evicted.
+TEST(BatchLogRecordProcessorTest, DropOldestEvictsDownToALoweredQueueSize)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 5;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    mtfk::FakeLogExporter exp;
+    mtfk::FakeDiagnosticsSink sink;
+    auto blp = MakeBlp(exp, opts, &sink);
+    const ResourcePtr leaf = MakeResource("leaf");
+    for (int i = 0; i < 5; ++i)
+    {
+        ASSERT_TRUE(blp->Enqueue(MakeLog(std::to_string(i)), Scope("s"), leaf));
+    }
+
+    opts.max_queue_size = 2;
+    blp->SetOptions(opts);
+    EXPECT_TRUE(blp->Enqueue(MakeLog("5"), Scope("s"), leaf));
+
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 4U);
+    EXPECT_EQ(leaf.use_count(), 1 + 2);
+    ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{1});
+    EXPECT_EQ(Bodies(exp.exported[0]), (std::vector<std::string>{"4", "5"}));
+    (void)blp->Shutdown(kShort);
+}
+
+// A queue that may hold nothing has nothing to evict: the incoming record is
+// the one lost, and counted once.
+TEST(BatchLogRecordProcessorTest, DropOldestWithNoRoomAtAllRefusesTheIncomingRecord)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 0;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    mtfk::FakeLogExporter exp;
+    mtfk::FakeDiagnosticsSink sink;
+    auto blp = MakeBlp(exp, opts, &sink);
+
+    EXPECT_FALSE(blp->Enqueue(mt::LogRecord{}, Scope("s"), nullptr));
+
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 1U);
+    EXPECT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+    EXPECT_TRUE(exp.exported.empty());
+    (void)blp->Shutdown(kShort);
+}
+
+// The TSAN target for leaf logs: SDK emitters evict leaf records, and the
+// other way round, while the queue is retuned and flushed. DiagnosticsCounters
+// is atomic, where FakeDiagnosticsSink is not.
+TEST(BatchLogRecordProcessorTest, ConcurrentSdkAndLeafEmittersAccountForEveryRecord)
+{
+    constexpr int kEmitters = 3;
+    constexpr int kPerThread = 2000;
+    constexpr std::uint32_t kSmallQueue = 8;
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 2 * kSmallQueue;
+    opts.max_export_batch_size = kSmallQueue;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    mtfk::FakeLogExporter exp;
+    mts::DiagnosticsCounters counters;
+    const ResourcePtr own = MakeResource("gateway");
+    std::vector<std::weak_ptr<const mt::Resource>> leaves(kEmitters);
+    mts::BatchLogRecordProcessor blp{&exp, own, opts, &counters};
+
+    std::atomic<bool> stop{false};
+    std::thread tuner{[&blp, &stop, opts]() mutable
+                      {
+                          while (!stop.load())
+                          {
+                              opts.max_queue_size = 3 * kSmallQueue - opts.max_queue_size;
+                              blp.SetOptions(opts);
+                              (void)blp.ForceFlush(kTimeout);
+                          }
+                      }};
+    std::vector<std::thread> emitters;
+    for (std::size_t t = 0; t < kEmitters; ++t)
+    {
+        emitters.emplace_back([&blp] { EmitN(blp, kPerThread); });
+        emitters.emplace_back(
+            [&blp, &leaf_ref = leaves[t], t]
+            {
+                // The only reference outside the queue goes with this thread.
+                const ResourcePtr leaf = MakeResource(std::to_string(t));
+                leaf_ref = leaf;
+                for (int i = 0; i < kPerThread; ++i)
+                {
+                    blp.OnEmit(mt::LogRecord{}, Scope("logger"), leaf);
+                }
+            });
+    }
+    for (auto& emitter : emitters)
+    {
+        emitter.join();
+    }
+    stop.store(true);
+    tuner.join();
+    ASSERT_EQ(blp.Shutdown(kWakeTimeout), mt::Status::Completed);
+
+    const std::uint64_t dropped =
+        counters.Snapshot().drop_counters.at(static_cast<std::size_t>(mt::DropReason::QueueFull));
+    EXPECT_EQ(TotalRecords(exp) + dropped, std::uint64_t{2 * kEmitters * kPerThread});
+    exp.exported.clear();
+    for (const auto& leaf : leaves)
+    {
+        EXPECT_TRUE(leaf.expired());
+    }
+}
+
 }  // namespace

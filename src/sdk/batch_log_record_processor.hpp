@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace microtel::sdk
@@ -104,9 +105,13 @@ public:
 private:
     /// @brief Whether a record may be queued now: not after `Shutdown`, and
     ///        on a full queue only under `DropOldest`, which evicts the oldest
-    ///        to make room. Counts the drop either way. Called with `m_mu`
+    ///        to make room. Counts every record dropped. Called with `m_mu`
     ///        held.
-    [[nodiscard]] bool AdmitLocked() noexcept;
+    /// @param evicted takes the last record evicted, for the caller to destroy
+    ///        off the lock. When a lowered `max_queue_size` evicts several,
+    ///        the earlier ones are destroyed under it: keeping them all would
+    ///        need an allocation, for a case only `SetOptions` can cause.
+    [[nodiscard]] bool AdmitLocked(std::optional<QueuedLog>& evicted) noexcept;
     /// @brief Group a drained batch by Resource and scope and hand each group
     ///        to the exporter. Worker thread, no lock held (`BatchProcessorBase`).
     void ExportBatch(std::vector<QueuedLog> batch) noexcept;

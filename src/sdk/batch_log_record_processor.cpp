@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -108,10 +109,13 @@ bool BatchLogRecordProcessor::Enqueue(LogRecord&& record,
     // is then destroyed here, off the lock too.
     QueuedLog item{.record = std::move(record), .scope = scope, .resource = std::move(resource)};
 
+    // Declared before the lock is taken, so destroyed after it is released:
+    // it may hold the last reference to a leaf's Resource.
+    std::optional<QueuedLog> evicted;
     bool wake = false;
     {
         const std::scoped_lock lock{m_mu};
-        if (!AdmitLocked())
+        if (!AdmitLocked(evicted))
         {
             return false;
         }
@@ -125,22 +129,24 @@ bool BatchLogRecordProcessor::Enqueue(LogRecord&& record,
     return true;
 }
 
-bool BatchLogRecordProcessor::AdmitLocked() noexcept
+bool BatchLogRecordProcessor::AdmitLocked(std::optional<QueuedLog>& evicted) noexcept
 {
     if (m_shutdown)
     {
         RecordDropped(DropReason::PostShutdown);
         return false;
     }
-    if (m_queue.Size() >= m_opts.max_queue_size)
+    // Usually one turn: the queue is one record too long. It is more only
+    // after SetOptions lowered max_queue_size.
+    while (m_queue.Size() >= m_opts.max_queue_size)
     {
-        // One record is lost either way; the policy chooses which one, not
-        // how many, so the counter moves once before the branch.
+        // One record is lost per turn; the policy chooses which one.
         RecordDropped(DropReason::QueueFull);
-        if (m_opts.drop_policy != DropPolicy::DropOldest)
+        if (m_opts.drop_policy != DropPolicy::DropOldest || m_queue.Empty())
         {
-            return false;  // DropNewest: discard incoming record
+            return false;  // DropNewest, or nothing left to evict: the incoming record goes
         }
+        evicted = std::move(m_queue.Front());
         m_queue.PopFront();
     }
     return true;
