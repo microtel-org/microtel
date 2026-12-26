@@ -139,7 +139,9 @@ Decision 3; design:
 - **Metrics have the counter, up-down counter and gauge** ([below](#metrics)),
   and with `MICROTEL_LEAF_METRIC_HISTOGRAM=1` the histogram
   ([below](#histograms)). `microtel_leaf_metrics_attach` refuses an instrument
-  of a kind compiled out. Logs have no functions yet; they arrive with #569.
+  of a kind compiled out.
+- **Logs** ([below](#logs)) need `MICROTEL_LEAF_LOGS=1`; tying a record to a
+  span needs traces too.
 
 ## Metrics
 
@@ -191,7 +193,8 @@ microtel_leaf_metrics_encode_to(&leaf, write, ctx, &written);
   (`MICROTEL_LEAF_ERR_ARG`). Other argument errors return
   `MICROTEL_LEAF_ERR_ARG` uncounted, as for spans.
 - **Each signal's encode resets its own counters:** a metrics encode
-  `dropped_measurements`, a trace encode the other three. A failed encode
+  `dropped_measurements`, a trace encode the three trace counters, a logs
+  encode `dropped_logs` and `truncated_bodies`. A failed encode
   resets nothing; `MICROTEL_LEAF_ERR_BUFFER_SMALL` consumes nothing.
 - **On the wire** a metrics payload carries `microtel.leaf.proto = 2`,
   `microtel.leaf.signal = 1`, `microtel.leaf.seq` (successful metrics encodes
@@ -257,6 +260,66 @@ microtel_leaf_histogram_record(&leaf, 0, elapsed_us, &room, 1);
   no profile links one
   ([footprint](../docs/bench-results/leaf-footprint.md)).
 
+## Logs
+
+**Experimental, off by default:** build with `MICROTEL_LEAF_LOGS=1`. Records go
+into a buffer you attach once, after init, and an encode sends and removes all
+of them:
+
+```c
+static uint8_t g_logs[512];
+
+microtel_leaf_logs_config_t lc = {0};
+lc.struct_size = sizeof(lc);
+lc.min_severity = MICROTEL_LEAF_SEVERITY_INFO;
+microtel_leaf_logs_attach(&leaf, &lc, g_logs, sizeof(g_logs));
+
+microtel_leaf_kv_t bus = {"bus", 3, MICROTEL_LEAF_VALUE_INT64};
+bus.value.i = 1;
+microtel_leaf_log_emit(&leaf, MICROTEL_LEAF_SEVERITY_ERROR, "i2c timeout", 11, &bus, 1);
+
+size_t written = 0;
+if (microtel_leaf_logs_encode(&leaf, out, sizeof(out), &written) == MICROTEL_LEAF_OK && written > 0)
+{
+    send(out, written);
+}
+```
+
+- **Do not send when `*written` is 0.** With no record, and none dropped, there
+  is nothing to report: the encode succeeds, writes nothing, does not call
+  `write` and does not use a sequence number. `microtel_leaf_logs_encoded_size`
+  returns 0 then, so you can check before opening a transport frame.
+- **A record** has the leaf clock's time, a severity (0 to 24, OTel's
+  `SeverityNumber`), a string body and at most `max_attributes_per_log`
+  (default 4) distinct attribute keys; a key given twice keeps its last value.
+  Everything is copied, so stack strings are fine.
+- **`min_severity`** discards records numerically below it, which includes
+  `MICROTEL_LEAF_SEVERITY_UNSPECIFIED`. Such a call returns
+  `MICROTEL_LEAF_OK`, counts nothing and checks nothing else.
+- **Bodies** longer than `max_body_bytes` (default 128) are cut between UTF-8
+  characters and counted in `truncated_bodies`.
+- **Records tied to a span:** `microtel_leaf_log_emit_in_span` (traces and
+  logs) copies the trace and span ids of an open span, or of an ended one not
+  yet encoded, so either signal may be encoded first. Any other handle returns
+  `MICROTEL_LEAF_ERR_STATE` and stores nothing.
+- **When the buffer is full** the new record is dropped
+  (`MICROTEL_LEAF_ERR_NO_SPACE`), not an older one. That, and a record with too
+  many attributes (`MICROTEL_LEAF_ERR_LIMIT`), are counted in `dropped_logs`,
+  which the next payload reports, on its own if need be.
+- **A failed encode changes nothing:** the next one carries the same records and
+  sequence number.
+- **`write` must not call the leaf.** A record emitted from it, for instance to
+  report a link error, is erased with the rest when the encode succeeds.
+- **Sizing the log buffer.** It holds a 20-byte header and, per record, 24
+  bytes, its body, 24 bytes more if it is tied to a span, and per attribute 24
+  bytes, its key and its string value. The attach refuses a buffer without room
+  for one record with a full body: 172 bytes with the default `max_body_bytes`,
+  196 with traces compiled in. It needs no alignment.
+- **On the wire** a logs payload carries the metrics payload's keys, with
+  `microtel.leaf.signal = 2`, and `microtel.leaf.dropped_logs` and
+  `microtel.leaf.truncated_bodies` when they are not 0.
+- **The concentrator does not ingest logs payloads yet** (#570).
+
 ## Building
 
 Standalone, with only a C compiler (wire by default):
@@ -303,18 +366,21 @@ compiling all of them is always correct:
 | `leaf_arena.c`, `leaf_trace.c` | spans and their record buffer | traces |
 | `leaf_metrics.c` | the instrument and series tables | metrics |
 | `leaf_metrics_histogram.c` | histogram bounds, buckets and conversion | the histogram kind |
+| `leaf_logs.c` | the log buffer | logs |
 | `backend_<backend>.c` | the backend's shared writers | always |
 | `backend_<backend>_trace.c` | the backend's trace request | traces |
 | `backend_<backend>_metrics.c` | the backend's metrics request | metrics |
+| `backend_<backend>_logs.c` | the backend's logs request | logs |
 
-wire: `leaf/src/backend_wire.c`, `leaf/src/backend_wire_trace.c` and
-`leaf/src/backend_wire_metrics.c`, and nothing else.
+wire: `leaf/src/backend_wire.c`, `leaf/src/backend_wire_trace.c`,
+`leaf/src/backend_wire_metrics.c` and `leaf/src/backend_wire_logs.c`, and
+nothing else.
 
-upb: `leaf/src/backend_upb.c`, `leaf/src/backend_upb_trace.c` and
-`leaf/src/backend_upb_metrics.c` with
+upb: `leaf/src/backend_upb.c`, `leaf/src/backend_upb_trace.c`,
+`leaf/src/backend_upb_metrics.c` and `leaf/src/backend_upb_logs.c` with
 `-include third_party/upb/microtel_upb_rename.h`, and the sources of
-`third_party/utf8_range/`, `third_party/upb/` and the trace and metrics protos
-under `gen/` listed in their `CMakeLists.txt`, each with the same `-include`;
+`third_party/utf8_range/`, `third_party/upb/` and the trace, metrics and logs
+protos under `gen/` listed in their `CMakeLists.txt`, each with the same `-include`;
 include paths `gen`, `third_party/upb` and `third_party/utf8_range`. A
 firmware without a signal links none of its mini-tables when it links the
 generated code from an archive or with `--gc-sections`.
@@ -367,7 +433,8 @@ has the release figures: `.text`, `.rodata`, `.data` and `.bss` and the
 worst-case stack of every public entry point, for each backend on every
 target, and the metrics-only profile's (about 4.7 KB of flash and 512 bytes
 of caller RAM with `wire` on a Cortex-M0+, for three series), without and with
-the histogram kind. To measure on your own toolchain, see
+the histogram kind; the logs-only profile's (about 3.9 KB and 480 bytes); and
+every signal's together. To measure on your own toolchain, see
 [`DEVELOPMENT.md`](DEVELOPMENT.md#footprint).
 
 ## Examples
