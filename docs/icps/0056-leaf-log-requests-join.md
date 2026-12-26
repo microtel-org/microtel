@@ -20,7 +20,7 @@ Leaf logs (#570) carry their leaf's Resource, so one 512-record processor drain 
 ## Decision
 
 1. **A batch is a leaf's when its Resource is not the Provider's own object.** A leaf's record always carries a Resource of its own ([ICP 0050](0050-leaf-metrics-logs-wire-and-ingest.md) Decision 6), and the log processor puts the Provider's on every other. `LeafLogRouter` compares addresses and picks the exporter. Without a Resource to compare with, every batch is the Provider's. The router exists only when a leaf receiver is enabled.
-2. **The Provider's own logs keep `OtlpLogExporter`, unchanged**: a request per batch, sent concurrently, a queue of 256 batches, and no byte cap.
+2. **The Provider's own logs keep `OtlpLogExporter`, unchanged**: a request per batch, sent concurrently, a queue of 256 batches, and no byte cap. In the outages below it loses the same batches as before.
 3. **Leaf batches go to `OtlpLeafLogExporter`**, which joins a drain by concatenating encodings (the message has one field, `repeated ResourceLogs resource_logs = 1`, so concatenation is exact), up to `max_export_batch_size` records and, on an application transport, `max_request_bytes`. A single batch over the byte cap goes whole, with the usual rate-limited `Warn`, naming logs. Requests go one after another in queue order, so a stream's records stay in order, each with its own `export_deadline` and retries: one that fails does not drop the rest.
 4. **Its queue is budgeted in records**: 256 × `max_export_batch_size`, saturated. A batch over the whole budget, possible after `SetBatchOptions` raises the batch size, is accepted when no record is queued.
 5. **A batch that encoded to nothing is never joined**, since it would be missing from the request and counted as delivered.
@@ -46,9 +46,9 @@ With a leaf receiver and logs enabled, a Provider has one more exporter worker. 
 
 | Outage | 512 records each | 64 records each | 1 record each |
 |---|---|---|---|
-| 20 s | 2 | 9 | 100 |
+| 20 s | 2 | 10 | 100 |
 | 30 s | 3 | 18 | 100 |
-| 100 s | 11 | 96 | 100 |
+| 100 s | 12 | 90 | 100 |
 
 One request per batch would lose 2, 3 and 12 of 100 whatever their size, but takes 8 s a batch while the collector is down, or over an hour for 512 leaves, with the queue filling behind.
 
