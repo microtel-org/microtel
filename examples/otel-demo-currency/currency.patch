@@ -6,16 +6,22 @@ Applies to https://github.com/open-telemetry/opentelemetry-demo, tag 3.2.0
 
     git apply currency.patch
 
-The files it changes are part of the OpenTelemetry Demo:
-Copyright The OpenTelemetry Authors
+The files it changes are part of the OpenTelemetry Demo, Copyright The
+OpenTelemetry Authors, Apache-2.0. Each says what The microtel Authors changed.
+
 SPDX-License-Identifier: Apache-2.0
-The microtel authors modified them in 2026.
 
 diff --git a/src/currency/CMakeLists.txt b/src/currency/CMakeLists.txt
-index cdb5d7d..0b549d4 100644
+index cdb5d7d..dc696ab 100644
 --- a/src/currency/CMakeLists.txt
 +++ b/src/currency/CMakeLists.txt
-@@ -6,9 +6,20 @@ project(currency)
+@@ -1,14 +1,26 @@
+ # Copyright The OpenTelemetry Authors
+ # SPDX-License-Identifier: Apache-2.0
++# Modified in 2026 by The microtel Authors: links microtel's opentelemetry-cpp shim.
+ 
+ cmake_minimum_required(VERSION 3.26)
+ project(currency)
  
  find_package(Protobuf CONFIG REQUIRED)
  find_package(gRPC CONFIG REQUIRED)
@@ -37,7 +43,7 @@ index cdb5d7d..0b549d4 100644
  set(GENERATED_PROTOBUF_PATH "${CMAKE_BINARY_DIR}/generated/proto")
  
  add_subdirectory(genproto)
-@@ -19,11 +30,7 @@ add_executable(currency src/server.cpp)
+@@ -19,11 +31,7 @@ add_executable(currency src/server.cpp)
  add_dependencies(currency demo-proto)
  target_link_libraries(
      currency demo-proto protobuf::libprotobuf gRPC::grpc++ Threads::Threads
@@ -52,10 +58,17 @@ index cdb5d7d..0b549d4 100644
  
  install(TARGETS currency DESTINATION bin)
 diff --git a/src/currency/Dockerfile b/src/currency/Dockerfile
-index 1bf89b0..deb8335 100644
+index 1bf89b0..df496d6 100644
 --- a/src/currency/Dockerfile
 +++ b/src/currency/Dockerfile
-@@ -19,19 +19,7 @@ FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549
+@@ -1,5 +1,6 @@
+ # Copyright The OpenTelemetry Authors
+ # SPDX-License-Identifier: Apache-2.0
++# Modified in 2026 by The microtel Authors: builds with microtel instead of opentelemetry-cpp.
+ # Copyright 2023 The OpenTelemetry Authors
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+@@ -19,19 +20,7 @@ FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549
  FROM base AS builder
  
  RUN apk add --no-cache git cmake make g++ linux-headers \
@@ -76,7 +89,7 @@ index 1bf89b0..deb8335 100644
  
  WORKDIR /currency
  
-@@ -44,15 +32,16 @@ COPY ./src/currency/CMakeLists.txt CMakeLists.txt
+@@ -44,15 +33,16 @@ COPY ./src/currency/CMakeLists.txt CMakeLists.txt
  
  COPY ./pb/demo.proto proto/demo.proto
  
@@ -97,11 +110,13 @@ index 1bf89b0..deb8335 100644
  
  ARG CURRENCY_PORT=7001
 diff --git a/src/currency/src/logger_common.h b/src/currency/src/logger_common.h
-index 2755107..2017859 100644
+index 2755107..71040c2 100644
 --- a/src/currency/src/logger_common.h
 +++ b/src/currency/src/logger_common.h
-@@ -2,36 +2,16 @@
+@@ -1,37 +1,18 @@
+ // Copyright The OpenTelemetry Authors
  // SPDX-License-Identifier: Apache-2.0
++// Modified in 2026 by The microtel Authors: SDK and exporter setup moved to microtel_common.h.
  
  #include "opentelemetry/logs/provider.h"
 -#include "opentelemetry/sdk/logs/logger.h"
@@ -140,12 +155,13 @@ index 2755107..2017859 100644
    }
  }
 diff --git a/src/currency/src/meter_common.h b/src/currency/src/meter_common.h
-index af32168..d34da3e 100644
+index af32168..af7b6f8 100644
 --- a/src/currency/src/meter_common.h
 +++ b/src/currency/src/meter_common.h
-@@ -1,38 +1,15 @@
+@@ -1,38 +1,16 @@
  // Copyright The OpenTelemetry Authors
  // SPDX-License-Identifier: Apache-2.0
++// Modified in 2026 by The microtel Authors: SDK and exporter setup moved to microtel_common.h.
  
 -#include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_factory.h"
  #include "opentelemetry/metrics/provider.h"
@@ -184,12 +200,15 @@ index af32168..d34da3e 100644
      std::string counter_name = name + "_counter";
 diff --git a/src/currency/src/microtel_common.h b/src/currency/src/microtel_common.h
 new file mode 100644
-index 0000000..8d889a8
+index 0000000..d06125e
 --- /dev/null
 +++ b/src/currency/src/microtel_common.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,41 @@
 +// Copyright The OpenTelemetry Authors
++// Copyright (c) 2026 The microtel Authors.
 +// SPDX-License-Identifier: Apache-2.0
++//
++// Added by The microtel Authors. The propagator setup is from tracer_common.h.
 +
 +#pragma once
 +#include "adapters/otelcpp/global_registration.hpp"
@@ -227,10 +246,17 @@ index 0000000..8d889a8
 +}
 +} // namespace
 diff --git a/src/currency/src/server.cpp b/src/currency/src/server.cpp
-index 3ffa524..6d8d331 100644
+index 3ffa524..219b27d 100644
 --- a/src/currency/src/server.cpp
 +++ b/src/currency/src/server.cpp
-@@ -20,6 +20,7 @@
+@@ -1,5 +1,6 @@
+ // Copyright The OpenTelemetry Authors
+ // SPDX-License-Identifier: Apache-2.0
++// Modified in 2026 by The microtel Authors: starts and stops telemetry through microtel.
+ 
+ #include <chrono>
+ #include <cerrno>
+@@ -20,6 +21,7 @@
  #include "opentelemetry/logs/event_id.h"
  #include "logger_common.h"
  #include "meter_common.h"
@@ -238,7 +264,7 @@ index 3ffa524..6d8d331 100644
  #include "tracer_common.h"
  
  #include <grpcpp/grpcpp.h>
-@@ -357,35 +358,20 @@ int main(int argc, char **argv) {
+@@ -357,35 +359,21 @@ int main(int argc, char **argv) {
  
    uint16_t port = atoi(argv[1]);
  
@@ -277,7 +303,8 @@ index 3ffa524..6d8d331 100644
 -    std::cerr << "Logger provider shutdown failed\n";
 +  // One shutdown flushes and closes traces, metrics and logs.
 +  const auto telemetry_shutdown = telemetry->Shutdown(
-+      std::chrono::duration_cast<std::chrono::milliseconds>(
++      // Rounded up: a last fraction of a millisecond must not become no time.
++      std::chrono::ceil<std::chrono::milliseconds>(
 +          remainingShutdownTimeout(server_shutdown.deadline)));
 +  if (telemetry_shutdown != microtel::Status::Completed) {
 +    std::cerr << "Telemetry shutdown failed\n";
@@ -285,11 +312,13 @@ index 3ffa524..6d8d331 100644
  
    return server_shutdown.succeeded ? 0 : 1;
 diff --git a/src/currency/src/tracer_common.h b/src/currency/src/tracer_common.h
-index cfac43f..799e149 100644
+index cfac43f..d135a0e 100644
 --- a/src/currency/src/tracer_common.h
 +++ b/src/currency/src/tracer_common.h
-@@ -2,16 +2,8 @@
+@@ -1,17 +1,10 @@
+ // Copyright The OpenTelemetry Authors
  // SPDX-License-Identifier: Apache-2.0
++// Modified in 2026 by The microtel Authors: SDK and exporter setup moved to microtel_common.h.
  
  #pragma once
 -#include "opentelemetry/exporters/otlp/otlp_http_exporter_factory.h"
@@ -305,7 +334,7 @@ index cfac43f..799e149 100644
  #include "opentelemetry/trace/provider.h"
  
  #include <grpcpp/grpcpp.h>
-@@ -70,31 +62,6 @@ public:
+@@ -70,31 +63,6 @@ public:
    ServerContext *context_;
  };
  

@@ -245,7 +245,8 @@ target does not exist.
 - [`tests/unit/adapters/otelcpp_log_record_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_log_record_shim_test.cpp):
   every `LogRecord` setter, including the event-id name/id split (L4).
 - [`tests/unit/adapters/otelcpp_logger_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_logger_shim_test.cpp):
-  create/emit round trip, trace correlation from the active `trace::Scope`,
+  create/emit round trip, `Enabled` at every level, observed time, trace
+  correlation from the active `trace::Scope`,
   `logger_name`→`name` fallback, global registration (L4).
 - [`tests/unit/adapters/otelcpp_global_registration_test.cpp`](../../../tests/unit/adapters/otelcpp_global_registration_test.cpp):
   `RegisterGlobally` wires all three signals from one call;

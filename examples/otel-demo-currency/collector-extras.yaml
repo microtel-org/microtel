@@ -1,10 +1,10 @@
 # Copyright (c) 2026 The microtel Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# run-in-demo.sh copies this over the demo's otelcol-config-extras.yml, which exists
-# for customisations. It keeps only what services send over
-# OTLP: no host, Docker, database or cache receivers. The processors and the
-# exporters to Jaeger, Prometheus and OpenSearch are the demo's own.
+# run-in-demo.sh puts this in place of the demo's otelcol-config-extras.yml, which
+# exists for customisations, and restores that file afterwards. It keeps only what
+# services send over OTLP: no host, Docker, database or cache receivers. The
+# processors and the exporters to Jaeger, Prometheus and OpenSearch are the demo's.
 receivers:
   # Unused, but still validated, and /hostfs is not mounted.
   host_metrics:

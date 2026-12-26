@@ -5,10 +5,15 @@
 
     compare_demo.py <original-dir> <shim-dir>
 
-Reads what run-in-demo.sh saved. The two runs are separate orders, so this
-compares the distinct shapes of spans, series and logs, not how many there are.
-Exits 1 on a difference other than telemetry.sdk.*, the log scope's version, and
-host.name and os.description, which contain the container's id.
+Reads what run-in-demo.sh saved. First checks each run on its own: every backend
+returned something, every span has its parent in Jaeger, every log's span is
+there, and the counter adds up to the number of Convert spans. The two runs are
+separate orders, so it then compares the distinct shapes of spans, series and
+logs, not how many there are.
+
+Exits 1 if a run fails its checks, or on a difference other than
+telemetry.sdk.*, the log scope's version, and host.name and os.description,
+which contain the container's id.
 """
 
 import json
@@ -24,8 +29,8 @@ def attributes(attrs):
             if not IGNORED.fullmatch(a["key"])}
 
 
-def jaeger(path):
-    """Returns the currency spans' shapes, and span id -> (trace id, shape)."""
+def jaeger(path, problems):
+    """Returns the currency spans' shapes, and span id -> (trace id, name)."""
     spans = {}
     for entry in json.loads(path.read_text())["result"]["resourceSpans"]:
         resource = attributes(entry["resource"]["attributes"])
@@ -36,15 +41,17 @@ def jaeger(path):
     for resource, scope, span in spans.values():
         if resource["service.name"] != "currency":
             continue
+        ids[span["spanId"]] = (span["traceId"], span["name"])
         parent = spans.get(span.get("parentSpanId"))
-        assert parent is None or parent[2]["traceId"] == span["traceId"]
+        if parent is None or parent[2]["traceId"] != span["traceId"]:
+            problems.append(f"{span['name']} span {span['spanId']} has no parent in Jaeger")
+            continue
         shapes.add(json.dumps({
             "resource": resource, "scope": scope, "name": span["name"], "kind": span["kind"],
             "attributes": attributes(span["attributes"]), "status": span.get("status"),
             "events": [event["name"] for event in span["events"]],
-            "parent": f"{parent[0]['service.name']}: {parent[2]['name']}" if parent else "missing",
+            "parent": f"{parent[0]['service.name']}: {parent[2]['name']}",
         }, sort_keys=True))
-        ids[span["spanId"]] = (span["traceId"], span["name"])
     return shapes, ids
 
 
@@ -55,35 +62,47 @@ def prometheus(path):
     return shapes, sum(int(series["value"][1]) for series in result)
 
 
-def opensearch(path, spans):
+def opensearch(path, spans, problems):
     shapes = set()
     for hit in json.loads(path.read_text())["hits"]["hits"]:
         log = hit["_source"]
-        span = spans.get(log.get("spanId"))
-        assert span is None or span[0] == log["traceId"]
+        event = log.get("eventName")
+        trace_id, span_name = spans.get(log.get("spanId"), (None, None))
+        if trace_id != log.get("traceId"):
+            problems.append(f"log {event}: its trace and span ids match no span in Jaeger")
+        if "@timestamp" not in log or "observedTimestamp" not in log:
+            problems.append(f"log {event}: missing a time")
         shapes.add(json.dumps({
             "resource": {k: v for k, v in log["resource"].items() if not IGNORED.fullmatch(k)},
-            "attributes": log["attributes"], "body": log["body"], "event": log.get("eventName"),
+            "attributes": log["attributes"], "body": log["body"], "event": event,
             "severity": log.get("severity"), "scope": log["instrumentationScope"]["name"],
-            "has trace id": "traceId" in log, "span in Jaeger": span[1] if span else None,
-            "has times": "@timestamp" in log and "observedTimestamp" in log,
+            "span": span_name,
         }, sort_keys=True))
     return shapes
 
 
 def load(directory):
-    spans, ids = jaeger(directory / "jaeger.json")
+    problems = []
+    spans, ids = jaeger(directory / "jaeger.json", problems)
     series, conversions = prometheus(directory / "prometheus.json")
     converts = sum(name.endswith("/Convert") for _, name in ids.values())
     print(f"{directory}: {len(ids)} spans, {converts} of them Convert; "
           f"the counter's series add up to {conversions}")
-    return {"Jaeger spans": spans, "Prometheus series": series,
-            "OpenSearch logs": opensearch(directory / "opensearch.json", ids)}
+    if converts == 0 or converts != conversions:
+        problems.append(f"{converts} Convert spans, but the counter is {conversions}")
+    shapes = {"Jaeger spans": spans, "Prometheus series": series,
+              "OpenSearch logs": opensearch(directory / "opensearch.json", ids, problems)}
+    problems += [f"no {backend}" for backend, found in shapes.items() if not found]
+    for problem in problems:
+        print(f"  BAD RUN: {problem}")
+    return shapes, bool(problems)
 
 
 def main():
-    original, shim = (load(pathlib.Path(arg)) for arg in sys.argv[1:3])
-    failed = False
+    if len(sys.argv) != 3:
+        sys.exit("usage: compare_demo.py <original-dir> <shim-dir>")
+    (original, bad_original), (shim, bad_shim) = (load(pathlib.Path(arg)) for arg in sys.argv[1:3])
+    failed = bad_original or bad_shim
     for backend, before in original.items():
         after = shim[backend]
         print(f"{backend}: {len(before & after)} shapes in both")
