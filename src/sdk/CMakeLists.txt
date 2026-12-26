@@ -23,6 +23,7 @@ add_library(microtel_sdk STATIC
     sdk_span.cpp
     sdk_tracer.cpp
     sdk_logger.cpp
+    log_limits.cpp
     simple_log_record_processor.cpp
     batch_log_record_processor.cpp
     batch_span_processor.cpp

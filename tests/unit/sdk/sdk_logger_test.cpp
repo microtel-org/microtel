@@ -22,12 +22,14 @@
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_record_processor.hpp"
 #include "mocks/mock_log_record_processor.hpp"
+#include "sdk/log_limits.hpp"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
@@ -219,6 +221,21 @@ TEST(SdkLoggerTest, EnforcesAttributeLimitAndCountsDrop)
     const auto& out = proc.emitted[0].record;
     EXPECT_EQ(out.attributes.size(), 2U);
     EXPECT_EQ(out.dropped_attributes_count, 3U);
+    EXPECT_EQ(AttrLimitDrops(sink), 3U);
+}
+
+TEST(LogLimitsTest, TheDroppedAttributesCountSaturates)
+{
+    constexpr auto kMax = std::numeric_limits<std::uint32_t>::max();
+    mt::testing::FakeDiagnosticsSink sink;
+    mt::LogRecord rec;
+    rec.dropped_attributes_count = kMax - 1;
+    rec.attributes.assign(5, mt::KeyValue{.key = "k", .value = true});
+    mt::sdk::ApplyLogLimits(rec, mt::sdk::LogLimitOptions{.max_attributes = 5}, &sink);
+    EXPECT_EQ(rec.dropped_attributes_count, kMax - 1) << "at the limit nothing is dropped";
+    mt::sdk::ApplyLogLimits(rec, mt::sdk::LogLimitOptions{.max_attributes = 2}, &sink);
+    EXPECT_EQ(rec.attributes.size(), 2U);
+    EXPECT_EQ(rec.dropped_attributes_count, kMax);
     EXPECT_EQ(AttrLimitDrops(sink), 3U);
 }
 
