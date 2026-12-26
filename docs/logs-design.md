@@ -135,6 +135,23 @@ verbatim from `internal/exporter.hpp` — no new enum. Retry classification,
 partial-success parsing, and drop accounting reuse the same machinery as the
 trace and metric exporters.
 
+**The exporter joins what it drains into one request**, up to
+`max_export_batch_size` records and, on an application `ExportTransport`, its
+`max_request_bytes` ([ICP 0056](icps/0056-log-requests-join-under-max-request-bytes.md));
+over HTTP and gRPC there is no byte cap. A processor drain is one batch per
+`(Resource, InstrumentationScope)`, so with leaf logs it can be hundreds of
+small ones. A drain that needs more than one request sends them as the metric
+exporter does ([`leaf-concentrator-design.md`](leaf-concentrator-design.md)
+§3.6.1): one after another in queue order, each resolved before the next,
+under one `export_deadline` that each delivered request restarts. A batch
+whose encoding failed is never joined, since it would vanish from the request
+and be counted as delivered with it.
+
+**Its queue is bounded in records**, 256 × `max_export_batch_size` of them, as
+the trace exporter's is in spans (issue #345). A batch larger than the whole
+budget, which `SetBatchOptions` can produce because the budget is fixed at
+build time, is accepted when no record is queued.
+
 ## §4 Trace correlation
 
 **Decision.** On by default. When `Emit()` is called with `trace_id` left as the
