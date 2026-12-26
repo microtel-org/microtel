@@ -47,18 +47,29 @@ namespace
 /// This thread's allocations left to succeed before exactly one fails;
 /// negative when off.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-thread_local int t_allocations_before_failure = -1;
+thread_local int g_allocations_before_failure = -1;
 
 constexpr std::chrono::seconds kPatience{20};
 /// More allocations than any Connect here makes.
 constexpr int kMaxAllocations = 500;
+
+bool ShouldFailAllocation() noexcept
+{
+    if (g_allocations_before_failure < 0)
+    {
+        return false;
+    }
+    const bool fail = g_allocations_before_failure == 0;
+    --g_allocations_before_failure;
+    return fail;
+}
 
 }  // namespace
 
 // NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
 void* operator new(std::size_t size)
 {
-    if (t_allocations_before_failure >= 0 && t_allocations_before_failure-- == 0)
+    if (ShouldFailAllocation())
     {
         throw std::bad_alloc{};
     }
@@ -88,55 +99,67 @@ namespace
 /// @return whether the failure was reached.
 bool ConnectWithFailingAllocation(mti::ITransport& t, const mti::ConnectOptions& opts, int n)
 {
-    t_allocations_before_failure = n;
+    g_allocations_before_failure = n;
     try
     {
         (void)t.Connect(opts);
     }
     catch (const std::bad_alloc&)
     {
-        t_allocations_before_failure = -1;
+        g_allocations_before_failure = -1;
         return true;
     }
-    return std::exchange(t_allocations_before_failure, -1) < 0;
+    return std::exchange(g_allocations_before_failure, -1) < 0;
 }
 
 using MakeTransport = std::function<std::unique_ptr<mti::ITransport>()>;
 
-/// Every allocation of a Connect fails in turn, each on a new transport, which
-/// must then connect.
-void ExpectConnectSurvivesEveryAllocationFailure(const MakeTransport& make)
+/// An HTTP/1.1-only receiver.
+Http1Reply Http1Only(const Http1Request& request, std::size_t /*index*/)
 {
-    FakeHttp1Peer peer{[](const Http1Request& request, std::size_t)
-                       {
-                           if (request.method == "PRI")
-                           {
-                               return Http1Reply{.bytes = Http1Response(400),
-                                                 .after = After::Close};
-                           }
-                           return Http1Reply{.bytes = Http1Response(200)};
-                       }};
-    const int port = peer.Start();
-    ASSERT_GT(port, 0);
+    if (request.method == "PRI")
+    {
+        return Http1Reply{.bytes = Http1Response(400), .after = After::Close};
+    }
+    return Http1Reply{.bytes = Http1Response(200)};
+}
+
+mti::ConnectOptions Options(int port)
+{
     mti::ConnectOptions opts;
     opts.endpoint = "http://127.0.0.1:" + std::to_string(port);
     opts.protocol = mt::Protocol::Http;
     opts.insecure = true;
     opts.connect_timeout = kPatience;
+    return opts;
+}
+
+/// Fail the @p n-th allocation of a Connect on @p t, which must then connect.
+/// @return whether there was an n-th allocation to fail.
+bool FailOnceThenConnect(mti::ITransport& t, const mti::ConnectOptions& opts, int n)
+{
+    const bool failed = ConnectWithFailingAllocation(t, opts, n);
+    const auto r = t.Connect(opts);
+    EXPECT_TRUE(r.has_value()) << "allocation " << n << ": " << r.error().message;
+    EXPECT_EQ(t.Close(kPatience), mt::Status::Completed);
+    return failed;
+}
+
+/// Every allocation of a Connect fails in turn, each on a new transport.
+void ExpectConnectSurvivesEveryAllocationFailure(const MakeTransport& make)
+{
+    FakeHttp1Peer peer{Http1Only};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    const auto opts = Options(port);
 
     int n = 0;
-    bool failed = true;
-    for (; failed && n < kMaxAllocations; ++n)
+    while (n < kMaxAllocations && FailOnceThenConnect(*make(), opts, n))
     {
-        const auto t = make();
-        ASSERT_NE(t, nullptr);
-        failed = ConnectWithFailingAllocation(*t, opts, n);
-        const auto r = t->Connect(opts);
-        ASSERT_TRUE(r.has_value()) << "after allocation " << n << " failed: " << r.error().message;
-        ASSERT_EQ(t->Close(kPatience), mt::Status::Completed);
+        ++n;
     }
-    EXPECT_FALSE(failed);
-    EXPECT_GT(n, 1) << "no allocation failed, so nothing was tested";
+    EXPECT_LT(n, kMaxAllocations);
+    EXPECT_GT(n, 0) << "no allocation failed, so nothing was tested";
 }
 
 mt::Expected<std::unique_ptr<mti::IReactor>, mt::Error> MakeEpoll()

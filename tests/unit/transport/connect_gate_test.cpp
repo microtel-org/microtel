@@ -176,7 +176,7 @@ TEST(ConnectGateTest, Waiter_LeavesAtItsOwnDeadline)
     auto impatient = held.AddWaiter(std::chrono::milliseconds{10});
     auto patient = held.AddWaiter();
 
-    const Result timed_out = impatient.get();  // while the attempt is still held
+    const Result& timed_out = impatient.get();  // while the attempt is still held
     ASSERT_FALSE(timed_out.has_value());
     EXPECT_EQ(timed_out.error().kind, mt::Error::Kind::Cancelled);
     EXPECT_EQ(timed_out.error().message, "timed out waiting for another thread's connect");
