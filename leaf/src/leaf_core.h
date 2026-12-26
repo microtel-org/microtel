@@ -15,13 +15,15 @@
  *  - leaf_time.c, always: the clock, clock_sync, a payload's time mode;
  *  - leaf_payload.c, always: the payload header (reserved attributes, the
  *    Resource cursor) and size bounds; the sinks are inline below;
- *  - leaf_region.c, with metrics or logs: the append-only region;
+ *  - leaf_region.c, with metrics or logs: the append-only region (and, with
+ *    both, the one copy of leaf_attr_set.h);
  *  - leaf_arena.c, with traces: the span table and chunk arena;
  *  - leaf_trace.c, with traces: spans, ids, trace cursors, the trace encode;
  *  - leaf_metrics.c, with metrics: the instrument and series tables, metric
  *    cursors, the metrics encode;
  *  - leaf_metrics_histogram.c, with the histogram kind: bounds, buckets and a
- *    histogram series' aggregate.
+ *    histogram series' aggregate;
+ *  - leaf_logs.c, with logs: the log buffer, log cursors, the logs encode.
  */
 
 #ifndef MICROTEL_LEAF_CORE_H
@@ -89,6 +91,7 @@ typedef struct leaf_state
     uint64_t sync_leaf;
     microtel_leaf_counters_t counters;
     uint8_t* metrics; /* the series buffer (leaf_metrics.c), or NULL before the attach */
+    uint8_t* logs;    /* the log buffer (leaf_logs.c), or NULL before the attach */
 } leaf_state;
 
 static inline leaf_state* state_of(microtel_leaf_t* leaf)
@@ -111,7 +114,8 @@ microtel_leaf_status_t microtel_leaf_internal_check_leaf(const microtel_leaf_t* 
 /** A key, a known type, and a string value with a pointer when it has bytes. */
 int microtel_leaf_internal_kv_valid(const microtel_leaf_kv_t* kv);
 
-/** Packed size, in 64 bits so that no length can overflow it. */
+/** Packed size, in 64 bits so that on a 32-bit target no length can overflow
+ *  it. On a 64-bit target a length near SIZE_MAX, which no object has, wraps. */
 uint64_t microtel_leaf_internal_kv_size(const microtel_leaf_kv_t* kv);
 
 /** The value of a non-string attribute as 64 bits: int64, double bits, or bool. */
@@ -177,6 +181,12 @@ void microtel_leaf_internal_begin_metrics_batch(const leaf_state* st,
                                                 microtel_leaf_internal_metrics_batch* b,
                                                 uint32_t seq,
                                                 uint64_t attach_time);
+
+/** Starts a logs payload's batch: as for metrics, with signal 2, and the
+ *  offset that converts each record's time. Reads the clock once. */
+void microtel_leaf_internal_begin_logs_batch(const leaf_state* st,
+                                             microtel_leaf_internal_logs_batch* b,
+                                             uint32_t seq);
 
 /* The sinks an encode writes to (§1.8), after checking the leaf and the
  * arguments. Inline: each has one caller per signal's encode, and a call
@@ -278,6 +288,11 @@ void microtel_leaf_internal_histogram_record(uint8_t* aggregate,
 
 /** The trace part of init: span table, caps and the device key (§1.6.1). */
 void microtel_leaf_internal_trace_init(leaf_state* st, const microtel_leaf_config_t* c);
+
+/** The trace id and then the span id of an open or ended span, in the record
+ *  buffer until the leaf's next trace call; NULL for a stale handle. Defined
+ *  with logs, its one user. */
+const uint8_t* microtel_leaf_internal_span_ids(const leaf_state* st, microtel_leaf_span_t span);
 
 #ifdef __cplusplus
 }

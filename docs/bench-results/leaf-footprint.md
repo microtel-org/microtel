@@ -194,6 +194,54 @@ No profile links a soft-float routine, and every figure above is unchanged.
   every object of the trace-only and the metrics-only Cortex-M0+ builds
   disassembles identically to #566's, and every figure above is the same.
 
+### Logs, and every signal together (#569, unreleased)
+
+Leaf logs with everything else compiled out (`--profile logs`), and traces,
+metrics of every kind and logs in one leaf (`--profile all`;
+[`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §5). The logs
+probe emits two records with 32-byte bodies, one of them with an int64
+attribute, and streams the payload; in the all-on probe, which also does what
+the traces and the histogram probes do, the second record is in a span. Measured
+2026-12-26 with the same image and toolchains as above:
+
+| Profile | Target | Backend | Flash | Leaf static RAM | Caller RAM | Logs encode stack (static) | `log_emit` stack (static) | Logs encode measured | `log_emit` measured |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| logs | Cortex-M0+ | wire | **3,927** | 0 | 480 | 616 | 184 | 632 | 200 |
+| logs | Cortex-M0+ | upb | **11,851** ¹ | 53 | 2,528 | 2,824 | 184 | — ² | — ² |
+| logs | Cortex-M4 | wire | **3,999** | 0 | 480 | 624 | 168 | 632 | 180 |
+| logs | Cortex-M4 | upb | **11,733** | 53 | 2,528 | 2,556 | 168 | 1,780 | 180 |
+| logs | aarch64 Linux | wire | **6,755** | 0 | 480 | 1,136 | 288 | 1,124 | 276 |
+| logs | aarch64 Linux | upb | **19,451** | 641 | 2,528 | 4,720 | 288 | 3,172 | 276 |
+| all | Cortex-M0+ | wire | **12,490** | 0 | 1,000 | 904 | 336 | 688 | 248 |
+| all | Cortex-M0+ | upb | **26,132** ¹ | 137 | 3,048 | 3,464 | 336 | — ² | — ² |
+| all | Cortex-M4 | wire | **12,370** | 0 | 1,000 | 860 | 328 | 636 | 220 |
+| all | Cortex-M4 | upb | **26,114** | 137 | 3,048 | 3,108 | 328 | 1,804 | 220 |
+| all | aarch64 Linux | wire | **21,970** | 72 | 1,000 | 1,616 | 560 | 1,188 | 404 |
+| all | aarch64 Linux | upb | **42,426** | 1,665 | 3,048 | 5,744 | 560 | 3,156 | 404 |
+
+- **Within the design's budgets.** On Cortex-M0+ `wire`, §5 sets logs only at
+  ≤ 5,500 bytes of flash and ≤ 640 of caller RAM (3,927 and 480), and
+  every signal at ≤ 12,500 and ≤ 1,536 (12,490 and 1,000). The all-on flash has
+  10 bytes to spare. Both are targets, not gates.
+- **upb with every signal on aarch64** is 42,426 bytes, over ICP 0031's 30 KB,
+  a target set for a trace-only leaf.
+- **The trace-only and metrics-only profiles are unchanged:** every size and
+  every entry point's static stack above is the same, except that the
+  metrics-only profiles on aarch64 are 4 bytes larger.
+- **Several signals share code** where one signal has its own: the wire
+  backend's request writer, the payload header and the attribute set. That
+  keeps the all-on leaf in its budget; the first form, a copy per signal, was
+  12,958. The request writer calls each signal's code through a pointer, and the
+  static figure takes the deepest signal's for all three, so the traces and
+  logs encodes' figures in the all-on profile are upper bounds. On aarch64
+  Linux the three pointer tables are relocated, which is the 72 bytes of
+  static RAM.
+- **Caller RAM** is `microtel_leaf_t` (256), the record buffer (48, or 256 with
+  a span), the log buffer (176, or 200 with traces, whose attach asks for room
+  for a record's ids) and, for all, the series buffer (288); upb adds its 2 KiB
+  encode scratch.
+- **No profile links a soft-float routine or, with `wire`, a heap allocator.**
+
 ## What is measured
 
 [`examples/leaf/size_probe.c`](../../examples/leaf/size_probe.c) is a minimal

@@ -350,6 +350,21 @@ static int resolve(const leaf_state* st, microtel_leaf_span_t handle, uint16_t* 
     return 1;
 }
 
+#if MICROTEL_LEAF_LOGS
+/* A record copies both ids at once, so they must be adjacent. */
+_Static_assert(offsetof(span_rec, span_id) == offsetof(span_rec, trace_id) + TRACE_ID_BYTES,
+               "span_rec's span id does not follow its trace id");
+_Static_assert(TRACE_ID_BYTES + SPAN_ID_BYTES == MICROTEL_LEAF_INTERNAL_SPAN_IDS_BYTES,
+               "a log record's ids are not a span's");
+
+const uint8_t* microtel_leaf_internal_span_ids(const leaf_state* st, microtel_leaf_span_t span)
+{
+    uint16_t slot = 0;
+    return resolve(st, span, &slot) ? st->buf + slot_off(slot) + offsetof(span_rec, trace_id)
+                                    : NULL;
+}
+#endif
+
 /* Resolves a handle to an open span, the only kind a mutation accepts. */
 static int resolve_open(const leaf_state* st, microtel_leaf_span_t handle, uint16_t* slot)
 {
