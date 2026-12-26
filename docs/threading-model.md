@@ -50,13 +50,14 @@ This section said "exactly three thread roles" until ICP 0021 checked it. Both h
 | Exporter worker | `OtlpExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | traces |
 | Exporter worker | `OtlpMetricExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | metrics |
 | Exporter worker | `OtlpLogExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | logs |
+| Exporter worker, only with a leaf receiver | `OtlpLeafLogExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | leaf logs |
 | I/O | `Http2Transport::m_io_thread` (an `IoThreadRunner`) | `IoThreadTurn`, called until `Close` | all (one shared transport) |
 
-Seven, not eight: the producer row is the application's own thread, not one microtel creates. The metric reader is grouped with the processor workers because it plays their part in the metrics pipeline — it collects and hands off to an exporter — but it is woken by an interval rather than by an enqueue, which is why it is called out.
+Seven, not nine: the producer row is the application's own thread, not one microtel creates, and the leaf log worker exists only in a Provider with a leaf receiver, which so runs eight ([ICP 0056](icps/0056-leaf-log-requests-join.md)). The metric reader is grouped with the processor workers because it plays their part in the metrics pipeline — it collects and hands off to an exporter — but it is woken by an interval rather than by an enqueue, which is why it is called out.
 
 The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger` call has only the trace pipeline's two workers plus the I/O thread: the metrics and logs pipelines are built lazily (`SdkProvider::GetMeter`, `SdkProvider::GetLogger`) and spawn nothing until they are. One exception: a concentrator with a metric exporter builds its metric reader at construction, because the leaf metrics queue is drained by nothing else ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
 
-**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once. The call must return promptly. A `Send` that ignores both its deadline and `Cancel` can block the eventual join in the `Provider` destructor forever.
+**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. With a leaf receiver, logs have two workers, and the channel in front of the transport makes them take turns. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once. The call must return promptly. A `Send` that ignores both its deadline and `Cancel` can block the eventual join in the `Provider` destructor forever.
 
 ### 2.1 Caller thread (any application thread)
 
@@ -85,7 +86,7 @@ The two roles are separated by a queue, and conflating them is what the old text
 - **Calls into:** `IExporter::Export` / `ILogExporter::Export`, which **enqueues** to the exporter's own queue and returns (`BatchSpanProcessor::ExportBatch`). The hand-off is where this thread's work ends.
 - **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: the enqueue that brings the queue to exactly `max_export_batch_size` (notified after the processor's lock is released), batch-deadline timer, `ForceFlush` request, `SetOptions` (ICP 0026), `Shutdown` request.
 
-**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction. `Shutdown` waits for the worker to finish under the same deadline as the drain. The exporter joins a finished worker immediately and retains a late worker until destruction ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
+**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter` / `OtlpLeafLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction. `Shutdown` waits for the worker to finish under the same deadline as the drain. The exporter joins a finished worker immediately and retains a late worker until destruction ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
 
 - **Owns:** retry orchestration state for the in-flight batch, the per-thread randomness source for backoff jitter.
 - **Drains:** the exporter's batch queue, filled by the processor worker (or, for metrics, by the reader thread).
@@ -224,7 +225,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_error_mu` | `DiagnosticsCounters` | last-error timestamp + message write |
 | `m_mu` | `BatchSpanProcessor` | span queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
 | `m_mu` | `BatchLogRecordProcessor` | log queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
-| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter` (from `OtlpExporterBase`) | batch queue enqueue / drain, flush bookkeeping |
+| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter`, `OtlpLeafLogExporter` (from `OtlpExporterBase`) | batch queue enqueue / drain, flush bookkeeping |
 | `m_mu`, `m_collect_mu` | `PeriodicExportingMetricReader` | wake flag **and `m_interval` read or write**; one collect+export cycle (`CollectSlot`) |
 | `m_mu` | `MetricProducer` | snapshot of the scope / stream structure |
 | `m_mu` | `SumStorage`, `GaugeStorage`, `HistogramStorage`, `ExponentialHistogramStorage` | one point update, or one collect |

@@ -298,8 +298,8 @@ Created by the `Provider` at `Build()` time. Owned by the `Provider`. Stateless,
 
 #### Threading
 
-- Each `Encode` overload is called only by its signal's exporter worker: `OtlpExporter`, `OtlpMetricExporter` and `OtlpLogExporter` respectively (LOCKED — cites `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/exporter/otlp_exporter_base.hpp:ProcessBatches`).
-- One encoder per `Provider` serves all three workers, so `Encode` calls may run concurrently, one per signal, and the implementation must be safe for that ([ICP 0040](icps/0040-contract-docs-match-the-code.md), amendment). `wire::OtlpEncoder` is safe because it holds no state: no data members, one `UpbArena` per call, no statics. Any cache or scratch state added later must keep concurrent calls safe; `tests/unit/sdk/shared_encoder_concurrency_test.cpp` runs the three workers through one Provider under TSan.
+- Each `Encode` overload is called only by its signal's exporter worker: `OtlpExporter`, `OtlpMetricExporter` and `OtlpLogExporter` respectively; with a leaf receiver, also by `OtlpLeafLogExporter` for logs ([ICP 0056](icps/0056-leaf-log-requests-join.md)) (LOCKED — cites `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/exporter/otlp_exporter_base.hpp:ProcessBatches`).
+- One encoder per `Provider` serves all of these workers, so `Encode` calls may run concurrently, one per signal and two for logs, and the implementation must be safe for that ([ICP 0040](icps/0040-contract-docs-match-the-code.md), amendment). `wire::OtlpEncoder` is safe because it holds no state: no data members, one `UpbArena` per call, no statics. Any cache or scratch state added later must keep concurrent calls safe; `tests/unit/sdk/shared_encoder_concurrency_test.cpp` runs the three workers through one Provider under TSan.
 
 #### Error model
 

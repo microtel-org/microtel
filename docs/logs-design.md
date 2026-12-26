@@ -135,24 +135,15 @@ verbatim from `internal/exporter.hpp` — no new enum. Retry classification,
 partial-success parsing, and drop accounting reuse the same machinery as the
 trace and metric exporters.
 
-**The exporter joins what it drains into one request**, up to
-`max_export_batch_size` records and, on an application `ExportTransport`, its
-`max_request_bytes` ([ICP 0056](icps/0056-log-requests-join-under-max-request-bytes.md));
-over HTTP and gRPC there is no byte cap. A processor drain is one batch per
-`(Resource, InstrumentationScope)`, so with leaf logs it can be hundreds of
-small ones. A drain that needs more than one request sends them one after
-another in queue order, each resolved before the next. Each has its own
-`export_deadline` and retries, unlike the metric exporter's
-([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1), so a
-request that fails costs its own batches and not the backlog behind it. Once
-`Shutdown` has stopped waiting, nothing more is sent. A batch whose encoding
-failed is never joined, since it would vanish from the request and be counted
-as delivered with it.
-
-**Its queue is bounded in records**, 256 × `max_export_batch_size` of them, as
-the trace exporter's is in spans (issue #345). A batch larger than the whole
-budget, which `SetBatchOptions` can produce because the budget is fixed at
-build time, is accepted when no record is queued.
+**A leaf's logs have an exporter of their own** ([ICP 0056](icps/0056-leaf-log-requests-join.md)). A
+processor drain is one batch per `(Resource, InstrumentationScope)`: a few for
+the Provider's own logs, which `OtlpLogExporter` sends as a request each, but
+up to one per record for leaf logs. So a Provider with a leaf receiver has a
+`LeafLogRouter`, which hands each batch whose Resource is not the Provider's
+own object to an `OtlpLeafLogExporter`. That one joins what it drains
+([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1), with its
+own queue and worker, so leaf logs neither hold up nor crowd out the
+Provider's in the exporter.
 
 ## §4 Trace correlation
 
