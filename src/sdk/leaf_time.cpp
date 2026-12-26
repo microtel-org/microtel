@@ -32,11 +32,6 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
             std::chrono::nanoseconds{ns})};
 }
 
-void Correct(std::chrono::system_clock::time_point& tp, const TimeCorrection& c) noexcept
-{
-    tp = FromNs(CorrectedTime(ToNs(tp), c));
-}
-
 }  // namespace
 
 std::int64_t SaturatingAdd(std::int64_t a, std::int64_t b) noexcept
@@ -74,6 +69,12 @@ std::int64_t CorrectedTime(std::int64_t t, const TimeCorrection& correction) noe
     return std::max<std::int64_t>(0, SaturatingAdd(t, correction.offset));
 }
 
+void CorrectTime(std::chrono::system_clock::time_point& tp,
+                 const TimeCorrection& correction) noexcept
+{
+    tp = FromNs(CorrectedTime(ToNs(tp), correction));
+}
+
 TimeCorrection ConcentratorStamped(std::int64_t received,
                                    std::optional<std::int64_t> encode_time) noexcept
 {
@@ -102,11 +103,11 @@ std::optional<TimeCorrection> SyncRelative(std::int64_t received,
 
 void ApplyTimeCorrection(internal::SpanRecord& span, const TimeCorrection& correction) noexcept
 {
-    Correct(span.start_time, correction);
-    Correct(span.end_time, correction);
+    CorrectTime(span.start_time, correction);
+    CorrectTime(span.end_time, correction);
     for (auto& event : span.events)
     {
-        Correct(event.timestamp, correction);
+        CorrectTime(event.timestamp, correction);
     }
 }
 
@@ -130,6 +131,11 @@ std::int64_t BootAnchor::Update(const BootSample& sample, std::int64_t window) n
     m_samples.at(m_count) = Sample{.offset = sample.offset, .at = sample.at};
     ++m_count;
     return Anchor();
+}
+
+std::optional<std::int64_t> BootAnchor::Current(std::int64_t boot_id) const noexcept
+{
+    return m_boot_id == boot_id && m_count > 0 ? std::optional{Anchor()} : std::nullopt;
 }
 
 std::size_t BootAnchor::Size() const noexcept

@@ -46,11 +46,12 @@ struct BootObservation
 enum class BootVerdict : std::uint8_t
 {
     Accept = 0,
-    /// Its `seq` equals the highest accepted: `payloads_duplicate`.
+    /// Its `seq` was accepted before, as far as the state can tell:
+    /// `payloads_duplicate`.
     Duplicate = 1,
-    /// Its `seq` is below the highest accepted, within the window: a metrics
-    /// payload's values are older than ones already accepted, so it is
-    /// dropped as `payloads_stale`.
+    /// Its `seq` is below the highest accepted: a metrics payload's values
+    /// are older than ones already accepted, and a logs payload below the
+    /// window cannot be told from a duplicate. Dropped as `payloads_stale`.
     Late = 2,
     /// It carries the previous boot's `boot_id`: it arrived after the leaf
     /// rebooted. Metrics and logs are dropped as `payloads_stale`; traces are
@@ -66,6 +67,11 @@ struct BootDecision
     bool rebooted = false;
     /// Sequence numbers it skipped: counted in `payloads_lost`.
     std::uint64_t lost = 0;
+    /// An accepted logs payload below the highest `seq`, within the window. It
+    /// adds no anchor sample (§4.3: late payloads never re-anchor anything).
+    bool late = false;
+    /// A late payload that was counted in `payloads_lost` and now is not.
+    bool recovered = false;
     /// The leaf's boot epoch after this payload.
     std::uint64_t epoch = 0;
     /// The epoch's cached metrics start, once one is set; Unix nanoseconds.
@@ -91,6 +97,11 @@ struct BootDecision
 /// does not count the leaf's earlier payloads as lost. After a reboot the
 /// count starts at 0, so the new boot's first payload counts the ones before
 /// it that did not arrive.
+///
+/// **Late payloads.** Metrics are dropped (`Late`). Logs cannot be repeated by
+/// a later payload, so one within `W` below the highest is accepted once,
+/// tracked in a 64-bit window. A leaf met late has no count of the payloads
+/// before its first, so accepting an older one then recovers nothing.
 ///
 /// Only one previous `boot_id` is remembered: a payload from two boots back
 /// looks like a new boot.
@@ -122,7 +133,21 @@ private:
         /// `seq = 1` was accepted this epoch, with this `encode_time`.
         bool seen_first = false;
         std::optional<std::int64_t> first_encode_time;
+        /// Bit `i` is set when `highest - 1 - i` was accepted (logs only).
+        std::uint64_t window = 0;
+        /// Gaps have been counted in `payloads_lost` only above this `seq`.
+        std::uint64_t counted_above = 0;
     };
+
+    /// The state of a sequenced signal, metrics or logs.
+    [[nodiscard]] Sequence& SequenceOf(LeafSignal signal) noexcept;
+    [[nodiscard]] const Sequence& SequenceOf(LeafSignal signal) const noexcept;
+    /// Move @p s up to @p seq, above its highest; @return the `seq`s skipped.
+    [[nodiscard]] static std::uint64_t Advance(Sequence& s, std::uint64_t seq) noexcept;
+    /// A logs `seq` below the highest: accepted once within the window.
+    [[nodiscard]] static BootVerdict AcceptLate(Sequence& s,
+                                                std::uint64_t seq,
+                                                BootDecision& decision) noexcept;
 
     /// Whether @p observation starts a new boot.
     [[nodiscard]] bool Reboots(const BootObservation& observation) const noexcept;
@@ -130,19 +155,21 @@ private:
     [[nodiscard]] bool SequenceReboots(const BootObservation& observation) const noexcept;
     /// A new epoch, under @p boot_id when the payload carries one.
     void Reboot(std::optional<std::int64_t> boot_id) noexcept;
-    /// What an accepted metrics payload moves: the highest uptime and, the
-    /// first time in the epoch, the cached start.
+    /// What an accepted payload moves: the highest uptime and, for the first
+    /// metrics payload of the epoch, the cached start.
     void Accept(const BootObservation& observation,
                 std::optional<std::int64_t> start_candidate) noexcept;
-    /// The sequence verdict of an accepted-boot payload of a sequenced signal.
+    /// The sequence verdict of an accepted-boot payload of a sequenced signal;
+    /// fills @p decision's sequence members.
     [[nodiscard]] BootVerdict Sequenced(const BootObservation& observation,
-                                        std::uint64_t& lost) noexcept;
+                                        BootDecision& decision) noexcept;
 
     std::uint64_t m_epoch = 0;
     std::optional<std::int64_t> m_boot_id;
     std::optional<std::int64_t> m_prev_boot_id;
     std::optional<std::int64_t> m_highest_uptime;
     Sequence m_metrics;
+    Sequence m_logs;
     std::optional<std::int64_t> m_metric_start;
 };
 
