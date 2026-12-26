@@ -18,7 +18,8 @@ add_library(microtel_config STATIC
 # export set. That is not a workaround — it is the accurate statement:
 # microtel_tomlplusplus (root CMakeLists.txt) is toml++'s headers with
 # TOML_HEADER_ONLY=1, whichever way toml++ was found, so the code used is
-# absorbed into this archive at compile time. libmicrotel_config.a carries no
+# absorbed into this archive at compile time, under the namespace
+# microtel_toml (tomlplusplus.hpp). libmicrotel_config.a carries no
 # undefined toml symbol, and a consumer of the installed package needs nothing
 # from toml++. Without the wrap, a PRIVATE dependency of a STATIC library
 # still lands in the exported link interface as $<LINK_ONLY:…>, and

@@ -10,6 +10,17 @@ microtel_add_test(
 
 target_include_directories(config_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# microtel's private toml++ copy next to an application's header-only one. The
+# application's copy is instrumented through toml++'s impl/ headers.
+if(NOT MICROTEL_TOMLPLUSPLUS_SINGLE_HEADER)
+    microtel_add_test(
+        NAME    tomlplusplus_test
+        SOURCES tomlplusplus_test.cpp app_tomlplusplus.cpp
+        LIBS    microtel_config microtel_tomlplusplus)
+
+    target_include_directories(tomlplusplus_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+endif()
+
 # The per-signal OTLP exporter variables: one origin, a path per signal, and a
 # warning for each per-signal variable microtel does not implement.
 microtel_add_test(

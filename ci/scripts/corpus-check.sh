@@ -33,6 +33,9 @@ CRASH_ROOT="${REPO_ROOT}/tests/fuzz/crashes"
 # without this the gate would block a PR queue instead of reporting.
 readonly REPLAY_TIMEOUT_SECS=60
 
+# Without this, UBSan prints most findings and exits 0.
+export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
+
 if [[ ! -d "$BUILD_DIR" ]]; then
     echo "corpus-check: build directory '$BUILD_DIR' not found" >&2
     echo "corpus-check: fuzz targets are clang-only; build them with" >&2
