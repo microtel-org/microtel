@@ -1,0 +1,339 @@
+Builds the OpenTelemetry Demo's currency service with microtel's opentelemetry-cpp
+shim instead of opentelemetry-cpp's SDK and OTLP exporters.
+
+Applies to https://github.com/open-telemetry/opentelemetry-demo, tag 3.2.0
+(a099e92e31106ccd7466378655365bcafbfd5ccf):
+
+    git apply currency.patch
+
+The files it changes are part of the OpenTelemetry Demo:
+Copyright The OpenTelemetry Authors
+SPDX-License-Identifier: Apache-2.0
+The microtel authors modified them in 2026.
+
+diff --git a/src/currency/CMakeLists.txt b/src/currency/CMakeLists.txt
+index cdb5d7d..0b549d4 100644
+--- a/src/currency/CMakeLists.txt
++++ b/src/currency/CMakeLists.txt
+@@ -6,9 +6,20 @@ project(currency)
+ 
+ find_package(Protobuf CONFIG REQUIRED)
+ find_package(gRPC CONFIG REQUIRED)
+-find_package(opentelemetry-cpp CONFIG REQUIRED)
+ find_package(Threads REQUIRED)
+ 
++# microtel replaces opentelemetry-cpp's SDK and OTLP exporters. The shim fetches
++# opentelemetry-cpp's header-only API and builds nothing else from it.
++set(MICROTEL_GIT_TAG "master" CACHE STRING "microtel tag, branch or commit")
++include(FetchContent)
++FetchContent_Declare(microtel
++    GIT_REPOSITORY https://github.com/microtel-org/microtel.git
++    GIT_TAG        ${MICROTEL_GIT_TAG})
++set(MICROTEL_BUILD_OTELCPP_SHIM ON CACHE BOOL "" FORCE)
++# GCC 15 reports false -Wfree-nonheap-object errors in microtel's own sources.
++set(MICROTEL_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
++FetchContent_MakeAvailable(microtel)
++
+ set(GENERATED_PROTOBUF_PATH "${CMAKE_BINARY_DIR}/generated/proto")
+ 
+ add_subdirectory(genproto)
+@@ -19,11 +30,7 @@ add_executable(currency src/server.cpp)
+ add_dependencies(currency demo-proto)
+ target_link_libraries(
+     currency demo-proto protobuf::libprotobuf gRPC::grpc++ Threads::Threads
+-    opentelemetry-cpp::trace
+-    opentelemetry-cpp::metrics
+-    opentelemetry-cpp::logs
+-    opentelemetry-cpp::otlp_http_exporter
+-    opentelemetry-cpp::otlp_http_metric_exporter
+-    opentelemetry-cpp::otlp_http_log_record_exporter)
++    microtel_sdk
++    microtel_otelcpp_shim)
+ 
+ install(TARGETS currency DESTINATION bin)
+diff --git a/src/currency/Dockerfile b/src/currency/Dockerfile
+index 1bf89b0..deb8335 100644
+--- a/src/currency/Dockerfile
++++ b/src/currency/Dockerfile
+@@ -19,19 +19,7 @@ FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549
+ FROM base AS builder
+ 
+ RUN apk add --no-cache git cmake make g++ linux-headers \
+-    grpc-dev protobuf-dev curl-dev nlohmann-json
+-
+-ARG OPENTELEMETRY_CPP_VERSION
+-
+-RUN git clone --depth 1 --branch v${OPENTELEMETRY_CPP_VERSION} https://github.com/open-telemetry/opentelemetry-cpp \
+-    && cd opentelemetry-cpp/ \
+-    && mkdir build \
+-    && cd build \
+-    && cmake .. -DCMAKE_CXX_STANDARD=17 -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+-          -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+-          -DOTELCPP_WITH_BENCHMARK=OFF -DOTELCPP_WITH_FUNC_TESTS=OFF \
+-          -DOTELCPP_WITH_EXAMPLES=OFF -DOTELCPP_WITH_OTLP_HTTP=ON \
+-    && make -j$(nproc || sysctl -n hw.ncpu || echo 1) install && cd ../..
++    grpc-dev protobuf-dev nghttp2-dev openssl-dev zlib-dev
+ 
+ WORKDIR /currency
+ 
+@@ -44,15 +32,16 @@ COPY ./src/currency/CMakeLists.txt CMakeLists.txt
+ 
+ COPY ./pb/demo.proto proto/demo.proto
+ 
++ARG MICROTEL_GIT_TAG=master
++ARG MICROTEL_CMAKE_ARGS=
+ RUN mkdir -p build && cd build \
+-    && cmake .. \
++    && cmake .. -DCMAKE_BUILD_TYPE=Release -DMICROTEL_GIT_TAG="${MICROTEL_GIT_TAG}" ${MICROTEL_CMAKE_ARGS} \
+     && make -j$(nproc || sysctl -n hw.ncpu || echo 1) install
+ 
+ FROM base AS release
+ 
+-RUN apk add --no-cache grpc-cpp libprotobuf libcurl
++RUN apk add --no-cache grpc-cpp libprotobuf nghttp2-libs libssl3 libcrypto3 zlib
+ 
+-COPY --from=builder /usr/local/lib/libopentelemetry_proto.so /usr/local/lib/
+ COPY --from=builder /usr/local/bin/currency /usr/local/bin/currency
+ 
+ ARG CURRENCY_PORT=7001
+diff --git a/src/currency/src/logger_common.h b/src/currency/src/logger_common.h
+index 2755107..2017859 100644
+--- a/src/currency/src/logger_common.h
++++ b/src/currency/src/logger_common.h
+@@ -2,36 +2,16 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #include "opentelemetry/logs/provider.h"
+-#include "opentelemetry/sdk/logs/logger.h"
+-#include "opentelemetry/sdk/logs/logger_provider_factory.h"
+-#include "opentelemetry/sdk/logs/batch_log_record_processor_factory.h"
+-#include "opentelemetry/sdk/logs/logger_context_factory.h"
+-#include "opentelemetry/exporters/otlp/otlp_http_log_record_exporter_factory.h"
++#include "opentelemetry/version.h"
+ 
+ using namespace std;
+ namespace nostd     = opentelemetry::nostd;
+-namespace otlp      = opentelemetry::exporter::otlp;
+ namespace logs      = opentelemetry::logs;
+-namespace logs_sdk  = opentelemetry::sdk::logs;
+ 
+ namespace
+ {
+-  std::shared_ptr<logs_sdk::LoggerProvider> initLogger() {
+-    otlp::OtlpHttpLogRecordExporterOptions loggerOptions;
+-    auto exporter  = otlp::OtlpHttpLogRecordExporterFactory::Create(loggerOptions);
+-    auto processor = logs_sdk::BatchLogRecordProcessorFactory::Create(std::move(exporter), {});
+-    std::vector<std::unique_ptr<logs_sdk::LogRecordProcessor>> processors;
+-    processors.push_back(std::move(processor));
+-    auto context = logs_sdk::LoggerContextFactory::Create(std::move(processors));
+-    std::shared_ptr<logs_sdk::LoggerProvider> provider =
+-        logs_sdk::LoggerProviderFactory::Create(std::move(context));
+-    std::shared_ptr<logs::LoggerProvider> api_provider = provider;
+-    opentelemetry::logs::Provider::SetLoggerProvider(api_provider);
+-    return provider;
+-  }
+-
+   nostd::shared_ptr<opentelemetry::logs::Logger> getLogger(std::string name){
+     auto provider = logs::Provider::GetLoggerProvider();
+-    return provider->GetLogger(name + "_logger", name, OPENTELEMETRY_SDK_VERSION);
++    return provider->GetLogger(name + "_logger", name, OPENTELEMETRY_VERSION);
+   }
+ }
+diff --git a/src/currency/src/meter_common.h b/src/currency/src/meter_common.h
+index af32168..d34da3e 100644
+--- a/src/currency/src/meter_common.h
++++ b/src/currency/src/meter_common.h
+@@ -1,38 +1,15 @@
+ // Copyright The OpenTelemetry Authors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-#include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_factory.h"
+ #include "opentelemetry/metrics/provider.h"
+-#include "opentelemetry/sdk/metrics/export/periodic_exporting_metric_reader.h"
+-#include "opentelemetry/sdk/metrics/meter.h"
+-#include "opentelemetry/sdk/metrics/meter_provider.h"
+ 
+ // namespaces
+ namespace common        = opentelemetry::common;
+ namespace metrics_api   = opentelemetry::metrics;
+-namespace metric_sdk    = opentelemetry::sdk::metrics;
+ namespace nostd         = opentelemetry::nostd;
+-namespace otlp_exporter = opentelemetry::exporter::otlp;
+ 
+ namespace
+ {
+-  std::shared_ptr<metric_sdk::MeterProvider> initMeter()
+-  {
+-    // Build MetricExporter
+-    otlp_exporter::OtlpHttpMetricExporterOptions otlpOptions;
+-    auto exporter = otlp_exporter::OtlpHttpMetricExporterFactory::Create(otlpOptions);
+-
+-    // Build MeterProvider and Reader
+-    metric_sdk::PeriodicExportingMetricReaderOptions options;
+-    std::unique_ptr<metric_sdk::MetricReader> reader{
+-        new metric_sdk::PeriodicExportingMetricReader(std::move(exporter), options) };
+-    auto provider = std::make_shared<metric_sdk::MeterProvider>();
+-    provider->AddMetricReader(std::move(reader));
+-    std::shared_ptr<metrics_api::MeterProvider> api_provider = provider;
+-    metrics_api::Provider::SetMeterProvider(api_provider);
+-    return provider;
+-  }
+-
+   nostd::unique_ptr<metrics_api::Counter<uint64_t>> initIntCounter(std::string name, std::string version)
+   {
+     std::string counter_name = name + "_counter";
+diff --git a/src/currency/src/microtel_common.h b/src/currency/src/microtel_common.h
+new file mode 100644
+index 0000000..8d889a8
+--- /dev/null
++++ b/src/currency/src/microtel_common.h
+@@ -0,0 +1,38 @@
++// Copyright The OpenTelemetry Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++#include "adapters/otelcpp/global_registration.hpp"
++#include "microtel/provider.hpp"
++#include "microtel/sdk_builder.hpp"
++#include "opentelemetry/context/propagation/global_propagator.h"
++#include "opentelemetry/context/propagation/text_map_propagator.h"
++#include "opentelemetry/nostd/shared_ptr.h"
++#include "opentelemetry/trace/propagation/http_trace_context.h"
++
++#include <iostream>
++#include <memory>
++
++namespace
++{
++// Replaces initTracer(), initMeter() and initLogger(). One provider serves all
++// three signals and reads the same OTEL_* variables compose.yaml already sets.
++// Returns null if the configuration is invalid.
++std::shared_ptr<microtel::Provider> initTelemetry()
++{
++  auto provider = microtel::SdkBuilder().Build();
++  if (!provider)
++  {
++    std::cerr << "microtel: " << provider.error().message << "\n";
++    return nullptr;
++  }
++  microtel::adapters::otelcpp::RegisterGlobally(*provider);
++
++  // set global propagator
++  opentelemetry::context::propagation::GlobalTextMapPropagator::SetGlobalPropagator(
++      opentelemetry::nostd::shared_ptr<opentelemetry::context::propagation::TextMapPropagator>(
++          new opentelemetry::trace::propagation::HttpTraceContext()));
++
++  return *provider;
++}
++} // namespace
+diff --git a/src/currency/src/server.cpp b/src/currency/src/server.cpp
+index 3ffa524..6d8d331 100644
+--- a/src/currency/src/server.cpp
++++ b/src/currency/src/server.cpp
+@@ -20,6 +20,7 @@
+ #include "opentelemetry/logs/event_id.h"
+ #include "logger_common.h"
+ #include "meter_common.h"
++#include "microtel_common.h"
+ #include "tracer_common.h"
+ 
+ #include <grpcpp/grpcpp.h>
+@@ -357,35 +358,20 @@ int main(int argc, char **argv) {
+ 
+   uint16_t port = atoi(argv[1]);
+ 
+-  auto tracer_provider = initTracer();
+-  auto meter_provider = initMeter();
+-  auto logger_provider = initLogger();
++  const auto telemetry = initTelemetry();
++  if (telemetry == nullptr) {
++    return 1;
++  }
+   currency_counter = initIntCounter("demo.exchange.conversions", version);
+   logger = getLogger(name);
+ 
+   const auto server_shutdown = RunServer(port, shutdown_signals);
+-  const bool tracer_shutdown =
+-      tracer_provider->Shutdown(remainingShutdownTimeout(server_shutdown.deadline));
+-  if (!tracer_shutdown) {
+-    std::cerr << "Tracer provider shutdown failed\n";
+-  }
+-
+-  const bool meter_flush =
+-      meter_provider->ForceFlush(remainingShutdownTimeout(server_shutdown.deadline));
+-  if (!meter_flush) {
+-    std::cerr << "Meter provider flush failed\n";
+-  }
+-
+-  const bool meter_shutdown =
+-      meter_provider->Shutdown(remainingShutdownTimeout(server_shutdown.deadline));
+-  if (!meter_shutdown) {
+-    std::cerr << "Meter provider shutdown failed\n";
+-  }
+-
+-  const bool logger_shutdown =
+-      logger_provider->Shutdown(remainingShutdownTimeout(server_shutdown.deadline));
+-  if (!logger_shutdown) {
+-    std::cerr << "Logger provider shutdown failed\n";
++  // One shutdown flushes and closes traces, metrics and logs.
++  const auto telemetry_shutdown = telemetry->Shutdown(
++      std::chrono::duration_cast<std::chrono::milliseconds>(
++          remainingShutdownTimeout(server_shutdown.deadline)));
++  if (telemetry_shutdown != microtel::Status::Completed) {
++    std::cerr << "Telemetry shutdown failed\n";
+   }
+ 
+   return server_shutdown.succeeded ? 0 : 1;
+diff --git a/src/currency/src/tracer_common.h b/src/currency/src/tracer_common.h
+index cfac43f..799e149 100644
+--- a/src/currency/src/tracer_common.h
++++ b/src/currency/src/tracer_common.h
+@@ -2,16 +2,8 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #pragma once
+-#include "opentelemetry/exporters/otlp/otlp_http_exporter_factory.h"
+-#include "opentelemetry/context/propagation/global_propagator.h"
+ #include "opentelemetry/context/propagation/text_map_propagator.h"
+-#include "opentelemetry/exporters/ostream/span_exporter_factory.h"
+ #include "opentelemetry/nostd/shared_ptr.h"
+-#include "opentelemetry/sdk/trace/batch_span_processor_factory.h"
+-#include "opentelemetry/sdk/trace/tracer_context.h"
+-#include "opentelemetry/sdk/trace/tracer_context_factory.h"
+-#include "opentelemetry/sdk/trace/tracer_provider_factory.h"
+-#include "opentelemetry/trace/propagation/http_trace_context.h"
+ #include "opentelemetry/trace/provider.h"
+ 
+ #include <grpcpp/grpcpp.h>
+@@ -70,31 +62,6 @@ public:
+   ServerContext *context_;
+ };
+ 
+-std::shared_ptr<opentelemetry::sdk::trace::TracerProvider> initTracer()
+-{
+-  auto exporter = opentelemetry::exporter::otlp::OtlpHttpExporterFactory::Create();
+-  auto processor =
+-      opentelemetry::sdk::trace::BatchSpanProcessorFactory::Create(std::move(exporter), {});
+-  std::vector<std::unique_ptr<opentelemetry::sdk::trace::SpanProcessor>> processors;
+-  processors.push_back(std::move(processor));
+-
+-  auto context =
+-      opentelemetry::sdk::trace::TracerContextFactory::Create(std::move(processors));
+-  std::shared_ptr<opentelemetry::sdk::trace::TracerProvider> provider =
+-      opentelemetry::sdk::trace::TracerProviderFactory::Create(std::move(context));
+-  std::shared_ptr<opentelemetry::trace::TracerProvider> api_provider = provider;
+-
+-  // Set the global trace provider
+-  opentelemetry::trace::Provider::SetTracerProvider(api_provider);
+-
+-  // set global propagator
+-  opentelemetry::context::propagation::GlobalTextMapPropagator::SetGlobalPropagator(
+-      opentelemetry::nostd::shared_ptr<opentelemetry::context::propagation::TextMapPropagator>(
+-          new opentelemetry::trace::propagation::HttpTraceContext()));
+-
+-  return provider;
+-}
+-
+ opentelemetry::nostd::shared_ptr<opentelemetry::trace::Tracer> get_tracer(std::string tracer_name)
+ {
+   auto provider = opentelemetry::trace::Provider::GetTracerProvider();
