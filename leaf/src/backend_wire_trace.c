@@ -29,12 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* ExportTraceServiceRequest, ResourceSpans */
-#define TAG_REQUEST_RESOURCE_SPANS TAG(1u, WT_LEN)
-#define TAG_RS_RESOURCE TAG(1u, WT_LEN)
-#define TAG_RS_SCOPE_SPANS TAG(2u, WT_LEN)
-/* ScopeSpans */
-#define TAG_SS_SCOPE TAG(1u, WT_LEN)
+/* ScopeSpans (the rest of the request is backend_wire.h's) */
 #define TAG_SS_SPANS TAG(2u, WT_LEN)
 /* Span */
 #define TAG_SPAN_TRACE_ID TAG(1u, WT_LEN)
@@ -102,8 +97,9 @@ static size_t span_size(const batch_t* b, const span_t* s)
 }
 
 /* Every span as repeated Span fields. */
-static size_t spans_size(const batch_t* b)
+static size_t spans_size(const void* batch)
 {
+    const batch_t* b = (const batch_t*)batch;
     cursor_t c = {0u, 0u};
     span_t s;
     size_t n = 0u;
@@ -160,8 +156,9 @@ static void emit_span(wire_out* out, const batch_t* b, const span_t* s)
     }
 }
 
-static void emit_spans(wire_out* out, const batch_t* b)
+static void emit_spans(wire_out* out, const void* batch)
 {
+    const batch_t* b = (const batch_t*)batch;
     cursor_t c = {0u, 0u};
     span_t s;
     while (!out->failed && microtel_leaf_internal_next_span(b, &c, &s))
@@ -180,39 +177,9 @@ microtel_leaf_status_t microtel_leaf_internal_encode_wire(const microtel_leaf_in
                                                           size_t scratch_size,
                                                           size_t* written)
 {
-    const size_t resource_len = microtel_leaf_internal_wire_attrs_size(ATTRS_RESOURCE, batch, NULL);
-    const size_t scope_len = scope_size(batch);
-    const size_t scope_spans_len =
-        microtel_leaf_internal_wire_len_field(scope_len) + spans_size(batch);
-    const size_t resource_spans_len = microtel_leaf_internal_wire_len_field(resource_len) +
-                                      microtel_leaf_internal_wire_len_field(scope_spans_len);
-    const size_t total = microtel_leaf_internal_wire_len_field(resource_spans_len);
-    wire_out out;
     (void)scratch;
     (void)scratch_size;
-    *written = 0u;
-    if (sink->write == NULL && total > sink->cap)
-    {
-        *written = total;
-        return MICROTEL_LEAF_ERR_BUFFER_SMALL;
-    }
-    out.next = sink->buf;
-    out.sink = sink;
-    out.failed = 0;
-    microtel_leaf_internal_wire_put_varint_field(
-        &out, TAG_REQUEST_RESOURCE_SPANS, resource_spans_len);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RS_RESOURCE, resource_len);
-    microtel_leaf_internal_wire_emit_attrs(&out, ATTRS_RESOURCE, batch, NULL);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RS_SCOPE_SPANS, scope_spans_len);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_SS_SCOPE, scope_len);
-    emit_scope(&out, batch);
-    emit_spans(&out, batch);
-    if (out.failed)
-    {
-        return MICROTEL_LEAF_ERR_ENCODE;
-    }
-    *written = total;
-    return MICROTEL_LEAF_OK;
+    WIRE_REQUEST(ATTRS_RESOURCE, batch, NULL, spans_size, emit_spans, batch, sink, written);
 }
 
 #endif /* MICROTEL_LEAF_TRACES */

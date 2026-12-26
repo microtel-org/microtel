@@ -13,7 +13,7 @@
 # It builds the leaf with every backend (the test-only archives of
 # leaf/CMakeLists.txt) and, for each backend the board has room for, the C
 # runner leaf_target_<backend> with stack measurement on. The runner tests the
-# signals the leaf is built with: -DMICROTEL_LEAF_TRACES / _METRICS select the
+# signals the leaf is built with: -DMICROTEL_LEAF_TRACES / _METRICS / _LOGS select the
 # profile (docs/leaf-metrics-logs-design.md §6). On a hosted board
 # (a Linux process: aarch64 under qemu-aarch64, i686) MICROTEL_LEAF_TARGET_GTEST
 # adds the full gtest leaf suite of tests/unit/leaf/. ctest runs everything,
@@ -52,7 +52,7 @@ set(MICROTEL_UPB_RENAME_HEADER ${MICROTEL_REPO}/third_party/upb/microtel_upb_ren
 set(MICROTEL_BUILD_TESTS ON)
 set(MICROTEL_LEAF_ENCODER "upb" CACHE STRING "" FORCE)
 # The C runners test whatever signals the leaf is built with
-# (MICROTEL_LEAF_TRACES / _METRICS, as leaf-target.sh --profile passes them);
+# (MICROTEL_LEAF_TRACES / _METRICS / _LOGS, as leaf-target.sh --profile passes them);
 # the gtest suite needs traces.
 if(NOT MICROTEL_LEAF_TARGET_GTEST)
     set(MICROTEL_LEAF_TEST_LIBS_ANY_PROFILE ON)
@@ -69,14 +69,30 @@ if(MICROTEL_LEAF_TARGET_BOARD STREQUAL "microbit")
     # vectors' record buffer cut from 16 KiB to 4 KiB (the largest vector needs
     # a little over 3), so the stack has room for the deepest encode
     # (microbit.ld).
-    microtel_leaf_target_runner(leaf_target_wire
-        BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m MEASURE_STACK
-        LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
-        DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
+    # A leaf with every signal has more to test than the RAM holds, so there
+    # it is one runner per signal, each linked with the whole leaf
+    # (docs/leaf-metrics-logs-design.md §6).
+    if(MICROTEL_LEAF_TRACES AND MICROTEL_LEAF_METRICS AND MICROTEL_LEAF_LOGS)
+        foreach(signal traces metrics logs)
+            microtel_leaf_target_runner(leaf_target_wire_${signal}
+                BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m MEASURE_STACK
+                SIGNALS ${signal}
+                LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
+                DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
+        endforeach()
+        set(control_signals SIGNALS traces)
+    else()
+        microtel_leaf_target_runner(leaf_target_wire
+            BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m MEASURE_STACK
+            LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
+            DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096)
+        set(control_signals "")
+    endif()
     # The control: an unaligned load that must fault, so the runner's buffers
     # at odd offsets are known to run on a core that would catch a bad access.
     microtel_leaf_target_runner(leaf_target_alignment_control
         BACKEND wire LIB microtel_leaf_wire PLATFORM cortex-m
+        ${control_signals}
         LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/microbit.ld
         DEFINES MICROTEL_LEAF_VECTORS_RECORD_BYTES=4096 LEAF_TARGET_EXPECT_ALIGNMENT_FAULT=1)
 elseif(MICROTEL_LEAF_TARGET_BOARD STREQUAL "mps2-an386")

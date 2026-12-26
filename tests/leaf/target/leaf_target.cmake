@@ -3,11 +3,12 @@
 #
 # microtel_leaf_target_runner(<name> BACKEND <upb|wire> LIB <leaf target>
 #                             PLATFORM <hosted|cortex-m> [LINKER_SCRIPT <file>]
-#                             [MEASURE_STACK] [DEFINES <...>])
+#                             [MEASURE_STACK] [DEFINES <...>]
+#                             [SIGNALS <traces|metrics|logs...>])
 #
 # One build of the target test runner (leaf_target_test.c) against one leaf
-# archive, testing the signals that archive is built with. The golden vectors
-# of those signals are compiled in, since a bare-metal target has no file
+# archive, testing the signals that archive is built with, or only SIGNALS of
+# them. The golden vectors of those signals are compiled in, since a bare-metal target has no file
 # system. Included by tests/unit/leaf/ (the host build, run by ctest) and
 # by this directory's CMakeLists.txt (the cross builds).
 
@@ -16,9 +17,11 @@ get_filename_component(MICROTEL_LEAF_TARGET_REPO ${CMAKE_CURRENT_LIST_DIR}/../..
 
 # Writes <binary dir>/leaf_target_golden_<signals>.c from the committed
 # tests/leaf/vectors/*.bin of the signals a runner's leaf is built with (the
-# trace vectors, the metrics_*.bin ones, and with the histogram kind the
-# metrics_histogram*.bin ones), once per directory and set, and returns its
-# path. <signals> is a list of `traces`, `metrics` and `histogram`.
+# trace vectors, the metrics_*.bin ones, with the histogram kind the
+# metrics_histogram*.bin ones, the logs_*.bin ones, and with traces and logs
+# logs_in_span.bin), once per directory and set, and returns its path.
+# <signals> is a list of `traces`, `metrics`, `histogram`, `logs` and
+# `logs_in_span`.
 function(microtel_leaf_target_golden out_var signals)
     string(REPLACE ";" "_" set_name "${signals}")
     set(out ${CMAKE_CURRENT_BINARY_DIR}/leaf_target_golden_${set_name}.c)
@@ -30,6 +33,10 @@ function(microtel_leaf_target_golden out_var signals)
             set(signal histogram)
         elseif(stem MATCHES "^metrics_")
             set(signal metrics)
+        elseif(stem STREQUAL "logs_in_span")
+            set(signal logs_in_span)
+        elseif(stem MATCHES "^logs_")
+            set(signal logs)
         else()
             set(signal traces)
         endif()
@@ -64,7 +71,8 @@ endfunction()
 
 # The signals `lib` is built with, from the switches it passes on (leaf/
 # CMakeLists.txt makes them PUBLIC compile definitions), as a list of
-# `traces`, `metrics` and, for the histogram kind, `histogram`.
+# `traces`, `metrics`, `histogram` for the histogram kind, `logs`, and
+# `logs_in_span` for logs with traces.
 function(microtel_leaf_target_signals out_var lib)
     get_target_property(defs ${lib} INTERFACE_COMPILE_DEFINITIONS)
     set(signals "")
@@ -77,12 +85,31 @@ function(microtel_leaf_target_signals out_var lib)
             list(APPEND signals histogram)
         endif()
     endif()
+    if("MICROTEL_LEAF_LOGS=1" IN_LIST defs)
+        list(APPEND signals logs)
+        if("traces" IN_LIST signals)
+            list(APPEND signals logs_in_span)
+        endif()
+    endif()
     set(${out_var} ${signals} PARENT_SCOPE)
 endfunction()
 
 function(microtel_leaf_target_runner name)
-    cmake_parse_arguments(LT "MEASURE_STACK" "BACKEND;LIB;PLATFORM;LINKER_SCRIPT" "DEFINES" ${ARGN})
+    cmake_parse_arguments(LT "MEASURE_STACK" "BACKEND;LIB;PLATFORM;LINKER_SCRIPT" "DEFINES;SIGNALS" ${ARGN})
     microtel_leaf_target_signals(signals ${LT_LIB})
+    if(LT_SIGNALS)
+        foreach(signal traces metrics logs)
+            if(NOT signal IN_LIST LT_SIGNALS)
+                # With its kinds and forms: metrics' histogram, logs_in_span.
+                list(FILTER signals EXCLUDE REGEX "^${signal}")
+                if(signal STREQUAL "metrics")
+                    list(REMOVE_ITEM signals histogram)
+                endif()
+                string(TOUPPER ${signal} signal_upper)
+                list(APPEND LT_DEFINES LEAF_TARGET_TEST_${signal_upper}=0)
+            endif()
+        endforeach()
+    endif()
     microtel_leaf_target_golden(golden "${signals}")
     if(LT_PLATFORM STREQUAL "cortex-m")
         set(platform_source ${MICROTEL_LEAF_TARGET_DIR}/leaf_target_cortex_m.c)
@@ -94,6 +121,7 @@ function(microtel_leaf_target_runner name)
         ${platform_source}
         ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/leaf_vectors.c
         ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/leaf_metrics_vectors.c
+        ${MICROTEL_LEAF_TARGET_REPO}/tests/leaf/vectors/leaf_logs_vectors.c
         ${golden})
     target_include_directories(${name} PRIVATE
         ${MICROTEL_LEAF_TARGET_DIR}

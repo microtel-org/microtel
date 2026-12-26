@@ -37,11 +37,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* ExportMetricsServiceRequest, ResourceMetrics, ScopeMetrics */
-#define TAG_REQUEST_RESOURCE_METRICS TAG(1u, WT_LEN)
-#define TAG_RM_RESOURCE TAG(1u, WT_LEN)
-#define TAG_RM_SCOPE_METRICS TAG(2u, WT_LEN)
-#define TAG_SM_SCOPE TAG(1u, WT_LEN)
+/* ScopeMetrics (the rest of the request is backend_wire.h's) */
 #define TAG_SM_METRICS TAG(2u, WT_LEN)
 /* Metric */
 #define TAG_METRIC_NAME TAG(1u, WT_LEN)
@@ -170,8 +166,9 @@ static size_t metric_size(const batch_t* b, const metric_t* m)
 }
 
 /* Every metric as repeated Metric fields. */
-static size_t metrics_size(const batch_t* b)
+static size_t metrics_size(const void* batch)
 {
+    const batch_t* b = (const batch_t*)batch;
     cursor_t c = {0u, 0u};
     metric_t m;
     size_t n = 0u;
@@ -280,8 +277,9 @@ static void emit_metric(wire_out* out, const batch_t* b, const metric_t* m)
     }
 }
 
-static void emit_metrics(wire_out* out, const batch_t* b)
+static void emit_metrics(wire_out* out, const void* batch)
 {
+    const batch_t* b = (const batch_t*)batch;
     cursor_t c = {0u, 0u};
     metric_t m;
     while (!out->failed && microtel_leaf_internal_next_metric(b, &c, &m))
@@ -301,40 +299,10 @@ microtel_leaf_status_t microtel_leaf_internal_encode_wire_metrics(
     size_t scratch_size,
     size_t* written)
 {
-    const size_t resource_len =
-        microtel_leaf_internal_wire_attrs_size(ATTRS_METRICS_RESOURCE, NULL, batch);
-    const size_t scope_len = metrics_scope_size(batch);
-    const size_t scope_metrics_len =
-        microtel_leaf_internal_wire_len_field(scope_len) + metrics_size(batch);
-    const size_t resource_metrics_len = microtel_leaf_internal_wire_len_field(resource_len) +
-                                        microtel_leaf_internal_wire_len_field(scope_metrics_len);
-    const size_t total = microtel_leaf_internal_wire_len_field(resource_metrics_len);
-    wire_out out;
     (void)scratch;
     (void)scratch_size;
-    *written = 0u;
-    if (sink->write == NULL && total > sink->cap)
-    {
-        *written = total;
-        return MICROTEL_LEAF_ERR_BUFFER_SMALL;
-    }
-    out.next = sink->buf;
-    out.sink = sink;
-    out.failed = 0;
-    microtel_leaf_internal_wire_put_varint_field(
-        &out, TAG_REQUEST_RESOURCE_METRICS, resource_metrics_len);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RM_RESOURCE, resource_len);
-    microtel_leaf_internal_wire_emit_attrs(&out, ATTRS_METRICS_RESOURCE, NULL, batch);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RM_SCOPE_METRICS, scope_metrics_len);
-    microtel_leaf_internal_wire_put_varint_field(&out, TAG_SM_SCOPE, scope_len);
-    emit_metrics_scope(&out, batch);
-    emit_metrics(&out, batch);
-    if (out.failed)
-    {
-        return MICROTEL_LEAF_ERR_ENCODE;
-    }
-    *written = total;
-    return MICROTEL_LEAF_OK;
+    WIRE_REQUEST(
+        ATTRS_METRICS_RESOURCE, NULL, batch, metrics_size, emit_metrics, batch, sink, written);
 }
 
 #endif /* MICROTEL_LEAF_METRICS */

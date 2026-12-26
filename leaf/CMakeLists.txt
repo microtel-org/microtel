@@ -120,10 +120,12 @@ set(MICROTEL_LEAF_CORE_SOURCES
     src/leaf_arena.c
     src/leaf_trace.c
     src/leaf_metrics.c
-    src/leaf_metrics_histogram.c)
-set(MICROTEL_LEAF_UPB_SOURCES src/backend_upb.c src/backend_upb_trace.c src/backend_upb_metrics.c)
+    src/leaf_metrics_histogram.c
+    src/leaf_logs.c)
+set(MICROTEL_LEAF_UPB_SOURCES
+    src/backend_upb.c src/backend_upb_trace.c src/backend_upb_metrics.c src/backend_upb_logs.c)
 set(MICROTEL_LEAF_WIRE_SOURCES
-    src/backend_wire.c src/backend_wire_trace.c src/backend_wire_metrics.c)
+    src/backend_wire.c src/backend_wire_trace.c src/backend_wire_metrics.c src/backend_wire_logs.c)
 
 # Only the upb backend's files include upb headers; they need the rename
 # header forced in so they call the renamed runtime (ICP 0020 Decision 4).
@@ -137,7 +139,8 @@ endif()
 #
 # One leaf archive: the core plus one backend, named to leaf_trace.c through
 # MICROTEL_LEAF_BACKEND_ENCODE (§2.1); leaf_metrics.c appends `_metrics` to it
-# for the backend's metrics entry point (docs/leaf-metrics-logs-design.md §1.4). `dual` is the test-only form that links
+# for the backend's metrics entry point, and leaf_logs.c `_logs`
+# (docs/leaf-metrics-logs-design.md §1.4). `dual` is the test-only form that links
 # every backend behind a runtime switch (tests/leaf/dual/), for the byte-
 # identity comparison of §7.2; the extra sources supply its entry point.
 # SWITCHES replaces the configured MICROTEL_LEAF_SWITCHES, for a test-only
@@ -193,17 +196,19 @@ microtel_leaf_add_library(microtel_leaf ${MICROTEL_LEAF_ENCODER})
 # Test-only, never installed or exported: the backends that microtel_leaf was
 # not built with, so each backend gets its own test binary from one test source
 # (tests/unit/leaf/), and microtel_leaf_dual for the differential comparison.
+set(MICROTEL_LEAF_ALL_ON MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1
+    MICROTEL_LEAF_METRIC_HISTOGRAM=1 MICROTEL_LEAF_LOGS=1)
 if(MICROTEL_LEAF_TEST_LIBS)
     foreach(backend wire upb)
         if(NOT backend STREQUAL MICROTEL_LEAF_ENCODER)
             microtel_leaf_add_library(microtel_leaf_${backend} ${backend})
         endif()
     endforeach()
-    # The dual archive has traces and metrics with every kind, whatever the
-    # configured switches: it compares the backends' bytes for both signals.
+    # The dual archive has every signal and metric kind, whatever the
+    # configured switches: it compares the backends' bytes for each signal.
     microtel_leaf_add_library(microtel_leaf_dual dual
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c
-        SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
+        SWITCHES ${MICROTEL_LEAF_ALL_ON})
     target_include_directories(microtel_leaf_dual PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual)
     # The core with traces compiled out, for the tests of what a leaf without
@@ -218,10 +223,14 @@ if(MICROTEL_LEAF_TEST_LIBS)
             SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1)
         microtel_leaf_add_library(microtel_leaf_metrics_histogram_${backend} ${backend}
             SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
+        # The logs-only profile, for the logs tests
+        # (tests/unit/leaf/leaf_logs_test.cpp).
+        microtel_leaf_add_library(microtel_leaf_logs_${backend} ${backend}
+            SWITCHES MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_LOGS=1)
         # Every signal the leaf has, and every kind: the all-on profile, for
-        # the collector tests (tests/conformance/leaf/).
+        # the target runner and the collector tests (tests/conformance/leaf/).
         microtel_leaf_add_library(microtel_leaf_all_on_${backend} ${backend}
-            SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
+            SWITCHES ${MICROTEL_LEAF_ALL_ON})
     endforeach()
 endif()
 
@@ -230,7 +239,7 @@ endif()
 if(NOT MICROTEL_LEAF_STANDALONE AND MICROTEL_BUILD_FUZZ AND CMAKE_C_COMPILER_ID MATCHES "Clang")
     microtel_leaf_add_library(microtel_leaf_dual_fuzz dual
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual/leaf_dual.c
-        SWITCHES MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_HISTOGRAM=1)
+        SWITCHES ${MICROTEL_LEAF_ALL_ON})
     target_include_directories(microtel_leaf_dual_fuzz PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/../tests/leaf/dual)
     target_compile_options(microtel_leaf_dual_fuzz PRIVATE

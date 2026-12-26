@@ -1,0 +1,13 @@
+# The public globals a leaf built with logs defines beyond
+# leaf-public-symbols.txt (docs/leaf-metrics-logs-design.md §3.1, #569), one per
+# line as `<group> <symbol>`. ci/scripts/symbol-scan.sh adds the `logs` group
+# when libmicrotel_leaf.a defines microtel_leaf_logs_attach, and the
+# `logs+traces` group when it also defines microtel_leaf_span_start: so a build
+# without logs defines none of these, and microtel_leaf_log_emit_in_span is
+# there exactly when traces and logs both are.
+logs microtel_leaf_logs_attach
+logs microtel_leaf_log_emit
+logs microtel_leaf_logs_encode
+logs microtel_leaf_logs_encode_to
+logs microtel_leaf_logs_encoded_size
+logs+traces microtel_leaf_log_emit_in_span

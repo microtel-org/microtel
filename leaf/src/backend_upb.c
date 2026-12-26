@@ -127,9 +127,9 @@ void microtel_leaf_internal_upb_set_scope(const microtel_leaf_internal_batch* ba
                                           opentelemetry_proto_common_v1_InstrumentationScope* scope)
 {
     opentelemetry_proto_common_v1_InstrumentationScope_set_name(
-        scope, view(batch->scope_name, batch->scope_name_len));
+        scope, view(batch->scope.name, batch->scope.name_len));
     opentelemetry_proto_common_v1_InstrumentationScope_set_version(
-        scope, view(batch->scope_version, batch->scope_version_len));
+        scope, view(batch->scope.version, batch->scope.version_len));
 }
 
 microtel_leaf_status_t microtel_leaf_internal_upb_deliver(const microtel_leaf_internal_sink* sink,

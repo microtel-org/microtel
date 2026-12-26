@@ -289,9 +289,9 @@ static int build_scope_metrics(const batch_t* b,
     if (ok)
     {
         opentelemetry_proto_common_v1_InstrumentationScope_set_name(
-            scope, view(b->scope_name, b->scope_name_len));
+            scope, view(b->scope.name, b->scope.name_len));
         opentelemetry_proto_common_v1_InstrumentationScope_set_version(
-            scope, view(b->scope_version, b->scope_version_len));
+            scope, view(b->scope.version, b->scope.version_len));
     }
     while (ok && microtel_leaf_internal_next_metric(b, &c, &m))
     {

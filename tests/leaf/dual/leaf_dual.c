@@ -52,3 +52,19 @@ microtel_leaf_status_t microtel_leaf_internal_encode_dual_metrics(
     return microtel_leaf_internal_encode_upb_metrics(batch, sink, scratch, scratch_size, written);
 }
 #endif /* MICROTEL_LEAF_METRICS */
+
+#if MICROTEL_LEAF_LOGS
+microtel_leaf_status_t microtel_leaf_internal_encode_dual_logs(
+    const microtel_leaf_internal_logs_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written)
+{
+    if (s_backend == MICROTEL_LEAF_DUAL_WIRE)
+    {
+        return microtel_leaf_internal_encode_wire_logs(batch, sink, scratch, scratch_size, written);
+    }
+    return microtel_leaf_internal_encode_upb_logs(batch, sink, scratch, scratch_size, written);
+}
+#endif /* MICROTEL_LEAF_LOGS */

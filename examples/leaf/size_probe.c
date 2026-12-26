@@ -13,7 +13,9 @@
  *   - metrics: attaches three instruments (a counter, an up-down counter and
  *     a gauge), and with the histogram kind a fourth (a histogram with four
  *     bounds), records one series each with one attribute, and streams the
- *     payload.
+ *     payload;
+ *   - logs: emits two records with 32-byte bodies, the first with one
+ *     attribute, and with traces the second in a span, and streams the payload.
  *
  * The CI job `leaf-footprint` links it with each backend for Cortex-M0+,
  * Cortex-M4 and aarch64 Linux with --gc-sections, so only the code such a
@@ -48,6 +50,16 @@
 #define PROBE_SERIES_BUFFER_BYTES 208u
 #endif
 
+/* The log buffer: the least the attach takes with the default 128-byte bodies
+ * (leaf.h) is 172 bytes, or 196 with traces for a record's ids; the two
+ * records need 20 + 2 * (24 + 32) and one packed attribute (24 plus its key):
+ * 168 bytes, or 192 with one record's ids. */
+#if MICROTEL_LEAF_TRACES
+#define PROBE_LOG_BUFFER_BYTES 200u
+#else
+#define PROBE_LOG_BUFFER_BYTES 176u
+#endif
+
 /* upb only (build with -DPROBE_WITH_SCRATCH): the encode arena for the same
  * payload, which needs a little over 1.25 KiB on a 64-bit target. wire
  * ignores `scratch` and allocates nothing, so its probe has none. */
@@ -66,6 +78,9 @@ static microtel_leaf_t g_leaf;
 static uint8_t g_records[PROBE_RECORD_BUFFER_BYTES];
 #if MICROTEL_LEAF_METRICS
 static uint8_t g_series[PROBE_SERIES_BUFFER_BYTES];
+#endif
+#if MICROTEL_LEAF_LOGS
+static uint8_t g_logs[PROBE_LOG_BUFFER_BYTES];
 #endif
 #ifdef PROBE_WITH_SCRATCH
 static uint64_t g_scratch[PROBE_SCRATCH_BYTES / sizeof(uint64_t)];
@@ -246,6 +261,52 @@ static microtel_leaf_status_t probe_metrics(const microtel_leaf_kv_t* attr)
 }
 #endif
 
+#if MICROTEL_LEAF_LOGS
+/* The second record: in a span when traces are compiled in. */
+static microtel_leaf_status_t probe_second_log(const char* body, size_t len)
+{
+#if MICROTEL_LEAF_TRACES
+    microtel_leaf_span_t span = 0;
+    microtel_leaf_status_t st =
+        microtel_leaf_span_start(&g_leaf, &span, "op", 2u, MICROTEL_LEAF_SPAN_KIND_INTERNAL, NULL);
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_log_emit_in_span(
+            &g_leaf, span, MICROTEL_LEAF_SEVERITY_ERROR, body, len, NULL, 0u);
+    }
+    return st;
+#else
+    return microtel_leaf_log_emit(&g_leaf, MICROTEL_LEAF_SEVERITY_ERROR, body, len, NULL, 0u);
+#endif
+}
+
+/* Two records with 32-byte bodies, streamed. */
+static microtel_leaf_status_t probe_logs(const microtel_leaf_kv_t* attr)
+{
+    static const char kReady[] = "sensor bus ready, 4 devices seen";
+    static const char kTimeout[] = "i2c timeout on bus 1, will retry";
+    microtel_leaf_logs_config_t config = {0};
+    size_t written = 0;
+    microtel_leaf_status_t st;
+    config.struct_size = (uint32_t)sizeof(config);
+    st = microtel_leaf_logs_attach(&g_leaf, &config, g_logs, sizeof(g_logs));
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_log_emit(
+            &g_leaf, MICROTEL_LEAF_SEVERITY_INFO, kReady, sizeof(kReady) - 1u, attr, 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = probe_second_log(kTimeout, sizeof(kTimeout) - 1u);
+    }
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = microtel_leaf_logs_encode_to(&g_leaf, probe_write, NULL, &written);
+    }
+    return st;
+}
+#endif
+
 int main(void)
 {
     static const char kService[] = "probe";
@@ -290,6 +351,12 @@ int main(void)
     if (st == MICROTEL_LEAF_OK)
     {
         st = probe_metrics(&attr);
+    }
+#endif
+#if MICROTEL_LEAF_LOGS
+    if (st == MICROTEL_LEAF_OK)
+    {
+        st = probe_logs(&attr);
     }
 #endif
     microtel_leaf_free(&g_leaf);
