@@ -69,6 +69,27 @@ examples/otelcpp-apps/clp/capture.sh localhost/clp-s:microtel build/apps/clp-arc
 examples/otelcpp-apps/clp/compare.py build/apps/clp-original build/apps/clp-microtel
 ```
 
+## Traffic Server's otel_tracer plugin
+
+[Apache Traffic Server](https://github.com/apache/trafficserver) is a caching
+proxy. Its experimental `otel_tracer` plugin makes a span for each request and
+passes the trace on in B3 headers. The original is linked to opentelemetry-cpp
+1.19.0, built as the plugin's documentation says. Only the server and this plugin
+are built.
+
+```bash
+git clone https://github.com/apache/trafficserver.git build/apps/trafficserver
+git -C build/apps/trafficserver checkout cb2fd211e1ffc160e45e914125dca13c40d4cc38
+podman build -f examples/otelcpp-apps/trafficserver/Containerfile -t localhost/trafficserver:original build/apps/trafficserver
+git -C build/apps/trafficserver apply "$PWD/examples/otelcpp-apps/trafficserver/trafficserver.patch"
+podman build "${shim[@]}" --build-arg BASE=tools \
+    -f examples/otelcpp-apps/trafficserver/Containerfile -t localhost/trafficserver:microtel build/apps/trafficserver
+
+examples/otelcpp-apps/trafficserver/capture.sh localhost/trafficserver:original build/apps/trafficserver-original
+examples/otelcpp-apps/trafficserver/capture.sh localhost/trafficserver:microtel build/apps/trafficserver-microtel
+examples/otelcpp-apps/trafficserver/compare.py build/apps/trafficserver-original build/apps/trafficserver-microtel
+```
+
 ## Licences
 
 Each patch changes files that belong to its application, under the

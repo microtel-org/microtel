@@ -15,6 +15,7 @@ scripts and the commands are in
 | OpenTelemetry Demo, currency service | 3.2.0, `a099e92` | Traces, metrics, logs | See its [README](../examples/otel-demo-currency/README.md#results) | Same | Same |
 | [hermes](https://github.com/jgomezselles/hermes), an HTTP/2 load generator, MIT | `f39acb0`, opentelemetry-cpp 1.23.0 | Traces, metrics | Everything the application records: 264 fields equal, 35 known differences, none unexpected. Every request that reached the server carried a `traceparent`, and those whose span was exported matched it. The counters and the histogram's count equal the totals hermes prints. hermes's own 194 unit tests pass | [Below](#hermes) | TLS to the server; runs longer than about 5 seconds; more than 20 requests a second |
 | [CLP](https://github.com/y-scope/clp)'s `clp-s`, a search tool for compressed logs, Apache-2.0 | `4365bdd`, opentelemetry-cpp 1.27.0 | Traces | A process that ends in about 0.2 seconds and exports only while it shuts down: the span of each of 12 searches arrived. 542 fields equal, 60 known differences, none unexpected. Service name and endpoint from the OpenTelemetry variables; the search results and exit status are the same with no collector | A newer compiler; [below](#clp-s) | Its option to write spans to stderr, which microtel does not have; `clp-s` started by CLP's own services; its unit tests |
+| [Traffic Server](https://github.com/apache/trafficserver)'s `otel_tracer` plugin, a caching proxy, Apache-2.0 | `cb2fd21`, opentelemetry-cpp 1.19.0 | Traces | The shim inside a plugin that the server loads; every span field; B3 headers, read in both forms and written; the batch settings; the span of a request made just before the server stops. 376 fields equal, 74 known differences, none unexpected; 10 of the 74 are the faults in the next column | **Sampling is wrong in two ways**, and nothing in the plugin can fix them. The plugin's own changes are [below](#traffic-servers-otel_tracer-plugin) | Whether both SDKs sample the same trace ids at one ratio; HTTP/2 and TLS; the server's own process manager; load |
 
 "Known differences" are the ones listed under [Differences in every
 application](#differences-in-every-application) and under the application. The
@@ -83,3 +84,26 @@ What else the runs showed:
   the key twice, which OTLP does not allow.
 - When the collector cannot be reached, opentelemetry-cpp prints an error and
   microtel prints nothing.
+
+### Traffic Server's otel_tracer plugin
+
+Patch:
+[`trafficserver.patch`](../examples/otelcpp-apps/trafficserver/trafficserver.patch).
+
+**Sampling.** The plugin uses a parent-based sampler over a ratio sampler. Both
+faults are in microtel's SDK, not in the shim:
+
+| What goes wrong | Effect |
+|---|---|
+| `MakeParentBasedSampler` asks its root sampler when the parent is not sampled. The OpenTelemetry specification's default is not to sample | A request whose B3 headers say not to sample, or say nothing, gets a span at the default ratio of 1.0, and the server behind is told to sample. It should get neither |
+| A span that is not sampled has no trace or span id | At a ratio of 0.5, about half of the requests were passed on without B3 headers, so the next service starts another trace and decides for itself. opentelemetry-cpp sends the ids with `X-B3-Sampled: 0` |
+
+The share of traces sampled is right: 209 of 400, against 208 in the original, at
+a ratio of 0.5. Every one of those requests was passed on with the ids of its span.
+
+| Change | Why |
+|---|---|
+| Strips `/v1/traces` from the URL, and uses `http://localhost:4318` when there is none | As for hermes |
+| Uses `OPENTELEMETRY_VERSION` for the tracer's version | `OPENTELEMETRY_SDK_VERSION` is defined by the SDK's headers. The version is that of the API headers, so it changes from 1.19.0 to 1.28.0 |
+| Builds microtel as position-independent code | Its static libraries go into a shared object |
+| `auto_option(OTEL_TRACER ...)` no longer needs opentelemetry-cpp, protobuf and curl | They are not used |

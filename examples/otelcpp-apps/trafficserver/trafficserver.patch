@@ -1,0 +1,194 @@
+Builds Apache Traffic Server's otel_tracer plugin with microtel's opentelemetry-cpp
+shim instead of opentelemetry-cpp's SDK and OTLP exporter.
+
+Applies to https://github.com/apache/trafficserver, commit
+cb2fd211e1ffc160e45e914125dca13c40d4cc38:
+
+    git apply trafficserver.patch
+
+The files it changes are part of Apache Traffic Server, licensed to the Apache
+Software Foundation under one or more contributor license agreements, Apache-2.0.
+Each says what The microtel Authors changed.
+
+SPDX-License-Identifier: Apache-2.0
+
+diff --git a/cmake/ExperimentalPlugins.cmake b/cmake/ExperimentalPlugins.cmake
+index e11ad14ff..26dadad4f 100644
+--- a/cmake/ExperimentalPlugins.cmake
++++ b/cmake/ExperimentalPlugins.cmake
+@@ -63,7 +63,8 @@ auto_option(MEMCACHE FEATURE_VAR BUILD_MEMCACHE DEFAULT ${_DEFAULT})
+ auto_option(MEMORY_PROFILE FEATURE_VAR BUILD_MEMORY_PROFILE DEFAULT ${_DEFAULT})
+ auto_option(MONEY_TRACE FEATURE_VAR BUILD_MONEY_TRACE DEFAULT ${_DEFAULT})
+ auto_option(MP4 FEATURE_VAR BUILD_MP4 DEFAULT ${_DEFAULT})
+-auto_option(OTEL_TRACER FEATURE_VAR BUILD_OTEL_TRACER PACKAGE_DEPENDS opentelemetry Protobuf CURL DEFAULT ${_DEFAULT})
++# Modified in 2026 by The microtel Authors: the plugin links microtel, not opentelemetry-cpp.
++auto_option(OTEL_TRACER FEATURE_VAR BUILD_OTEL_TRACER DEFAULT ${_DEFAULT})
+ auto_option(RATE_LIMIT FEATURE_VAR BUILD_RATE_LIMIT DEFAULT ${_DEFAULT})
+ auto_option(REALIP FEATURE_VAR BUILD_REALIP DEFAULT ${_DEFAULT})
+ auto_option(SSLHEADERS FEATURE_VAR BUILD_SSLHEADERS DEFAULT ${_DEFAULT})
+diff --git a/plugins/experimental/otel_tracer/CMakeLists.txt b/plugins/experimental/otel_tracer/CMakeLists.txt
+index 4d597219a..b2af73efe 100644
+--- a/plugins/experimental/otel_tracer/CMakeLists.txt
++++ b/plugins/experimental/otel_tracer/CMakeLists.txt
+@@ -15,17 +15,28 @@
+ #
+ #######################
+ 
++# Modified in 2026 by The microtel Authors: links microtel's opentelemetry-cpp shim.
++#
++# microtel replaces opentelemetry-cpp's SDK and OTLP exporter. The shim fetches
++# opentelemetry-cpp's header-only API and builds nothing else from it.
++set(MICROTEL_GIT_TAG
++    "master"
++    CACHE STRING "microtel tag, branch or commit"
++)
++include(FetchContent)
++FetchContent_Declare(
++  microtel
++  GIT_REPOSITORY https://github.com/microtel-org/microtel.git
++  GIT_TAG ${MICROTEL_GIT_TAG}
++)
++set(MICROTEL_BUILD_OTELCPP_SHIM
++    ON
++    CACHE BOOL "" FORCE
++)
++# The static libraries go into a plugin, which is a shared object.
++set(CMAKE_POSITION_INDEPENDENT_CODE ON)
++FetchContent_MakeAvailable(microtel)
++
+ add_atsplugin(otel_tracer otel_tracer.cc)
+-if(CMAKE_LINK_GROUP_USING_RESCAN_SUPPORTED OR CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED)
+-  string(JOIN "," opentelemetry_LIBRARIES_CSV ${opentelemetry_LIBRARIES})
+-  target_link_libraries(
+-    otel_tracer PRIVATE "$<LINK_GROUP:RESCAN,${opentelemetry_LIBRARIES_CSV},protobuf::libprotobuf,CURL::libcurl>"
+-  )
+-elseif(APPLE)
+-  target_link_libraries(otel_tracer PRIVATE ${opentelemetry_LIBRARIES} protobuf::libprotobuf CURL::libcurl)
+-else()
+-  target_link_libraries(
+-    otel_tracer PRIVATE -Wl,--start-group ${opentelemetry_LIBRARIES} protobuf::libprotobuf CURL::libcurl -Wl,--end-group
+-  )
+-endif()
++target_link_libraries(otel_tracer PRIVATE microtel_sdk microtel_otelcpp_shim)
+ verify_global_plugin(otel_tracer)
+diff --git a/plugins/experimental/otel_tracer/tracer_common.h b/plugins/experimental/otel_tracer/tracer_common.h
+index cc88fb124..ff99ed42b 100644
+--- a/plugins/experimental/otel_tracer/tracer_common.h
++++ b/plugins/experimental/otel_tracer/tracer_common.h
+@@ -15,46 +15,28 @@
+ */
+ 
+ #pragma once
+-#include "opentelemetry/exporters/otlp/otlp_http_exporter.h"
+-#include "opentelemetry/sdk/trace/batch_span_processor.h"
+-#include "opentelemetry/sdk/trace/span_data.h"
+-#include "opentelemetry/trace/propagation/jaeger.h"
+-#include "opentelemetry/trace/propagation/b3_propagator.h"
++// Modified in 2026 by The microtel Authors: exports through microtel.
++#include "adapters/otelcpp/tracer_shim.hpp"
++#include "microtel/provider.hpp"
++#include "microtel/sampler.hpp"
++#include "microtel/sdk_builder.hpp"
+ 
+-#include "opentelemetry/exporters/ostream/span_exporter.h"
+-#include "opentelemetry/sdk/trace/simple_processor.h"
+-#include "opentelemetry/sdk/trace/tracer_context.h"
+-#include "opentelemetry/sdk/trace/tracer_provider.h"
++#include "opentelemetry/trace/propagation/b3_propagator.h"
+ #include "opentelemetry/trace/provider.h"
+ 
+ #include "opentelemetry/context/propagation/global_propagator.h"
+ #include "opentelemetry/context/propagation/text_map_propagator.h"
+-#include "opentelemetry/trace/propagation/http_trace_context.h"
+-
+-#include "opentelemetry/sdk/trace/samplers/always_off.h"
+-#include "opentelemetry/sdk/trace/samplers/always_on.h"
+-#include "opentelemetry/sdk/trace/samplers/parent.h"
+-#include "opentelemetry/sdk/trace/samplers/trace_id_ratio.h"
+-
+-#include "opentelemetry/exporters/otlp/otlp_http_exporter_factory.h"
+-#include "opentelemetry/sdk/trace/simple_processor_factory.h"
+-#include "opentelemetry/sdk/trace/batch_span_processor_factory.h"
+-#include "opentelemetry/sdk/trace/batch_span_processor_options.h"
+-#include "opentelemetry/sdk/trace/tracer_context_factory.h"
+-#include "opentelemetry/sdk/trace/tracer_provider_factory.h"
+ 
++#include <chrono>
+ #include <cstring>
+ #include <iostream>
+ #include <vector>
+ #include <string>
+-#include "opentelemetry/ext/http/client/http_client.h"
+ #include "opentelemetry/nostd/shared_ptr.h"
+ 
+ namespace trace    = opentelemetry::trace;
+ namespace nostd    = opentelemetry::nostd;
+-namespace sdktrace = opentelemetry::sdk::trace;
+ namespace context  = opentelemetry::context;
+-namespace otlp     = opentelemetry::exporter::otlp;
+ namespace
+ {
+ constexpr const char *attrHttpStatusCode = {"http.status_code"};
+@@ -122,38 +104,24 @@ struct ExtraRequestData {
+ void
+ InitTracer(const std::string &url, const std::string &service_name, double rate, int qsize, int delay, int bsize)
+ {
+-  otlp::OtlpHttpExporterOptions opts;
+-
+-  if (url != "") {
+-    opts.url = url;
++  // microtel adds the signal's path to the endpoint itself, and has no default endpoint.
++  auto built =
++    microtel::SdkBuilder()
++      .WithEndpoint(url.empty() ? "http://localhost:4318" : url.substr(0, url.rfind("/v1/traces")))
++      .WithServiceName(service_name)
++      .WithResource({{"version", std::int64_t{1}}})
++      .WithBatch({.max_queue_size        = static_cast<std::uint32_t>(qsize),
++                  .max_export_batch_size = static_cast<std::uint32_t>(bsize),
++                  .schedule_delay        = std::chrono::milliseconds(delay)})
++      .WithSampler(microtel::MakeParentBasedSampler(microtel::MakeTraceIdRatioSampler(rate)))
++      .Build();
++  if (!built) {
++    TSError("[otel_tracer][%s] No traces will be sent: %s", __FUNCTION__, built.error().message.c_str());
++    return;
+   }
+ 
+-  auto exporter = otlp::OtlpHttpExporterFactory::Create(opts);
+-
+-  sdktrace::BatchSpanProcessorOptions options{};
+-  options.max_queue_size        = qsize;
+-  options.schedule_delay_millis = std::chrono::milliseconds(delay);
+-  options.max_export_batch_size = bsize;
+-  auto processor                = sdktrace::BatchSpanProcessorFactory::Create(std::move(exporter), options);
+-
+-  std::vector<std::unique_ptr<sdktrace::SpanProcessor>> processors;
+-  processors.push_back(std::move(processor));
+-
+-  // Set service name
+-  opentelemetry::sdk::resource::ResourceAttributes attributes = {
+-    {"service.name", service_name},
+-    {"version",      (uint32_t)1 }
+-  };
+-  auto resource = opentelemetry::sdk::resource::Resource::Create(attributes);
+-  auto context  = sdktrace::TracerContextFactory::Create(std::move(processors), resource,
+-                                                         std::unique_ptr<sdktrace::Sampler>(new sdktrace::ParentBasedSampler(
+-                                                          std::make_shared<sdktrace::TraceIdRatioBasedSampler>(rate))));
+-
+-  // create provider through factory
+-  std::shared_ptr<trace::TracerProvider> provider = sdktrace::TracerProviderFactory::Create(std::move(context));
+-
+   // Set the global trace provider
+-  trace::Provider::SetTracerProvider(provider);
++  trace::Provider::SetTracerProvider(microtel::adapters::otelcpp::MakeTracerProvider(*built));
+ 
+   // format: b3
+   context::propagation::GlobalTextMapPropagator::SetGlobalPropagator(
+@@ -164,7 +132,7 @@ nostd::shared_ptr<trace::Tracer>
+ get_tracer(std::string tracer_name)
+ {
+   auto provider = trace::Provider::GetTracerProvider();
+-  return provider->GetTracer(tracer_name, OPENTELEMETRY_SDK_VERSION);
++  return provider->GetTracer(tracer_name, OPENTELEMETRY_VERSION);
+ }
+ 
+ nostd::string_view
