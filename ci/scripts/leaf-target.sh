@@ -25,9 +25,9 @@
 #
 # --profile is which signals the leaf is built with (docs/leaf-metrics-logs-
 # design.md §6): traces (the default), metrics (the counter, up-down counter
-# and gauge kinds) or metrics-histogram (the same and the histogram kind);
-# logs and all land with #569. The metrics profiles run the C runner alone on
-# aarch64 and i686: the gtest suite needs traces, and runs against every
+# and gauge kinds), metrics-histogram (the same and the histogram kind), logs,
+# or all (every signal and metric kind). Every profile but traces runs the C
+# runner alone on aarch64 and i686: the gtest suite needs traces, and runs against every
 # signal and kind in the traces profile.
 #
 # Needs CMake, Ninja and, per target: gcc-arm-none-eabi libnewlib-arm-none-eabi
@@ -54,9 +54,12 @@ case "$PROFILE" in
         PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=OFF
             -DMICROTEL_LEAF_METRIC_HISTOGRAM=ON)
         ;;
-    logs | all)
-        echo "leaf-target: profile '$PROFILE' has no runner yet: it lands with leaf logs (#569)" >&2
-        exit 2
+    logs)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=OFF -DMICROTEL_LEAF_LOGS=ON)
+        ;;
+    all)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=ON -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=ON
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=ON)
         ;;
     *)
         echo "leaf-target: unknown profile '$PROFILE' (traces, metrics, metrics-histogram, logs or all)" >&2
@@ -84,6 +87,10 @@ case "$TARGET" in
             -DCMAKE_EXE_LINKER_FLAGS="--specs=nano.specs --specs=nosys.specs")
         MACHINE=microbit
         RUNNERS=(leaf_target_wire)
+        if [[ "$PROFILE" == all ]]; then
+            # 16 KiB of RAM: one runner per signal, each with the whole leaf.
+            RUNNERS=(leaf_target_wire_traces leaf_target_wire_metrics leaf_target_wire_logs)
+        fi
         ;;
     cortex-m4)
         CONFIG=(-DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/cmake/toolchains/arm-none-eabi.cmake"
@@ -160,8 +167,9 @@ SUMMARY="### leaf-target / ${TARGET} / ${PROFILE}
 
 Stack used per public entry point, measured by painting (bytes; the probe
 scenario of \`examples/leaf/size_probe.c\`, \`encode_to_nested\` for a span
-with an event with attributes, the deepest trace nesting, and
-\`metrics_encode_to_rich\` for every metric kind built in, with attributes):
+with an event with attributes, the deepest trace nesting,
+\`metrics_encode_to_rich\` for every metric kind built in, with attributes, and
+\`logs_encode_to_rich\` for records with attributes and, with traces, a span):
 
 \`\`\`
 $(grep -E '^(# microtel|stack )' "$LOG")

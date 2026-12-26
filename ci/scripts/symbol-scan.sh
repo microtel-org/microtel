@@ -249,8 +249,10 @@ symbols_of() {
 #     fails here too. A leaf with metrics (it defines
 #     microtel_leaf_metrics_attach) also defines the metrics API of
 #     ci/scripts/leaf-public-symbols-metrics.txt: the `metrics` group, and
-#     each metric kind's group whole or not at all. The logs PR (#569) adds
-#     its own.
+#     each metric kind's group whole or not at all. A leaf with logs (it
+#     defines microtel_leaf_logs_attach) also defines the logs API of
+#     ci/scripts/leaf-public-symbols-logs.txt: the `logs` group, and
+#     microtel_leaf_log_emit_in_span if and only if traces are on too.
 #
 #   - a wire leaf needs no heap: when libmicrotel_leaf.a is built with the
 #     wire backend (it defines microtel_leaf_internal_wire_put_len_field,
@@ -276,6 +278,8 @@ LEAF_PUBLIC_ADDED='microtel_leaf_features'
 LEAF_TRACE_API_PATTERN='^microtel_leaf_(span_|encode)'
 LEAF_METRICS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leaf-public-symbols-metrics.txt"
 LEAF_METRICS_MARKER='microtel_leaf_metrics_attach'
+LEAF_LOGS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/leaf-public-symbols-logs.txt"
+LEAF_LOGS_MARKER='microtel_leaf_logs_attach'
 HEAP_PATTERN='^(malloc|calloc|realloc|free|aligned_alloc|posix_memalign)$'
 
 forbidden_violations=0
@@ -324,6 +328,7 @@ heap_free_leaf=0
 traces_leaf=0
 core_leaf=0
 metrics_leaf=0
+logs_leaf=0
 
 # The metrics API a leaf archive whose public globals are $1 may define: the
 # `metrics` group of LEAF_METRICS_LIST when it defines the marker, and with it
@@ -341,6 +346,21 @@ leaf_metrics_expected() {
     done < <(grep -v '^#' "$LEAF_METRICS_LIST") | sort -u | while read -r group; do
         awk -v g="$group" '$1 == g { print $2 }' "$LEAF_METRICS_LIST"
     done
+}
+
+# The logs API a leaf archive whose public globals are $1 must define: the
+# `logs` group of LEAF_LOGS_LIST when it defines the marker, and with traces
+# the `logs+traces` group, required by the signals and not by its presence.
+# Empty without the marker.
+leaf_logs_expected() {
+    local public="$1"
+    if ! grep -qx "$LEAF_LOGS_MARKER" <<<"$public"; then
+        return 0
+    fi
+    awk '$1 == "logs" { print $2 }' "$LEAF_LOGS_LIST"
+    if grep -qx "$LEAF_TRACES_MARKER" <<<"$public"; then
+        awk '$1 == "logs+traces" { print $2 }' "$LEAF_LOGS_LIST"
+    fi
 }
 
 for artifact in "${ARTIFACTS[@]}"; do
@@ -410,11 +430,17 @@ if [[ $leaf_present -eq 1 ]]; then
             expected=$({ echo "$expected"; echo "$metrics_api"; } | sort -u)
             which="$which plus the metrics API"
         fi
+        logs_api=$(leaf_logs_expected "$public")
+        if [[ -n "$logs_api" ]]; then
+            logs_leaf=1
+            expected=$({ echo "$expected"; echo "$logs_api"; } | sort -u)
+            which="$which plus the logs API"
+        fi
         hits=$(diff <(echo "$expected") <(echo "$public") || true)
         if [[ -n "$hits" ]]; then
             echo "symbol-scan: leaf public globals differ from $which in $artifact" >&2
             echo "symbol-scan: (< expected only, > defined only; $LEAF_PUBLIC_LIST," \
-                "$LEAF_METRICS_LIST)" >&2
+                "$LEAF_METRICS_LIST, $LEAF_LOGS_LIST)" >&2
             grep -E '^[<>]' <<<"$hits" | sed 's/^/    /' >&2
             leaf_violations=$((leaf_violations + 1))
         fi
@@ -485,4 +511,7 @@ if [[ $core_leaf -eq 1 ]]; then
 fi
 if [[ $metrics_leaf -eq 1 ]]; then
     echo "symbol-scan: clean — the leaf with metrics defines the metrics API of its kinds and nothing else"
+fi
+if [[ $logs_leaf -eq 1 ]]; then
+    echo "symbol-scan: clean — the leaf with logs defines the logs API, with log_emit_in_span exactly when it has traces"
 fi

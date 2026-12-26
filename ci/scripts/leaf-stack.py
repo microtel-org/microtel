@@ -29,7 +29,7 @@ With --gate=<bytes> (the trace-only Cortex-M0+ wire budget,
 docs/leaf-metrics-logs-design.md §5, which leaf-footprint.sh passes), any entry
 point deeper than the gate exits 1 after the table.
 
---profile=<traces|metrics|metrics-histogram> (traces by default) names the
+--profile=<traces|metrics|metrics-histogram|logs|all> (traces by default) names the
 signals the leaf was built with, and so its public entry points and its
 deepest message nesting.
 
@@ -57,51 +57,46 @@ CORE_ENTRY_POINTS = (
 #   traces:  Request > ResourceSpans > ScopeSpans > Span > Event > KeyValue >
 #            AnyValue (7)
 #   metrics: Request > ResourceMetrics > ScopeMetrics > Metric > Sum >
-#            NumberDataPoint > KeyValue > AnyValue (8)
+#            NumberDataPoint > KeyValue > AnyValue (8); a histogram's is as
+#            deep: ... > Histogram > HistogramDataPoint > ...
+#   logs:    Request > ResourceLogs > ScopeLogs > LogRecord > KeyValue >
+#            AnyValue (6)
+TRACES = (
+    "microtel_leaf_span_start",
+    "microtel_leaf_span_start_remote",
+    "microtel_leaf_span_set_attribute",
+    "microtel_leaf_span_add_event",
+    "microtel_leaf_span_set_status",
+    "microtel_leaf_span_end",
+    "microtel_leaf_encode",
+    "microtel_leaf_encode_to",
+    "microtel_leaf_encoded_size",
+)
+METRICS = (
+    "microtel_leaf_metrics_attach",
+    "microtel_leaf_counter_add",
+    "microtel_leaf_updown_counter_add",
+    "microtel_leaf_gauge_set_i64",
+    "microtel_leaf_gauge_set_f64",
+    "microtel_leaf_metrics_encode",
+    "microtel_leaf_metrics_encode_to",
+    "microtel_leaf_metrics_encoded_size",
+)
+HISTOGRAM = ("microtel_leaf_histogram_record",)
+LOGS = (
+    "microtel_leaf_logs_attach",
+    "microtel_leaf_log_emit",
+    "microtel_leaf_logs_encode",
+    "microtel_leaf_logs_encode_to",
+    "microtel_leaf_logs_encoded_size",
+)
+LOGS_IN_SPAN = ("microtel_leaf_log_emit_in_span",)  # with traces and logs
 PROFILES = {
-    "traces": (
-        (
-            "microtel_leaf_span_start",
-            "microtel_leaf_span_start_remote",
-            "microtel_leaf_span_set_attribute",
-            "microtel_leaf_span_add_event",
-            "microtel_leaf_span_set_status",
-            "microtel_leaf_span_end",
-            "microtel_leaf_encode",
-            "microtel_leaf_encode_to",
-            "microtel_leaf_encoded_size",
-        ),
-        7,
-    ),
-    "metrics": (
-        (
-            "microtel_leaf_metrics_attach",
-            "microtel_leaf_counter_add",
-            "microtel_leaf_updown_counter_add",
-            "microtel_leaf_gauge_set_i64",
-            "microtel_leaf_gauge_set_f64",
-            "microtel_leaf_metrics_encode",
-            "microtel_leaf_metrics_encode_to",
-            "microtel_leaf_metrics_encoded_size",
-        ),
-        8,
-    ),
-    # Request > ResourceMetrics > ScopeMetrics > Metric > Histogram >
-    # HistogramDataPoint > KeyValue > AnyValue (8)
-    "metrics-histogram": (
-        (
-            "microtel_leaf_metrics_attach",
-            "microtel_leaf_counter_add",
-            "microtel_leaf_updown_counter_add",
-            "microtel_leaf_gauge_set_i64",
-            "microtel_leaf_gauge_set_f64",
-            "microtel_leaf_histogram_record",
-            "microtel_leaf_metrics_encode",
-            "microtel_leaf_metrics_encode_to",
-            "microtel_leaf_metrics_encoded_size",
-        ),
-        8,
-    ),
+    "traces": (TRACES, 7),
+    "metrics": (METRICS, 8),
+    "metrics-histogram": (METRICS + HISTOGRAM, 8),
+    "logs": (LOGS, 6),
+    "all": (TRACES + METRICS + HISTOGRAM + LOGS + LOGS_IN_SPAN, 8),
 }
 
 # libgcc's floating-point routines: the ARM EABI names (__aeabi_dadd,
@@ -121,6 +116,11 @@ INDIRECT = {
     "next_id_word": USER,  # config.random_bytes
     "microtel_leaf_internal_upb_deliver": USER,  # the encode_to write callback (upb)
     "wire_put": USER,  # the encode_to write callback (wire)
+    # wire with several signals: each entry point's items (backend_wire.h,
+    # wire_signal). The walk takes the deepest for every signal's encode, so
+    # the shallower ones are upper bounds.
+    "microtel_leaf_internal_wire_request": (
+        "spans_size", "emit_spans", "metrics_size", "emit_metrics", "logs_size", "emit_logs"),
     # upb: alloc.h's upb_malloc / upb_realloc / upb_free
     "microtel__upb_Arena_SlowMalloc_dont_copy_me__upb_internal_use_only": UPB_ALLOCATORS,
     "microtel_upb_Arena_Init": UPB_ALLOCATORS,

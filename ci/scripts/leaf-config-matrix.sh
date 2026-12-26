@@ -9,9 +9,10 @@
 # compiles it:
 #
 #   1. The matrix: the design's 8 configurations, 5 more so that every
-#      subset of the counter, up-down counter and gauge kinds builds, and 2
-#      more for the histogram beside one other kind and with traces, x 2
-#      backends (wire, upb) = 30 builds. Each
+#      subset of the counter, up-down counter and gauge kinds builds, 2
+#      more for the histogram beside one other kind and with traces, and 2
+#      more for logs beside traces alone and metrics alone, x 2
+#      backends (wire, upb) = 34 builds. Each
 #      compiles every leaf/src/leaf_*.c and the backend's backend_<b>*.c with
 #      -std=c11 -pedantic-errors -Werror, links them with
 #      tests/leaf/config/leaf_config_probe.c (which calls every enabled
@@ -26,7 +27,9 @@
 #      mini-table. Likewise without metrics: leaf_metrics.o and
 #      backend_<b>_metrics.o define nothing, and the probe has no metrics
 #      mini-table; and without the histogram kind leaf_metrics_histogram.o
-#      defines nothing and the probe links no histogram symbol. No probe, in
+#      defines nothing and the probe links no histogram symbol; and without
+#      logs leaf_logs.o and backend_<b>_logs.o define nothing and the probe has
+#      no logs mini-table. No probe, in
 #      any configuration, links a soft-float routine: the leaf does no
 #      floating point (the histogram converts to doubles in integer
 #      arithmetic).
@@ -81,6 +84,8 @@ CONFIGS=(
     "13:no-gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_GAUGE=0"
     "14:histogram-gauge:${METRICS_ONLY} MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
     "15:traces-histogram:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_METRICS=1 MICROTEL_LEAF_METRIC_COUNTER=0 MICROTEL_LEAF_METRIC_UPDOWN_COUNTER=0 MICROTEL_LEAF_METRIC_GAUGE=0 MICROTEL_LEAF_METRIC_HISTOGRAM=1"
+    "16:traces-logs:MICROTEL_LEAF_TRACES=1 MICROTEL_LEAF_LOGS=1"
+    "17:metrics-logs:${METRICS_ONLY} MICROTEL_LEAF_LOGS=1"
 )
 
 # The files that hold traces: none of what they define may reach a probe
@@ -88,6 +93,8 @@ CONFIGS=(
 TRACE_OBJECTS=(leaf_trace leaf_arena)
 # The files that hold metrics, empty in a build without them.
 METRICS_OBJECTS=(leaf_metrics leaf_metrics_histogram)
+# The file that holds logs, empty in a build without them.
+LOGS_OBJECTS=(leaf_logs)
 
 defines_of() {
     local word
@@ -273,6 +280,41 @@ done
 echo "leaf-config-matrix: without metrics the metrics objects define nothing, and no probe links" \
     "a metrics mini-table"
 
+# Without logs, the logs objects define nothing and no probe links a logs
+# mini-table; with them, the probe does link the logs API and, with upb, the
+# mini-table (the check is not vacuous).
+for backend in wire upb; do
+    for entry in "${CONFIGS[@]}"; do
+        IFS=: read -r number name switches <<<"$entry"
+        dir="${WORK_DIR}/${backend}/${number}-${name}"
+        [[ -x "${dir}/probe" ]] || continue
+        hits="$("$NM" "${dir}/probe" | awk '{print $NF}' | grep -E 'logs_v1|logs__v1|LogsService' || true)"
+        if [[ "$switches" == *MICROTEL_LEAF_LOGS=1* ]]; then
+            if ! "$NM" "${dir}/probe" | awk '{print $NF}' | grep -x microtel_leaf_log_emit >/dev/null; then
+                fail "configuration $number ($name, $backend) does not link the logs API"
+            fi
+            if [[ "$backend" == upb && -z "$hits" ]]; then
+                fail "configuration $number ($name, upb) links no logs mini-table:" \
+                    "the check without logs proves nothing"
+            fi
+            continue
+        fi
+        for obj in "${LOGS_OBJECTS[@]}" "backend_${backend}_logs"; do
+            objhits="$("$NM" --defined-only "${dir}/${obj}.o" || echo "(no ${obj}.o)")"
+            if [[ -n "$objhits" ]]; then
+                fail "configuration $number ($name, $backend): ${obj}.o is not compiled out:"
+                echo "$objhits" | sed 's/^/    /' >&2
+            fi
+        done
+        if [[ -n "$hits" ]]; then
+            fail "configuration $number ($name, $backend) links logs code:"
+            echo "$hits" | sed 's/^/    /' >&2
+        fi
+    done
+done
+echo "leaf-config-matrix: without logs the logs objects define nothing, and no probe links" \
+    "a logs mini-table"
+
 # Without the histogram kind its file defines nothing, and no probe links a
 # histogram symbol; with it, the probe does link the histogram (the check is
 # not vacuous). No probe links a soft-float routine.
@@ -365,6 +407,10 @@ NEGATIVE=(
     "call to a gauge without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_GAUGE|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_GAUGE_to_1"
     "call to a histogram, off by default|${METRICS_ONLY}|LEAF_CONFIG_PROBE_CALL_HISTOGRAM|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1"
     "call to a histogram without metrics|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_HISTOGRAM|microtel_leaf_disabled__set_MICROTEL_LEAF_METRIC_HISTOGRAM_to_1"
+    "logs switch set to 2|MICROTEL_LEAF_LOGS=2||microtel-leaf: MICROTEL_LEAF_LOGS must be 0 or 1"
+    "call to a disabled logs function|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_LOGS|microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1"
+    "call to log_emit_in_span without logs|MICROTEL_LEAF_TRACES=1|LEAF_CONFIG_PROBE_CALL_LOG_IN_SPAN|microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1"
+    "call to log_emit_in_span without traces|MICROTEL_LEAF_TRACES=0 MICROTEL_LEAF_LOGS=1|LEAF_CONFIG_PROBE_CALL_LOG_IN_SPAN|microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1"
 )
 echo
 echo "| negative test | fails with |"
