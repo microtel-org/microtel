@@ -217,8 +217,9 @@ endif()
 # toml++ — TOML config file parser (M6-A, ICP 0004).
 # Linked PRIVATE into microtel_config only, and always compiled header-only,
 # so the runtime closure is unchanged (CLAUDE.md rule 12): the toml++ code
-# microtel uses is absorbed into libmicrotel_config.a and no installed archive
-# has an undefined toml:: reference. symbol-scan.sh checks that.
+# microtel uses is absorbed into libmicrotel_config.a, in a namespace of its
+# own (src/common/config/tomlplusplus.hpp), and no installed archive defines or
+# references a toml:: symbol. symbol-scan.sh checks that.
 if(MICROTEL_USE_SYSTEM_DEPS)
     find_package(tomlplusplus CONFIG REQUIRED)
 else()
@@ -253,6 +254,28 @@ endif()
 add_library(microtel_tomlplusplus INTERFACE)
 target_include_directories(microtel_tomlplusplus SYSTEM INTERFACE ${_microtel_toml_includes})
 target_compile_definitions(microtel_tomlplusplus INTERFACE TOML_HEADER_ONLY=1)
+
+# src/common/config/tomlplusplus.hpp works around undefined behaviour in toml++
+# before 3.5 (issue #511) through its impl/ headers. A package that has only the
+# single header still builds, without the workaround.
+set(MICROTEL_TOMLPLUSPLUS_SINGLE_HEADER ON)
+foreach(_dir IN LISTS _microtel_toml_includes)
+    string(REGEX REPLACE "^\\$<BUILD_INTERFACE:(.*)>$" "\\1" _dir "${_dir}")
+    if(EXISTS "${_dir}/toml++/impl/preprocessor.hpp")
+        set(MICROTEL_TOMLPLUSPLUS_SINGLE_HEADER OFF)
+    elseif(EXISTS "${_dir}/toml++/toml.hpp")
+        file(STRINGS "${_dir}/toml++/toml.hpp" _microtel_toml_old
+             REGEX "^#define TOML_LIB_MINOR[ \t]+[0-4]$")
+    endif()
+endforeach()
+if(MICROTEL_TOMLPLUSPLUS_SINGLE_HEADER AND _microtel_toml_old)
+    message(WARNING
+            "This toml++ is older than 3.5 and has only the single header, so "
+            "microtel cannot work around its undefined behaviour on some "
+            "microtel.toml files (issue #511). Use toml++ 3.5 or later, or a "
+            "package that includes toml++/impl/.")
+endif()
+unset(_microtel_toml_old)
 unset(_microtel_toml_includes)
 
 # opentelemetry-cpp API-adapter shim (M17, ICP 0014) — opt-in, source-only.

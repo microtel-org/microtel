@@ -7,11 +7,12 @@
 # microtel compiles toml++ header-only (TOML_HEADER_ONLY=1) into
 # libmicrotel_config.a, so the installed package needs no toml++ library. An
 # application that uses a packaged toml++ built as a library (vcpkg's is;
-# its target forces TOML_HEADER_ONLY=0) then has two copies of the same
-# toml++ code in one link: microtel's weak inline definitions and the
-# library's strong ones, with identical mangled names (toml++'s ABI namespace
-# encodes TOML_EXCEPTIONS, not TOML_HEADER_ONLY). This project proves that
-# links and runs, with both copies parsing in one process.
+# its target forces TOML_HEADER_ONLY=0) then has two copies of the toml++ code
+# in one link. microtel's is in the namespace microtel_toml, so neither copy
+# supplies the other's definitions (issue #511). This project proves that links
+# and runs, with both copies parsing in one process; consumer-smoke.sh also
+# checks that the application's parser is the library's. An application that
+# uses toml++ header-only is covered in-tree, by tomlplusplus_test.
 #
 # Like tests/consumer, NOT part of the microtel build. Driven by
 # ci/scripts/consumer-smoke.sh when CONSUMER_TOML=1. By hand:
