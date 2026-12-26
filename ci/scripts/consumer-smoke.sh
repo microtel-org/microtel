@@ -217,6 +217,16 @@ if [[ "$CONSUMER_TOML" == "1" ]]; then
         exit 1
     fi
 
+    # The application's toml::parse must come from its toml++ library: undefined
+    # here for a shared one, a strong definition for a static one. A weak one is
+    # a header-only copy, which only microtel's archive could have supplied.
+    app_parse="$(nm -C "$TOML_BINARY" | grep -E ' [A-Za-z] toml::(v[0-9]+::)?(ex::)?parse\(' || true)"
+    if [[ -z "$app_parse" ]] || grep -qE ' [WV] ' <<<"$app_parse"; then
+        echo "consumer-smoke: FAIL — the application's toml::parse is not its library's:" >&2
+        echo "${app_parse:-(no toml::parse symbol)}" >&2
+        exit 1
+    fi
+
     echo "consumer-smoke: running $TOML_BINARY"
     if ! "$TOML_BINARY"; then
         echo "consumer-smoke: FAIL — microtel and a compiled toml++ do not coexist" >&2

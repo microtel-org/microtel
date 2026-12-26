@@ -13,13 +13,16 @@
 #      symbol. The glog and log4cxx bridges (issue #304) are header-only and
 #      compile in the consumer's build; a shipped archive that referenced
 #      either library would make it a link requirement for every consumer.
-#   4. UNDEFINED TOML — no artifact has an undefined toml:: reference. microtel
+#   4. TOML — no artifact defines or references a symbol in toml++'s own
+#      namespace, and none has an undefined microtel_toml:: reference. microtel
 #      compiles toml++ header-only (TOML_HEADER_ONLY=1) whether it was fetched
 #      or found with MICROTEL_USE_SYSTEM_DEPS, so the toml++ code it uses is
-#      inside libmicrotel_config.a. An undefined reference means the build
-#      used a compiled toml++ that the installed package does not carry, and
-#      an installed consumer fails to link. Defined (weak) toml:: symbols are
-#      expected: they are the header-only inline functions.
+#      inside libmicrotel_config.a, renamed to microtel_toml
+#      (src/common/config/tomlplusplus.hpp). A toml:: symbol there would share
+#      definitions with an application's own toml++ (issue #511). An undefined
+#      microtel_toml:: one means the build used a compiled toml++, and an
+#      installed consumer fails to link. Defined (weak) microtel_toml:: symbols
+#      are expected: they are the header-only inline functions.
 #
 # This is the mechanical backing for CLAUDE.md rule 13 ("No gRPC library, no
 # abseil, no protobuf-cpp runtime. Ever.") and for rule 12's dependency-closure
@@ -135,8 +138,11 @@ UNPREFIXED_VENDORED_PATTERN='^(_?upb_|_?kUpb_|kWyhashSalt$|UPB_linkarr|utf8_rang
 # reference them — only the header-only bridges, compiled by the consumer, do.
 # `google::protobuf::` also matches here; it is already reported by pass 1.
 LOG_BRIDGE_PATTERN='^(google::|gflags::|fL[BIS]::|log4cxx::)'
-# Pass 4: toml++ symbols, demangled and anchored, undefined only.
-TOML_PATTERN='^toml::'
+# Pass 4, demangled. The first is not anchored: a toml type also names symbols of
+# other libraries, such as std::vector<toml::v3::...>. The second is matched
+# against undefined symbols only.
+TOML_UPSTREAM_PATTERN='(^|[^A-Za-z0-9_:])(::)?toml::'
+TOML_PRIVATE_PATTERN='(^|[^A-Za-z0-9_:])microtel_toml::'
 
 # This pass looks at *externally visible* symbols only (`nm -g`: `T`/`D`/`R`/`B`,
 # weak `W`/`V`, and undefined `U`). That is precisely the collision surface —
@@ -310,7 +316,14 @@ for artifact in "${ARTIFACTS[@]}"; do
         bridge_violations=$((bridge_violations + 1))
     fi
 
-    hits=$(symbols_of "$artifact" -A -C -u | grep -E "$TOML_PATTERN" | sort -u || true)
+    hits=$(symbols_of "$artifact" -A -C | grep -E "$TOML_UPSTREAM_PATTERN" | sort -u || true)
+    if [[ -n "$hits" ]]; then
+        echo "symbol-scan: UNRENAMED toml++ symbols in $artifact" >&2
+        echo "$hits" | sed 's/^/    /' >&2
+        toml_violations=$((toml_violations + 1))
+    fi
+
+    hits=$(symbols_of "$artifact" -A -C -u | grep -E "$TOML_PRIVATE_PATTERN" | sort -u || true)
     if [[ -n "$hits" ]]; then
         echo "symbol-scan: UNDEFINED toml++ symbols in $artifact" >&2
         echo "$hits" | sed 's/^/    /' >&2
@@ -453,8 +466,9 @@ fi
 
 if [[ $toml_violations -ne 0 ]]; then
     echo >&2
-    echo "symbol-scan: $toml_violations artifact(s) reference toml++ symbols they do not" >&2
-    echo "symbol-scan: define. microtel compiles toml++ header-only; see the toml++ block" >&2
+    echo "symbol-scan: $toml_violations toml++ violation(s): a symbol in upstream's toml:: namespace," >&2
+    echo "symbol-scan: or an undefined microtel_toml:: one. microtel compiles toml++ header-only and" >&2
+    echo "symbol-scan: renamed; see src/common/config/tomlplusplus.hpp and the toml++ block" >&2
     echo "symbol-scan: in the root CMakeLists.txt and CLAUDE.md rule 12." >&2
 fi
 
@@ -467,7 +481,7 @@ fi
 echo "symbol-scan: clean — no gRPC, abseil, or protobuf-cpp symbols"
 echo "symbol-scan: clean — no unprefixed vendored upb/utf8_range symbols"
 echo "symbol-scan: clean — no glog, gflags or log4cxx symbols"
-echo "symbol-scan: clean — no undefined toml++ symbols"
+echo "symbol-scan: clean — no upstream-named or undefined toml++ symbols"
 if [[ $INSTRUMENTED -eq 1 ]]; then
     echo "symbol-scan: leaf pass skipped — instrumented build tree"
 fi

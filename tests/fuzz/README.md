@@ -64,15 +64,18 @@ Each harness has two committed input directories:
 - `crashes/<harness>/` holds confirmed crashing inputs. Once the bug is
   fixed, the input stays as a regression check. `crashes/http1_response_fuzz/`
   holds the two inputs that found its close-delimited body bug before the
-  harness landed; every other `crashes/` directory is empty (apart from
-  `.gitkeep`).
+  harness landed, and `crashes/toml_fuzz/` seven that hit undefined
+  behaviour in toml++ v3.4.0 (#511); every other `crashes/` directory is empty
+  (apart from `.gitkeep`).
 
 ## CI
 
 Fuzzing itself is not a per-PR gate, because it is slow and its
 findings are non-deterministic. [`fuzz.yml`](../../.github/workflows/fuzz.yml)
-runs every harness weekly (default 120 s each, adjustable on a manual
-dispatch) and uploads any crashing input as an artifact. Findings open
+runs every harness weekly (default 120 s each, up to 1500 s on a manual
+dispatch) and uploads any crashing input as an artifact. A crash does not stop
+the harnesses after it; the job fails at the end and names each one that
+crashed. Findings open
 issues; they don't block PRs.
 
 Replaying `crashes/` is a hard gate on every PR. The gate is
@@ -88,8 +91,8 @@ cmake --build build-fuzz
 ci/scripts/corpus-check.sh build-fuzz
 ```
 
-The script replays every committed input with `-runs=1` and fails on any
-non-zero exit, printing the harness output so the sanitizer report is
+The script replays every committed input with `-runs=1`, with UBSan set to
+stop at its first finding, and fails on any non-zero exit, printing the harness output so the sanitizer report is
 visible. A missing harness binary is an error, not a skip, so a renamed
 target can't silently stop being checked. Empty `crashes/` directories
 pass, and the script says so instead of implying coverage it doesn't

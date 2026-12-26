@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -270,6 +271,49 @@ TEST(ParseTomlStringTest, SyntaxError_ReturnsFileParseFailure)
     const auto result = mc::ParseTomlString(toml);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().kind, mt::ConfigError::Kind::FileParseFailure);
+}
+
+// Issue #511: each input broke an assumption inside toml++ v3.4.0, which is
+// undefined behaviour with NDEBUG and an abort without it. All are plain syntax
+// errors.
+TEST(ParseTomlStringTest, InputBreakingTomlppPreconditions_ReturnsFileParseFailure)
+{
+    constexpr std::array<std::string_view, 6> kInputs{
+        "[;exporter]",        // table header key starts with neither a key character nor a quote
+        "[[[a]]]",            // same, after an array-of-tables bracket
+        "a = [}",             // array element starts with a value terminator
+        "a = 2000-01-01 1#",  // date-time rescan stops on a value terminator
+        "a = 2000-01-01T:",   // time does not start with a digit
+        "\xEF\xB3\xAF onfig = 1",  // U+FCEF: shares U+FEFF's lookup bucket, but is not whitespace
+    };
+    for (const std::string_view input : kInputs)
+    {
+        SCOPED_TRACE(input);
+        const auto result = mc::ParseTomlString(input);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().kind, mt::ConfigError::Kind::FileParseFailure);
+    }
+}
+
+// Issue #511: the whitespace lookup also runs on well-formed documents. These
+// share a lookup bucket with a whitespace character but are not whitespace.
+TEST(ParseTomlStringTest, CharacterSharingAWhitespaceBucket_IsNotWhitespace)
+{
+    constexpr std::array<std::string_view, 5> kCharacters{
+        "\xC3\xA9",      // U+00E9, with U+00A0
+        "\xE1\x9A\x81",  // U+1681, with U+1680
+        "\xE2\x80\x94",  // U+2014, with U+2000
+        "\xE3\x81\x82",  // U+3042, with U+3000
+        "\xEF\xB3\xAF",  // U+FCEF, with U+FEFF
+    };
+    for (const std::string_view character : kCharacters)
+    {
+        SCOPED_TRACE(character);
+        const auto result = mc::ParseTomlString("[service]\nname = \"\"\"\\\n  " +
+                                                std::string{character} + "\"\"\"\n");
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(result->service_name, character);
+    }
 }
 
 TEST(ParseTomlStringTest, UnknownKey_InErrorMode_ReturnsUnknownKey)

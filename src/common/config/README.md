@@ -57,8 +57,11 @@ Track E — Configuration.
 
 - toml++ (`tomlplusplus::tomlplusplus`, header-only, fetched with
   `FetchContent`). It is linked `PRIVATE` and wrapped in
-  `$<BUILD_INTERFACE:>`, so `libmicrotel_config.a` carries no toml symbol and
-  toml++ never reaches the install export set.
+  `$<BUILD_INTERFACE:>`, so toml++ never reaches the install export set. Include it
+  only through [`tomlplusplus.hpp`](tomlplusplus.hpp), which renames its
+  namespace to `microtel_toml`, so that `libmicrotel_config.a` shares no symbol
+  with an application's own toml++, and works around undefined behaviour in
+  versions before 3.5 (issue #511).
 - `microtel::Error` and `microtel::ConfigError` from
   [`include/microtel/error.hpp`](../../../include/microtel/error.hpp).
 
@@ -69,7 +72,8 @@ Track E — Configuration.
   every documented failure) and edge cases; `signal_endpoint_test.cpp` the
   per-signal exporter variables; `concentrator_config_test.cpp`
   the `[concentrator]` sources; `forbid_insecure_tls_test.cpp`
-  covers the ON half of the `MICROTEL_FORBID_INSECURE_TLS` gate (issue #200).
+  covers the ON half of the `MICROTEL_FORBID_INSECURE_TLS` gate (issue #200);
+  `tomlplusplus_test.cpp` the separation from an application's toml++.
 - `tests/unit/common/auth/auth_providers_test.cpp`: the static-headers and
   callback paths, and TTL-cache behaviour.
 - `tests/fuzz/toml_fuzz.cpp`: adversarial TOML inputs.
