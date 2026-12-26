@@ -861,7 +861,9 @@ TEST(OtlpLogExporterTest, ARetriedRequestIsResolvedWholeBeforeTheNextIsSent)
     EXPECT_EQ(sink.batches_failed, 0U);
 }
 
-TEST(OtlpLogExporterTest, AJoinedRequestWhoseRetriesRunOutIsCountedOncePerBatch)
+// A request that fails for good is not sent again later, and the requests
+// behind it, one stream's, still go in order.
+TEST(OtlpLogExporterTest, AJoinedRequestWhoseRetriesRunOutLeavesTheRestInOrder)
 {
     NameEncoder encoder;
     ScriptedWireCodec codec;
@@ -872,16 +874,15 @@ TEST(OtlpLogExporterTest, AJoinedRequestWhoseRetriesRunOutIsCountedOncePerBatch)
     cfg.max_records_per_request = 2;
     cfg.retry_policy = ZeroDelayRetry(2);
     mte::OtlpLogExporter exporter{&encoder, &codec, cfg, &sink};
-    QueueBehindAHeldRequest(exporter, codec, {"a", "b", "c"});
+    QueueBehindAHeldRequest(exporter, codec, {"s1", "s2", "s3", "s4", "s5"});
     EXPECT_EQ(exporter.ForceFlush(kFlushTimeout), mt::Status::Failed);
-    EXPECT_EQ(codec.Sent(), (Names{"first;", "a;b;", "a;b;", "c;"}));
-    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 2U);
-    EXPECT_EQ(sink.batches_sent, 2U);
+    EXPECT_EQ(codec.Sent(), (Names{"first;", "s1;s2;", "s1;s2;", "s3;s4;", "s5;"}));
+    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 2U)
+        << "counted once per batch";
+    EXPECT_EQ(sink.batches_sent, 4U);
     EXPECT_EQ(sink.batches_failed, 2U);
 }
 
-// A request the collector refuses at once leaves the drain's clock running,
-// with time to spare: the rest of the drain still goes.
 TEST(OtlpLogExporterTest, AJoinedRequestRefusedIsNotRetriedAndTheRestOfTheDrainGoes)
 {
     NameEncoder encoder;
@@ -947,37 +948,78 @@ TEST(OtlpLogExporterTest, ARetryThatLosesABatchToTheEncoderIsNotSentWithoutIt)
 // The drain's deadline and Shutdown
 // ---------------------------------------------------------------------------
 
-// The requests of one drain share its deadline: against a collector that never
-// answers, the first takes it all and the rest are not sent, each of their
-// batches counted.
-TEST(OtlpLogExporterTest, TheRequestsOfADrainShareItsDeadline)
+namespace
 {
-    constexpr auto kDeadline = std::chrono::milliseconds(200);
-    constexpr std::size_t kBatches = 50;
+
+/// A collector that is down until @p outage of fake time has passed, then
+/// accepts. Every attempt made while it is down moves the clock on by
+/// `kAttemptTakes`, and really takes longer than `kShortDeadline`, so requests
+/// that shared a drain's deadline would run out of it.
+class OutageCodec final : public mti::IWireCodec
+{
+public:
+    static constexpr auto kAttemptTakes = std::chrono::seconds(2);
+    static constexpr auto kShortDeadline = std::chrono::milliseconds(1);
+
+    OutageCodec(mtmk::FakeSteadyClock& clock, std::chrono::seconds outage)
+        : m_clock(&clock), m_up_at(clock.Now() + outage)
+    {
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved)
+    [[nodiscard]] mti::WireResult Send(mti::EncodedPayload&& /*payload*/,
+                                       std::chrono::milliseconds /*deadline*/) override
+    {
+        if (m_clock->Now() >= m_up_at)
+        {
+            return mti::WireResult{.success = true};
+        }
+        m_clock->Advance(kAttemptTakes);
+        std::this_thread::sleep_for(2 * kShortDeadline);
+        return RetryableFailure();
+    }
+
+private:
+    mtmk::FakeSteadyClock* m_clock;
+    mti::TimePointSteady m_up_at;
+};
+
+/// Full batches lost of 100 queued, one request each, when the collector
+/// comes back after @p outage. Five attempts of 2 s are 10 s a request.
+std::uint64_t BatchesLostToAnOutageOf(std::chrono::seconds outage)
+{
+    constexpr std::size_t kBatches = 100;
     NameEncoder encoder;
-    ScriptedWireCodec codec;
-    codec.blackhole = true;
+    mtmk::FakeSteadyClock clock;
+    OutageCodec codec{clock, outage};
     mtmk::FakeDiagnosticsSink sink;
     mte::OtlpLogExporterConfig cfg;
-    cfg.max_records_per_request = 1;
-    cfg.export_deadline = kDeadline;
-    cfg.retry_policy = ZeroDelayRetry(1);
-    mte::OtlpLogExporter exporter{&encoder, &codec, cfg, &sink};
+    cfg.export_deadline = OutageCodec::kShortDeadline;
+    cfg.retry_policy = ZeroDelayRetry(5);
+    mte::OtlpLogExporter exporter{&encoder, &codec, cfg, &sink, &clock};
     for (std::size_t i = 0; i < kBatches; ++i)
     {
-        (void)exporter.Export(NamedBatch("leaf" + std::to_string(i)));
+        EXPECT_EQ(exporter.Export(NamedBatch("s", mte::kDefaultMaxRecordsPerRequest)),
+                  mti::ExportResult::Success);
     }
-    const auto start = std::chrono::steady_clock::now();
-    EXPECT_EQ(exporter.ForceFlush(std::chrono::seconds(10)), mt::Status::Failed);
-    EXPECT_LT(std::chrono::steady_clock::now() - start, 5 * kDeadline)
-        << "not one deadline per request";
-    EXPECT_LT(codec.Sent().size(), kBatches);
-    EXPECT_EQ(sink.batches_failed, kBatches);
-    EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), kBatches);
+    (void)exporter.ForceFlush(std::chrono::seconds(30));
+    EXPECT_EQ(sink.batches_sent + sink.batches_failed, kBatches);
+    return sink.batches_failed;
 }
 
-// A request delivered restarts the drain's clock: a retry that got through
-// after the drain's deadline must not cost the rest of the drain.
+}  // namespace
+
+// Every request has its own deadline and retries, so an outage costs only the
+// requests whose retries it outlasted, not the backlog behind them (ICP 0056).
+TEST(OtlpLogExporterTest, AnOutageCostsOnlyTheRequestsWhoseRetriesItOutlasted)
+{
+    EXPECT_EQ(BatchesLostToAnOutageOf(std::chrono::seconds(20)), 2U);
+    EXPECT_EQ(BatchesLostToAnOutageOf(std::chrono::seconds(30)), 3U);
+    EXPECT_EQ(BatchesLostToAnOutageOf(std::chrono::seconds(100)), 10U);
+}
+
+// A retry that got through after more than one export_deadline does not cost
+// the rest of the drain.
 TEST(OtlpLogExporterTest, ARequestDeliveredLateStillLetsTheRestOfTheDrainGo)
 {
     constexpr auto kDeadline = std::chrono::milliseconds(200);
@@ -1059,6 +1101,67 @@ TEST(OtlpLogExporterTest, ShutdownMidDrainSendsNoFurtherRequestOfIt)
     EXPECT_EQ(sink.batches_sent, 2U);
     EXPECT_EQ(sink.batches_failed, 2U);
     EXPECT_EQ(DropCount(sink, mt::DropReason::RetryBudgetExhausted), 2U);
+}
+
+// A collector that hangs, no hook to cancel (HTTP, gRPC), and a full queue:
+// both waits end by their own timeouts, and once Shutdown's has, the request in
+// flight is the last one sent.
+TEST(OtlpLogExporterTest, AHangingCollectorAndAFullQueueHoldNeitherForceFlushNorShutdown)
+{
+    constexpr std::size_t kQueued = 1000;
+    constexpr auto kTimeout = std::chrono::milliseconds(50);
+    constexpr auto kBound = kTimeout + std::chrono::milliseconds(500);
+    NameEncoder encoder;
+    ScriptedWireCodec codec;
+    codec.blackhole = true;
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpLogExporterConfig cfg;
+    cfg.max_records_per_request = 1;
+    cfg.max_queued_records = kQueued;
+    cfg.export_deadline = std::chrono::seconds(2);
+    {
+        mte::OtlpLogExporter exporter{&encoder, &codec, cfg, &sink};
+        ASSERT_EQ(exporter.Export(NamedBatch("first")), mti::ExportResult::Success);
+        ASSERT_TRUE(codec.WaitForSends(1));
+        for (std::size_t i = 0; i < kQueued; ++i)
+        {
+            ASSERT_EQ(exporter.Export(NamedBatch("leaf")), mti::ExportResult::Success);
+        }
+        ASSERT_EQ(exporter.Export(NamedBatch("over")), mti::ExportResult::Dropped);
+
+        const auto flush_start = std::chrono::steady_clock::now();
+        EXPECT_EQ(exporter.ForceFlush(kTimeout), mt::Status::TimedOut);
+        EXPECT_LT(std::chrono::steady_clock::now() - flush_start, kBound);
+
+        const auto shutdown_start = std::chrono::steady_clock::now();
+        EXPECT_EQ(exporter.Shutdown(kTimeout), mt::Status::TimedOut);
+        EXPECT_LT(std::chrono::steady_clock::now() - shutdown_start, kBound);
+    }  // Join the late worker before reading its final accounting.
+    EXPECT_EQ(codec.Sent().size(), 1U) << "nothing sent after the shutdown timeout";
+    EXPECT_EQ(sink.batches_failed, kQueued + 1);
+}
+
+// The same with a collector that refuses at once: Shutdown ends the backoff,
+// each queued request gets its one attempt, and every batch is counted.
+TEST(OtlpLogExporterTest, ShutdownWithAFullQueueAndAnUnreachableCollectorIsBounded)
+{
+    constexpr std::size_t kQueued = 1000;
+    NameEncoder encoder;
+    ScriptedWireCodec codec;
+    codec.fallback = RetryableFailure();
+    mtmk::FakeDiagnosticsSink sink;
+    mte::OtlpLogExporterConfig cfg;  // the default policy: 1 s to the first retry
+    cfg.max_records_per_request = 1;
+    mte::OtlpLogExporter exporter{&encoder, &codec, cfg, &sink};
+    ASSERT_EQ(exporter.Export(NamedBatch("first")), mti::ExportResult::Success);
+    ASSERT_TRUE(codec.WaitForSends(1));
+    for (std::size_t i = 0; i < kQueued; ++i)
+    {
+        ASSERT_EQ(exporter.Export(NamedBatch("leaf")), mti::ExportResult::Success);
+    }
+    EXPECT_EQ(exporter.Shutdown(std::chrono::seconds(5)), mt::Status::Failed);
+    EXPECT_EQ(codec.Sent().size(), kQueued + 1) << "one attempt each, no retry";
+    EXPECT_EQ(sink.batches_failed, kQueued + 1);
 }
 
 // ---------------------------------------------------------------------------

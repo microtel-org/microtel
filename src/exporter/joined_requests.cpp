@@ -121,8 +121,8 @@ void SendJoined(internal::IWireCodec& codec,
         parts.push_back(drain.encode(i));
     }
     const std::vector<RequestRange> requests = GroupIntoRequests(policy, drain.items, parts);
-    // One deadline for the drain: a collector that does not answer costs it
-    // one export_deadline, not one per request.
+    // Unless each request has its own, one deadline for the drain: a collector that does not answer
+    // costs it one export_deadline, not one per request.
     //
     // A delivered request restarts it: a collector that answers, if late (a
     // retry after a restart), gets the rest of the drain, and only one that
@@ -130,7 +130,8 @@ void SendJoined(internal::IWireCodec& codec,
     auto deadline = common::DeadlineAfter<SteadyClock>(policy.export_deadline);
     for (const RequestRange& request : requests)
     {
-        const auto left = Remaining(deadline);
+        const auto left =
+            policy.deadline_per_request ? policy.export_deadline : Remaining(deadline);
         if (drain.stopped() || left <= std::chrono::milliseconds::zero())
         {
             retry.Abandon(NotSent(), policy.not_sent_stage, request.count);

@@ -28,8 +28,14 @@ struct JoinedRequestPolicy
     /// @brief Most encoded bytes in one request; 0 for no cap. A batch over it
     ///        alone still goes alone and whole.
     std::size_t max_bytes = 0;
-    /// @brief The drain's deadline, restarted by each request delivered.
+    /// @brief The deadline of each attempt, and, unless
+    ///        `deadline_per_request`, the drain's.
     std::chrono::milliseconds export_deadline{0};
+    /// @brief Give every request its own `export_deadline`, so that one that
+    ///        fails, however long that takes, does not cost the rest of the
+    ///        drain (logs, ICP 0056). When false, the requests share one,
+    ///        restarted by each request delivered (metrics, ICP 0054).
+    bool deadline_per_request = false;
     /// @brief The signal's `wire::Concatenate*Requests`.
     internal::EncodedPayload (*concatenate)(std::span<internal::EncodedPayload>) = nullptr;
     /// @brief The error recorded when a failed result carries none. Borrowed.
@@ -61,10 +67,10 @@ struct JoinedDrain
 ///        (`docs/leaf-concentrator-design.md` §3.6.1; ICP 0054, ICP 0056).
 ///
 /// Each request is resolved, retries included, before the next is sent, so the
-/// order of one stream's items on the wire is the queue's. The requests share
-/// one `export_deadline`, restarted by each request delivered. Once it has
-/// passed, or once `stopped` says so, the rest are not sent, and each of their
-/// batches is counted as failed (`retry_budget_exhausted`).
+/// order of one stream's items on the wire is the queue's. Once `stopped` says
+/// so, or, unless the policy sets `deadline_per_request`, once the drain's
+/// deadline has passed, the rest are not sent, and each of their batches is
+/// counted as failed (`retry_budget_exhausted`).
 ///
 /// The split into requests is fixed for the drain, and a retry re-encodes its
 /// request (`docs/memory-model.md` §3.1).

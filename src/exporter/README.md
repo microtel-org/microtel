@@ -78,7 +78,9 @@ Track A — Trace SDK.
   counts points.
 - And for logs, through the same `SendJoined`: `OtlpLogExporter` joins a drain
   with `wire::ConcatenateLogsRequests`, up to `max_records_per_request`
-  records and `max_request_bytes` bytes (ICP 0056). Its queue counts records.
+  records and `max_request_bytes` bytes (ICP 0056). Each request has its own
+  deadline and retries (`deadline_per_request`), so one that fails does not
+  cost the rest of the drain. Its queue counts records.
   A batch whose encoding came back empty is not joined
   (`isolate_empty_encodings`), so it cannot be counted as delivered with a
   request it is missing from. The metric exporter does not set that flag yet.

@@ -18,8 +18,7 @@ namespace microtel::exporter
 
 // Named in the recorded error when a failed result carries no `Error`.
 constexpr std::string_view kFailureStage = "log export failed at wire codec";
-constexpr std::string_view kNotSentStage =
-    "log export: not sent, the drain's deadline had passed or Shutdown had timed out";
+constexpr std::string_view kNotSentStage = "log export: not sent, Shutdown had timed out";
 
 OtlpLogExporter::OtlpLogExporter(internal::ILogEncoder* encoder,
                                  internal::IWireCodec* codec,
@@ -53,6 +52,7 @@ void OtlpLogExporter::ProcessBatches(std::vector<internal::LogBatchHandle>& batc
                JoinedRequestPolicy{.max_items = m_config.max_records_per_request,
                                    .max_bytes = m_config.max_request_bytes,
                                    .export_deadline = m_config.export_deadline,
+                                   .deadline_per_request = true,
                                    .concatenate = &wire::ConcatenateLogsRequests,
                                    .failure_stage = kFailureStage,
                                    .not_sent_stage = kNotSentStage,

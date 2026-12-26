@@ -97,13 +97,13 @@ struct OtlpLogExporterConfig
 /// `max_records_per_request` records and `max_request_bytes` bytes, by
 /// concatenating their encodings (`wire::ConcatenateLogsRequests`), as the
 /// trace and metric exporters do (`docs/leaf-concentrator-design.md` §3.6.1).
-/// A drain that needs more than one request sends them as the metric exporter
-/// does: one after another in queue order, each resolved, retries included,
-/// before the next, so one stream's records reach the collector in order,
-/// under one `export_deadline` that each delivered request restarts. Once it
-/// has passed, or once `Shutdown` has stopped waiting, the rest are not sent,
-/// and each of their batches is counted as failed
-/// (`retry_budget_exhausted`).
+/// A drain that needs more than one request sends them one after another in
+/// queue order, each resolved, retries included, before the next, so one
+/// stream's records reach the collector in order. Each request has its own
+/// `export_deadline` and retries, unlike the metric exporter's, so one that
+/// fails does not cost the rest of the drain: a backlog outlasts an outage.
+/// Once `Shutdown` has stopped waiting the rest are not sent, and each of
+/// their batches is counted as failed (`retry_budget_exhausted`).
 ///
 /// The `IWireCodec` must be pointed at the OTLP logs endpoint (`/v1/logs` for
 /// HTTP, the logs gRPC path for gRPC-over-HTTP/2).
