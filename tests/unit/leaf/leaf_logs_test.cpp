@@ -763,7 +763,7 @@ TEST_F(LeafLogsTest, SyncAfterTheEmit_StillConvertsTheTimestamp)
     EXPECT_EQ(p.logs.at(0).time, kSyncUnix);
 }
 
-// Nothing to report: no record, and none dropped (design §3.3). The payload
+// Nothing to report: no record, and none dropped (design §3.1). The payload
 // would be a header only, which a concentrator rejects, so there is none.
 class LeafLogsEmptyTest : public LeafLogsTest
 {
@@ -908,21 +908,19 @@ TEST_F(LeafLogsTest, FailedStream_ConsumesNothing_AndStreamsTheBufferBytes)
     ASSERT_EQ(Emit("gh"), MICROTEL_LEAF_OK);
     const std::uint64_t now = m_clock.now;
     std::size_t written = 0;
-    // The first write fails, then (wire) one in the middle of a record.
-    for (const int calls : {0, 40})
+    // The first write fails, then one in the middle of a record: with the wire
+    // backend only, since upb writes once.
+#ifdef MICROTEL_LEAF_TEST_BACKEND_WIRE
+    const std::vector<int> calls_before_failure = {0, 40};
+#else
+    const std::vector<int> calls_before_failure = {0};
+#endif
+    for (const int calls : calls_before_failure)
     {
         Collector c;
         c.calls_before_failure = calls;
-        const auto st = microtel_leaf_logs_encode_to(&m_leaf, &Collect, &c, &written);
-#ifndef MICROTEL_LEAF_TEST_BACKEND_WIRE
-        if (calls > 0)
-        {
-            // upb writes once, so this one succeeds: nothing left to retry.
-            EXPECT_EQ(st, MICROTEL_LEAF_OK);
-            return;
-        }
-#endif
-        EXPECT_EQ(st, MICROTEL_LEAF_ERR_ENCODE);
+        EXPECT_EQ(microtel_leaf_logs_encode_to(&m_leaf, &Collect, &c, &written),
+                  MICROTEL_LEAF_ERR_ENCODE);
         EXPECT_EQ(Counters().truncated_bodies, 1U);
         m_clock.now = now;
     }
@@ -989,10 +987,18 @@ TEST_F(LeafLogsTest, UpbScratchExhausted_IsErrEncode_AndConsumesNothing)
 #endif
     InitAndAttach();
     ASSERT_EQ(Emit("kept"), MICROTEL_LEAF_OK);
+    const std::size_t pending = microtel_leaf_logs_encoded_size(&m_leaf);
     std::vector<std::uint8_t> out(kOutSize);
-    std::size_t written = 0;
-    EXPECT_EQ(microtel_leaf_logs_encode(&m_leaf, out.data(), out.size(), &written),
-              MICROTEL_LEAF_ERR_ENCODE);
+    // Twice: had the first emptied the buffer, the second would have nothing
+    // to report and succeed.
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        std::size_t written = 99;
+        EXPECT_EQ(microtel_leaf_logs_encode(&m_leaf, out.data(), out.size(), &written),
+                  MICROTEL_LEAF_ERR_ENCODE);
+        EXPECT_EQ(written, 0U);
+        EXPECT_EQ(microtel_leaf_logs_encoded_size(&m_leaf), pending);
+    }
 #ifdef MICROTEL_LEAF_TEST_BACKEND_DUAL
     // The wire backend needs no scratch: the record is still there, seq 1.
     microtel_leaf_dual_select(MICROTEL_LEAF_DUAL_WIRE);

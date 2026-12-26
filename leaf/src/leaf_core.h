@@ -114,7 +114,8 @@ microtel_leaf_status_t microtel_leaf_internal_check_leaf(const microtel_leaf_t* 
 /** A key, a known type, and a string value with a pointer when it has bytes. */
 int microtel_leaf_internal_kv_valid(const microtel_leaf_kv_t* kv);
 
-/** Packed size, in 64 bits so that no length can overflow it. */
+/** Packed size, in 64 bits so that on a 32-bit target no length can overflow
+ *  it. On a 64-bit target a length near SIZE_MAX, which no object has, wraps. */
 uint64_t microtel_leaf_internal_kv_size(const microtel_leaf_kv_t* kv);
 
 /** The value of a non-string attribute as 64 bits: int64, double bits, or bool. */

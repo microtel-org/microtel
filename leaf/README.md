@@ -207,7 +207,8 @@ microtel_leaf_metrics_encode_to(&leaf, write, ctx, &written);
   only the arrival of the first payload it sees, so a lost first payload or a
   concentrator restart moves the start, and a backend may read that as a
   counter reset (design §4.3).
-- **The concentrator does not ingest metrics payloads yet** (#568).
+- **At the concentrator,** pass a metrics payload to `LeafReceiver::Ingest` with
+  `.signal = microtel::LeafSignal::Metrics`.
 
 ### Histograms
 
@@ -354,7 +355,7 @@ target_link_libraries(firmware PRIVATE microtel::leaf)
 ### Without CMake
 
 Compile as C11, with include paths `leaf/include` and `leaf/src`, every
-`leaf/src/leaf_*.c` and the two files of your backend, each with
+`leaf/src/leaf_*.c` and `leaf/src/backend_<backend>*.c`, each with
 `-DMICROTEL_LEAF_BACKEND_ENCODE=microtel_leaf_internal_encode_<backend>` and
 your signal switches. Each file compiles to nothing when its signal is off, so
 compiling all of them is always correct:

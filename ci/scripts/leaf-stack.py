@@ -15,8 +15,10 @@ function-pointer call reachable from the leaf and what it can reach:
     counted: their stack is the application's;
   - upb's allocator calls reach the backend's refusing allocator or upb's
     global (malloc) one;
-  - the wire backend makes no indirect call but the write sink's, and does not
-    recurse: its call graph is a DAG.
+  - the wire backend calls the write sink and, in a leaf with several signals,
+    each signal's items through wire_signal (backend_wire.h): the walk takes
+    the deepest signal's for every signal's encode, so the others' figures are
+    upper bounds. It does not recurse: its call graph is a DAG.
 
 Recursion is allowed only where RECURSION declares it, up to the message
 nesting it follows. An indirect call the table does not resolve, or a cycle it

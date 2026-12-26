@@ -6,9 +6,11 @@
  * @file backend_wire.h
  * @brief What the wire backend's files share (ICP 0051; docs/leaf-metrics-
  *        logs-design.md §1.4): protobuf field sizing and writing, the
- *        KeyValue lists of every signal's messages (backend_wire.c), and the
- *        InstrumentationScope. Each signal's request is in its own file
- *        (backend_wire_trace.c, backend_wire_metrics.c). Not installed.
+ *        KeyValue lists of every signal's messages (backend_wire.c), and what
+ *        a request holds around its items: the Resource and the
+ *        InstrumentationScope. Each signal's items are in its own file
+ *        (backend_wire_trace.c, backend_wire_metrics.c, backend_wire_logs.c).
+ *        Not installed.
  *
  * Every field number here is at most 15, so every tag is one byte.
  */
@@ -107,7 +109,7 @@ static inline size_t opt_fixed64_field(uint64_t v)
 }
 
 /** A list of attributes as repeated KeyValue fields: the batch's Resource, or
- *  the attributes of `owner`, a span or an event. */
+ *  the attributes of `owner`, a signal's item (attr_kind). */
 size_t microtel_leaf_internal_wire_attrs_size(attr_kind kind,
                                               const microtel_leaf_internal_batch* b,
                                               const void* owner);

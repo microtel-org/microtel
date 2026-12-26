@@ -406,7 +406,7 @@ static void build_logs_batch(const leaf_state* st,
 /* No record, and none dropped since the last payload. Such a payload would be
  * a header only, which the concentrator rejects, and its sequence number would
  * then read as a lost payload: so there is none, and `seq` does not advance
- * (§2.3, §3.3; ICP 0050 Decision 3). No body can have been cut without its
+ * (§2.3, §3.1; ICP 0050 Decision 3). No body can have been cut without its
  * record being here. */
 static int nothing_to_report(const leaf_state* st, const logs_hdr* h)
 {

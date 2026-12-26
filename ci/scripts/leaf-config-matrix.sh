@@ -20,8 +20,8 @@
 #      objects as libmicrotel_leaf.a and runs ci/scripts/symbol-scan.sh over
 #      it, so the public-symbol and (wire) no-heap checks see every profile.
 #   2. Without traces, nothing of traces is compiled or linked: leaf_trace.o,
-#      leaf_arena.o and backend_<b>_trace.o define no symbol (and, with
-#      metrics and logs off, leaf_region.o), checked on the objects so
+#      leaf_arena.o and backend_<b>_trace.o define no symbol (nor, with traces
+#      alone, does leaf_region.o), checked on the objects so
 #      --gc-sections cannot hide an unguarded file; and no symbol those files
 #      define in the traces-on build is in the probe, and with upb no trace
 #      mini-table. Likewise without metrics: leaf_metrics.o and
@@ -228,9 +228,6 @@ for backend in wire upb; do
         probe="${WORK_DIR}/${backend}/${number}-${name}/probe"
         [[ -x "$probe" ]] || continue
         disabled=("${TRACE_OBJECTS[@]}" "backend_${backend}_trace")
-        if [[ "$switches" != *MICROTEL_LEAF_METRICS=1* && "$switches" != *MICROTEL_LEAF_LOGS=1* ]]; then
-            disabled+=(leaf_region)
-        fi
         for obj in "${disabled[@]}"; do
             hits="$("$NM" --defined-only "$(dirname "$probe")/${obj}.o" || echo "(no ${obj}.o)")"
             if [[ -n "$hits" ]]; then

@@ -588,9 +588,10 @@ private:
         }
     }
 
-    // Runs `call` on every leaf and checks that they agree.
+    // Runs `call` on every leaf, checks that they agree, and returns the first
+    // leaf's status.
     template <typename Call>
-    void OnEach(const char* name, const Call& call)
+    microtel_leaf_status_t OnEach(const char* name, const Call& call)
     {
         Statuses st{};
         for (std::size_t i = 0; i < kSides; ++i)
@@ -598,6 +599,7 @@ private:
             st.at(i) = call(Leaf(i));
         }
         Same(name, st);
+        return st.at(0);
     }
 
     // The Resource: up to three attributes, read from the program.
@@ -691,6 +693,7 @@ private:
         lcfg.max_body_bytes = static_cast<std::uint16_t>((c.at(2) % 8U) * kLogBodyStep);
         lcfg.max_attributes_per_log = static_cast<std::uint16_t>((c.at(2) >> 5U) % 4U);
         lcfg.min_severity = (c.at(0) & 0x8U) != 0 ? MICROTEL_LEAF_SEVERITY_DEBUG : 0;
+        m_min_severity = lcfg.min_severity;
         Statuses st{};
         for (std::size_t i = 0; i < m_sides.size(); ++i)
         {
@@ -870,15 +873,15 @@ private:
                });
     }
 
-    // A log body: usually a string, sometimes bytes that need not be UTF-8.
-    std::string LogBody()
+    // A log body: usually a string, sometimes (`raw`) bytes that need not be
+    // UTF-8.
+    std::string LogBody(bool& raw)
     {
-        const std::uint8_t how = m_r.Byte();
-        if (how % 4U != 0)
+        raw = m_r.Byte() % 4U == 0;
+        if (!raw)
         {
             return m_r.Str();
         }
-        m_raw_bodies = true;
         std::string body;
         const std::size_t len = m_r.Byte() % kMaxRawBody;
         for (std::size_t i = 0; i < len; ++i)
@@ -895,7 +898,8 @@ private:
         const auto severity = static_cast<microtel_leaf_severity_t>(m_r.Byte() % kSeverities);
         const bool in_span = m_r.Byte() % 2U != 0;
         const microtel_leaf_span_t h = in_span ? Handle() : 0U;
-        const std::string body = LogBody();
+        bool raw = false;
+        const std::string body = LogBody(raw);
         const std::size_t n = m_r.Byte() % kMaxPointAttrs;
         std::vector<OwnedKv> owned;
         std::vector<microtel_leaf_kv_t> kvs;
@@ -909,14 +913,20 @@ private:
         {
             kvs.push_back(o.View());
         }
-        OnEach("log_emit",
-               [&](microtel_leaf_t* leaf)
-               {
-                   return in_span ? microtel_leaf_log_emit_in_span(
+        const microtel_leaf_status_t st =
+            OnEach("log_emit",
+                   [&](microtel_leaf_t* leaf)
+                   {
+                       return in_span
+                                  ? microtel_leaf_log_emit_in_span(
                                         leaf, h, severity, body.data(), body.size(), kvs.data(), n)
                                   : microtel_leaf_log_emit(
                                         leaf, severity, body.data(), body.size(), kvs.data(), n);
-               });
+                   });
+        // Stored: accepted, and not discarded by the severity filter.
+        const bool stored =
+            st == MICROTEL_LEAF_OK && static_cast<unsigned>(severity) >= m_min_severity;
+        m_raw_pending = m_raw_pending || (raw && stored);
     }
 
     void Record(const EncodeResults& results, Payload payload)
@@ -931,7 +941,11 @@ private:
             m_out.metrics_points += Points(results.at(0), m_out.histogram_points);
         }
         const std::string diff =
-            Compare(results, payload, payload != Payload::Logs || !m_raw_bodies);
+            Compare(results, payload, payload != Payload::Logs || !m_raw_pending);
+        if (payload == Payload::Logs && results.at(0).status == MICROTEL_LEAF_OK)
+        {
+            m_raw_pending = false;  // the encode emptied the log buffer
+        }
         if (!diff.empty() && m_out.mismatch.empty())
         {
             m_out.mismatch = "encode #" + std::to_string(m_out.encodes) + ": " + diff;
@@ -1074,7 +1088,8 @@ private:
     std::array<Side, kSides> m_sides;
     std::vector<OwnedKv> m_resource;
     std::vector<microtel_leaf_span_t> m_handles;
-    bool m_raw_bodies = false;  // a log body may not be valid UTF-8
+    unsigned m_min_severity = 0;
+    bool m_raw_pending = false;  // a buffered record's body may not be valid UTF-8
     Outcome m_out;
 };
 

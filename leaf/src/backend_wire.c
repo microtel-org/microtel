@@ -6,11 +6,11 @@
  * The wire encoder backend (docs/leaf-concentrator-design.md §2.2, ICP 0051),
  * the part every signal's request shares: protobuf field sizing and writing,
  * and the KeyValue and AnyValue messages of every attribute list, the
- * Resource's and each enabled signal's (the InstrumentationScope is in
- * backend_wire.h). No generated descriptors, no encoder runtime, no
- * third-party header; the only libc call is memcpy. Each signal's request is
- * in its own file (backend_wire_trace.c, backend_wire_metrics.c). Compiled in
- * every build.
+ * Resource's and each enabled signal's (the request around a signal's items
+ * is in backend_wire.h). No generated descriptors, no encoder runtime, no
+ * third-party header; the only libc call is memcpy. Each signal's items are
+ * in its own file (backend_wire_trace.c, backend_wire_metrics.c,
+ * backend_wire_logs.c). Compiled in every build.
  *
  * The leaf emits fixed message shapes, so the encoder is two flat families of
  * functions, one per message: `*_size` computes a message's body length
