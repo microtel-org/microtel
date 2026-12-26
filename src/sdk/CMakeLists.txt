@@ -42,6 +42,7 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_sources(microtel_sdk PRIVATE
         composite_metric_producer.cpp
         leaf_boot.cpp
+        leaf_logs.cpp
         leaf_metrics.cpp
         leaf_metrics_queue.cpp
         leaf_options.cpp
