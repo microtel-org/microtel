@@ -3,8 +3,8 @@
 **Status:** Draft
 **Affected interfaces / docs:**
 - [ICP 0036](0036-custom-export-transport.md) ("Traces only", under `max_request_bytes`) and [ICP 0054](0054-metric-requests-join-under-max-request-bytes.md) Decision 2, which says logs are not joined
-- `include/microtel/export_transport.hpp` (**public API**): the doc comment of `ExportTransportOptions::max_request_bytes`. No signature, type or default change
-- [`configuration.md`](../configuration.md) §3.15, [`logs-design.md`](../logs-design.md) §3, [`leaf-concentrator-design.md`](../leaf-concentrator-design.md) §3.6.1 ("Leaf logs too"), [`threading-model.md`](../threading-model.md) §2 (thread inventory), [`interfaces.md`](../interfaces.md) (callers of `Encode`)
+- `include/microtel/export_transport.hpp` (**public API**): the doc comment of `ExportTransportOptions::max_request_bytes`, and the thread-safety contract of `ExportTransport::Send`: log requests can come from two threads (below). No signature, type or default change
+- [`configuration.md`](../configuration.md) §3.15, [`logs-design.md`](../logs-design.md) §3, [`leaf-concentrator-design.md`](../leaf-concentrator-design.md) §3.6.1 ("Leaf logs too"), [`threading-model.md`](../threading-model.md) §§2, 3.2, 4 and 5.3 (thread inventory, lock table), [`interfaces.md`](../interfaces.md) §§4.2, 4.3 and 4.9 (callers of `Encode`, codecs per Provider, callers of the auth provider), [`error-model.md`](../error-model.md) §3 (`queue_full`)
 - Internal: new `OtlpLeafLogExporter` and `LeafLogRouter`, both `ILogExporter`. No internal interface changes
 
 **Affected tracks:** the exporter, the SDK builder, the application export transport.
@@ -23,7 +23,7 @@ Leaf logs (#570) carry their leaf's Resource, so one 512-record processor drain 
 2. **The Provider's own logs keep `OtlpLogExporter`, unchanged**: a request per batch, sent concurrently, a queue of 256 batches, and no byte cap. In the outages below it loses the same batches as before.
 3. **Leaf batches go to `OtlpLeafLogExporter`**, which joins a drain by concatenating encodings (the message has one field, `repeated ResourceLogs resource_logs = 1`, so concatenation is exact), up to `max_export_batch_size` records and, on an application transport, `max_request_bytes`. A single batch over the byte cap goes whole, with the usual rate-limited `Warn`, naming logs. Requests go one after another in queue order, so a stream's records stay in order, each with its own `export_deadline` and retries: one that fails does not drop the rest.
 4. **Its queue is budgeted in records**: 256 × `max_export_batch_size`, saturated. A batch over the whole budget, possible after `SetBatchOptions` raises the batch size, is accepted when no record is queued.
-5. **A batch that encoded to nothing is never joined**, since it would be missing from the request and counted as delivered.
+5. **A batch that encoded to nothing is never joined**, since it would be missing from the request and counted as delivered. It goes alone. Over an application `ExportTransport` that is a retryable failure, and the retry encodes it again. The built-in HTTP and gRPC codecs still send it as an empty request, and it is counted as delivered, until [#635](https://github.com/microtel-org/microtel/issues/635) is fixed.
 
 ## Two exporters, and one more thread
 
@@ -33,7 +33,7 @@ With a leaf receiver and logs enabled, a Provider has one more exporter worker. 
 - Neither queue can crowd out the other. The log *processor's* queue, in front of both, is still shared, as the span processor's is.
 - The code for the Provider's own logs does not change at all.
 
-**An application `ExportTransport` still sees one `Send` per signal at a time**, as its contract says. `ExportTransportChannel` makes the two log workers take turns, first come, first served, so there a log request of the Provider's can wait for one leaf attempt. An HTTP/1.1 connection, which carries one request at a time, makes signals wait for each other as before.
+**An application `ExportTransport` still sees one `Send` per signal at a time, but log requests can now come from two threads.** The contract named one exporter worker per signal. With a leaf receiver, logs have two, so an implementer that keeps per-signal state in a `thread_local` sees two copies of it; state guarded by "one call at a time" is unaffected. The header comment says so. `ExportTransportChannel` makes the two log workers take turns, first come, first served, so there a log request of the Provider's can wait for one leaf attempt. An HTTP/1.1 connection, which carries one request at a time, makes signals wait for each other as before.
 
 **How the two combine:**
 - `ForceFlush` flushes the Provider's own logs first, then the leaves', under one timeout, and returns the worse outcome. A slow leaf backlog can so make it `TimedOut` after the Provider's own logs were delivered.
@@ -56,7 +56,7 @@ One request per batch would lose 2, 3 and 12 of 100 whatever their size, but tak
 
 ## Migration
 
-None. No signature changes. A Provider without a leaf receiver builds the same pipeline as before.
+No signature changes. An `ExportTransport` on a Provider with a leaf receiver and logs on must not keep per-signal state in a `thread_local`. A Provider without a leaf receiver builds the same pipeline as before.
 
 ## Rationale & alternatives
 
