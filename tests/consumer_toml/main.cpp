@@ -5,9 +5,8 @@
 //
 // The application parses TOML through its own toml++ library; microtel parses
 // microtel.toml through the header-only copy inside libmicrotel_config.a.
-// Each side also throws and catches toml::parse_error, which only works if
-// both agree on that type's identity. The application parses again after
-// microtel has, so a corrupted shared definition cannot hide behind ordering.
+// Each side also throws and catches its own parse_error. The application parses
+// again after microtel has, so interference cannot hide behind ordering.
 //
 // No network: the endpoint is a closed port and every timeout is short.
 
@@ -161,12 +160,22 @@ int main()
     const std::filesystem::path good = WriteFile("microtel-consumer-toml-good.toml", kMicrotelToml);
     const std::filesystem::path broken =
         WriteFile("microtel-consumer-toml-broken.toml", "[exporter\nendpoint = 1\n");
+    // Undefined behaviour in toml++ before 3.5 (issue #511), which microtel's
+    // copy works around whatever the application's library does.
+    const std::filesystem::path bad_key =
+        WriteFile("microtel-consumer-toml-bad-key.toml", "[;exporter]\n");
+    const std::filesystem::path not_whitespace =
+        WriteFile("microtel-consumer-toml-not-whitespace.toml", "\xEF\xB3\xAF\n");
     const std::filesystem::path unknown = WriteFile("microtel-consumer-toml-unknown.toml",
                                                     "[config]\nunknown_keys = \"error\"\n[nope]\n");
 
     ok = Check(MicrotelParsesGoodFile(good), "microtel FromFile() builds and traces") && ok;
     ok = Check(MicrotelRejects(broken, microtel::ConfigError::Kind::FileParseFailure),
                "microtel reports a TOML syntax error") &&
+         ok;
+    ok = Check(MicrotelRejects(bad_key, microtel::ConfigError::Kind::FileParseFailure) &&
+                   MicrotelRejects(not_whitespace, microtel::ConfigError::Kind::FileParseFailure),
+               "microtel rejects the issue #511 inputs") &&
          ok;
     ok = Check(MicrotelRejects(unknown, microtel::ConfigError::Kind::UnknownKey),
                "microtel reports an unknown key") &&
@@ -177,6 +186,8 @@ int main()
     std::error_code ec;
     std::filesystem::remove(good, ec);
     std::filesystem::remove(broken, ec);
+    std::filesystem::remove(bad_key, ec);
+    std::filesystem::remove(not_whitespace, ec);
     std::filesystem::remove(unknown, ec);
 
     std::cout << (ok ? "PASS" : "FAIL") << '\n';

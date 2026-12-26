@@ -1,0 +1,51 @@
+# Copyright (c) 2026 The microtel Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Layered on the demo's compose.yaml and compose.observability.yaml by
+# run-in-demo.sh. It publishes no ports on the host, and the collector gets
+# neither the host's file system nor the Docker socket.
+services:
+  currency:
+    image: ${CURRENCY_IMAGE}
+    ports: !reset []
+  ad:
+    ports: !reset []
+  cart:
+    ports: !reset []
+  checkout:
+    ports: !reset []
+  email:
+    ports: !reset []
+  frontend:
+    ports: !reset []
+  image-provider:
+    ports: !reset []
+  payment:
+    ports: !reset []
+  product-catalog:
+    ports: !reset []
+  quote:
+    ports: !reset []
+  recommendation:
+    ports: !reset []
+  shipping:
+    ports: !reset []
+  flagd:
+    ports: !reset []
+  astronomy-db:
+    ports: !reset []
+  valkey-cart:
+    ports: !reset []
+  jaeger:
+    ports: !reset []
+  prometheus:
+    ports: !reset []
+  opensearch:
+    ports: !reset []
+  otel-collector:
+    ports: !reset []
+    volumes: !override
+      - ./src/otel-collector/otelcol-config.yml:/etc/otelcol-config.yml
+      - ./src/otel-collector/otelcol-config-full.yml:/etc/otelcol-config-full.yml
+      - ./src/otel-collector/otelcol-config-observability.yml:/etc/otelcol-config-observability.yml
+      - ./src/otel-collector/otelcol-config-extras.yml:/etc/otelcol-config-extras.yml

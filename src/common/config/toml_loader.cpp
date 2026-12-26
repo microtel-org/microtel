@@ -9,6 +9,7 @@
 #include "microtel/sdk_builder.hpp"
 
 #include "common/config/concentrator_config.hpp"
+#include "common/config/tomlplusplus.hpp"
 
 // NOLINTNEXTLINE(misc-include-cleaner) — toml++ single-header
 #include <algorithm>
@@ -22,8 +23,6 @@
 #include <system_error>
 #include <utility>
 #include <vector>
-
-#include <toml++/toml.hpp>
 
 namespace microtel::config
 {
