@@ -167,6 +167,10 @@ struct LeafReceiverStats
     /// Cached per-boot metrics start times lost to leaf-table eviction; the
     /// leaf's next metrics payload starts a new one.
     std::uint64_t metric_starts_remapped = 0;
+    /// Log bodies the leaves cut to their `max_body_bytes`: the sum of
+    /// `microtel.leaf.truncated_bodies` over accepted payloads. Their records
+    /// are delivered, so they are not in `leaf_reported_drops`.
+    std::uint64_t leaf_truncated_bodies = 0;
 };
 
 /// @brief What the receiver does with a leaf that has no configuration (§4.4).

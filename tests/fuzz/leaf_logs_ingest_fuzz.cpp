@@ -508,6 +508,7 @@ void CheckAgain(mts::SdkLeafReceiver& receiver, const mt::IngestRequest& request
     Require(after.payloads_duplicate == before.payloads_duplicate + 1);
     Require(after.payloads_lost == before.payloads_lost);
     Require(after.leaf_reported_drops == before.leaf_reported_drops);
+    Require(after.leaf_truncated_bodies == before.leaf_truncated_bodies);
 }
 
 /// Property 6.

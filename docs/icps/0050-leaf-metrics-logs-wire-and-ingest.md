@@ -8,6 +8,7 @@
 - Decision 7 gains the new counters.
 
 **Clarified 2026-12-26** (#569; approved by the user on 2026-12-26): Decision 3 says that `seq` counts only encodes that produce a payload, and that a logs encode with nothing to report produces none.
+**Amended 2026-12-26** (#570; approved by the user on 2026-12-26): Decision 7 gains `LeafReceiverStats::leaf_truncated_bodies`.
 
 The design, [`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §4, has the detail.
 
@@ -91,7 +92,8 @@ Leaf metrics are sent cumulative since boot, with a start time the concentrator 
      - `max_queued_leaf_metric_points` (8192), across all snapshots and FIFO entries. A payload that does not fit is dropped whole.
    - **Reused reasons:** payload-level failures reuse `leaf_payload_malformed`, `_too_large` and `leaf_unknown` (unit: payloads, any signal). A full leaf metrics queue counts `queue_full` (unit: points). No new `DropReason`.
    - **`IngestResult` gains** per-signal accepted and dropped counts.
-   - **`LeafReceiverStats` gains** `payloads_lost`, `payloads_duplicate`, `payloads_stale`, `leaf_restarts`, `metric_starts_remapped` and per-signal `payloads_accepted`.
+   - **`LeafReceiverStats` gains** `payloads_lost`, `payloads_duplicate`, `payloads_stale`, `leaf_restarts`, `metric_starts_remapped`, `leaf_truncated_bodies` and per-signal `payloads_accepted`.
+     - `leaf_truncated_bodies` was added on 2026-12-26 (#570, approved by the user): the sum of `microtel.leaf.truncated_bodies` over accepted logs payloads. Decision 7 had given that key no counter, and `leaf_reported_drops` counts what was dropped, while a record with a truncated body is delivered.
 
 ## Migration
 

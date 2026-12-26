@@ -458,7 +458,7 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
   - **A body `LogRecord` cannot hold** (a `kvlist_value`, or an array that is nested, mixed or of bytes) drops its record, counted in `IngestResult::log_records_dropped`, as a `Summary` point is. The record still has to pass every other rule.
   - **What is lost on the way:** `flags` above the low eight bits; `flags` and `span_id` of a record with no `trace_id`; a `bytes_value` body becomes a hex string; a body of `false` is exported as no body, which is what the encoder takes it for; `schema_url` and the scope's attributes. A record with a `trace_id` and no `span_id` is exported with an all-zero one.
 - **An empty AnyValue body is no body**, as an absent one is, since OTLP calls it "empty". A full node's record is kept without one; a leaf always sends a string, so from a leaf either is `Malformed`.
-- **`truncated_bodies`** is checked and stripped with the other reserved keys, and not counted: the records are delivered.
+- **`truncated_bodies`** of an accepted payload is added to `LeafReceiverStats::leaf_truncated_bodies` (ICP 0050 Decision 7), not to `leaf_reported_drops`: the records are delivered.
 - **A payload hands nothing on, and uses no sequence number, when memory runs out** (`OutOfMemory`): everything that allocates comes before the sequence decision, so it may be handed in again.
 - **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test. Logs need their own: a record costs upb about 200 bytes however small it is, and a leaf's smallest is six, so the cap adds 256 bytes for each record the payload may hold to the shared 16 × `max_payload_bytes` + 16 KiB ([measurements](bench-results/concentrator-logs.md)).
 
@@ -564,7 +564,7 @@ Late payloads never re-anchor anything. An accepted late logs payload is correct
 - Payload-level failures reuse `leaf_payload_malformed`, `leaf_payload_too_large` and `leaf_unknown`, whose unit is payloads of any signal (`error-model.md` §3 says so).
 - A full leaf metrics queue drops points, counted `queue_full` (unit: points); a full log queue, `queue_full` as today.
 - `IngestResult` gains `metric_points_accepted`, `metric_points_dropped`, `log_records_accepted` and `log_records_dropped`.
-- `LeafReceiverStats` gains `payloads_lost` (sequence gaps), `payloads_duplicate`, `payloads_stale`, `leaf_restarts` (boots seen), `metric_starts_remapped` (cache lost to eviction), and per-signal `payloads_accepted`.
+- `LeafReceiverStats` gains `payloads_lost` (sequence gaps), `payloads_duplicate`, `payloads_stale`, `leaf_restarts` (boots seen), `metric_starts_remapped` (cache lost to eviction), `leaf_truncated_bodies` (log bodies cut on the leaf), and per-signal `payloads_accepted`.
 - No new `DropReason`: payloads lost on the link were never microtel's to drop.
 
 ---

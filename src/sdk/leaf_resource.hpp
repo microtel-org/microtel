@@ -52,8 +52,6 @@ struct LeafWireInfo
     std::optional<std::int64_t> dropped_items;
     std::optional<std::int64_t> dropped_measurements;
     std::optional<std::int64_t> dropped_logs;
-    /// Log bodies the leaf cut short. Read, so that a wrong type is refused,
-    /// but reported nowhere: the records themselves are delivered.
     std::optional<std::int64_t> truncated_bodies;
     /// A reserved key this concentrator knows carried a non-integer value.
     bool wrong_type = false;

@@ -872,12 +872,33 @@ TEST_F(LeafReceiverLogsTest, ADropsOnlyPayloadIsCountedOnceAndExportsNothing)
     EXPECT_TRUE(logs.emitted.empty());
 }
 
+// Truncated bodies are delivered, so they are not among the leaf's drops.
+TEST_F(LeafReceiverLogsTest, TruncatedBodiesAreCountedOncePerAcceptedPayload)
+{
+    auto rx = Make();
+    const auto first = LeafPayload({.boot_id = 1, .dropped_logs = 2, .truncated_bodies = 3});
+    (void)Send(*rx, first);
+    EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 3U);
+    EXPECT_EQ(rx->Stats().leaf_reported_drops, 2U);
+    // A duplicate, a payload of the boot it left, and a refused one add none.
+    (void)Send(*rx, first);
+    (void)Send(*rx, LeafPayload({.boot_id = 2, .truncated_bodies = 4}));
+    (void)Send(*rx, LeafPayload({.seq = 2, .boot_id = 1, .truncated_bodies = 9}));
+    ExpectMalformed(*rx, LeafPayload({.proto = 1, .truncated_bodies = 9}));
+    EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 7U);
+    // A late one within the window is accepted, and adds its own.
+    (void)Send(*rx, LeafPayload({.seq = 3, .boot_id = 2}));
+    (void)Send(*rx, LeafPayload({.seq = 2, .boot_id = 2, .truncated_bodies = 1}));
+    EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 8U);
+}
+
 TEST_F(LeafReceiverLogsTest, NegativeCountsAreIgnoredOnAPayloadWithRecords)
 {
     auto rx = Make();
     EXPECT_EQ(Send(*rx, LeafPayload({.dropped_logs = -5, .truncated_bodies = -5})).status,
               mt::IngestStatus::Accepted);
     EXPECT_EQ(rx->Stats().leaf_reported_drops, 0U);
+    EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 0U);
 }
 
 TEST_F(LeafReceiverLogsTest, ALogsPayloadsEvictionReachesTheMetricsSink)
@@ -1052,6 +1073,7 @@ TEST_F(LeafReceiverLogsTest, TheLeafsGoldenVectorsAreAcceptedAsTheirOwnSignalOnl
     }
     EXPECT_EQ(logs_seen, 7);
     EXPECT_EQ(rx->Stats().leaf_reported_drops, 2U) << "logs_drops_only and logs_reserved";
+    EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 5U) << "logs_truncated and logs_reserved";
     const bool correlated = std::ranges::any_of(
         logs.emitted, [](const auto& e) { return e.record.trace_id.IsValid(); });
     EXPECT_TRUE(correlated) << "logs_in_span keeps its ids";

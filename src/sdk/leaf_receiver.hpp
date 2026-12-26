@@ -162,6 +162,7 @@ private:
         std::atomic<std::uint64_t> payloads_stale{0};
         std::atomic<std::uint64_t> leaf_restarts{0};
         std::atomic<std::uint64_t> leaf_reported_drops{0};
+        std::atomic<std::uint64_t> leaf_truncated_bodies{0};
         std::atomic<std::uint64_t> payloads_out_of_memory{0};
         std::atomic<std::uint64_t> resource_attributes_dropped{0};
         std::atomic<std::uint64_t> leaf_id_conflicts{0};

@@ -924,6 +924,8 @@ bool SdkLeafReceiver::EnqueueLeafLogs(Payload& payload, IngestResult& result)
     m_counters.log_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_logs),
                                              std::memory_order_relaxed);
+    m_counters.leaf_truncated_bodies.fetch_add(NonNegative(info.truncated_bodies),
+                                               std::memory_order_relaxed);
     CountLogs(rl);
     ReportResourceDrops(payload, attributes_dropped, boot.resource == offer.resource);
 
@@ -1243,6 +1245,7 @@ LeafReceiverStats SdkLeafReceiver::Stats() const noexcept
         .payloads_stale = m_counters.payloads_stale.load(std::memory_order_relaxed),
         .leaf_restarts = m_counters.leaf_restarts.load(std::memory_order_relaxed),
         .metric_starts_remapped = m_table.StartsRemapped(),
+        .leaf_truncated_bodies = m_counters.leaf_truncated_bodies.load(std::memory_order_relaxed),
     };
 }
 
