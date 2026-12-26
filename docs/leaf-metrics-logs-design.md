@@ -459,11 +459,11 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 
   - Its default implementation forwards to the two-argument `OnEmit`, so `SimpleLogRecordProcessor` and test fakes are unchanged.
   - `BatchLogRecordProcessor` overrides it.
-  - Only `LeafReceiver` calls it.
+  - Only `LeafReceiver` calls it, and only as a fallback. It prefers `BatchLogRecordProcessor::Enqueue`, which takes the same arguments and returns whether the record was queued, so `IngestResult` can count accepted and dropped logs. Spans work the same way (`BatchSpanProcessor::Enqueue`).
 - **SDK logging keeps a zero-refcount fast path:**
   - `BatchLogRecordProcessor`'s queued item (`QueuedLog`) gains a `std::shared_ptr<const Resource> resource` member.
-  - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work.
-  - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. The grouping already exists and keys on the Resource now.
+  - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work. One case is outside that: under `DropOldest` (not the default), an SDK record that evicts a leaf's record releases that record's reference on the caller's thread, after the queue's lock is released. When a lowered `max_queue_size` makes one record evict several, only the last of them is destroyed off the lock.
+  - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. Before PR 6a it grouped by scope alone; it now uses the span processor's group index, which compares a Resource by pointer.
 - **Gate:** PR 6a merges only if `hot-loop-logs` shows no regression in microtel's emit p50 against its base, on a quiet host.
 
 ### 4.2 The leaf metrics queue

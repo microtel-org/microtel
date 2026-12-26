@@ -96,6 +96,10 @@ public:
     virtual ~ILogRecordProcessor() noexcept = default;
     virtual void OnEmit(LogRecord&& record,
                         const InstrumentationScope& scope) noexcept = 0;  // any caller thread
+    // A leaf's record, with the leaf's Resource (ICP 0050 Decision 6). The
+    // default ignores the Resource and forwards to the form above.
+    virtual void OnEmit(LogRecord&& record, const InstrumentationScope& scope,
+                        std::shared_ptr<const Resource> resource) noexcept;
     [[nodiscard]] virtual Status ForceFlush(std::chrono::milliseconds) noexcept = 0;
     [[nodiscard]] virtual Status Shutdown(std::chrono::milliseconds) noexcept = 0;
 };
@@ -112,7 +116,9 @@ public:
 There is no `OnStart`/`OnEnd` split — a log record has no lifetime, so the
 processor has a single `OnEmit` entry point. Records are grouped into a
 `LogBatchHandle` per `(Resource, InstrumentationScope)`; a single flush may
-produce more than one handle when a batch spans scopes.
+produce more than one handle when a batch spans scopes or leaves. A Resource is
+compared by pointer, and a record queued without one, as every SDK record is,
+belongs to the Provider's.
 
 ## §3 Log exporter
 
