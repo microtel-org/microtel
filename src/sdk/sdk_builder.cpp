@@ -1359,28 +1359,24 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
     // Created before the exporters because they borrow it; ownership moves
     // into the Provider below, which declares it first and so destroys it last.
     auto diagnostics = std::make_unique<sdk::DiagnosticsCounters>();
+    auto* const diag = diagnostics.get();
     std::unique_ptr<wire::ExportTransportChannel> export_channel;
     ExporterPack exporters;
     if (export_transport_opts)
     {
         export_channel =
             std::make_unique<wire::ExportTransportChannel>(std::move(export_transport));
-        exporters = BuildCustomExporters(encoder.get(),
-                                         resource,
-                                         export_channel.get(),
-                                         *export_transport_opts,
-                                         cfg,
-                                         diagnostics.get());
+        exporters = BuildCustomExporters(
+            encoder.get(), resource, export_channel.get(), *export_transport_opts, cfg, diag);
     }
     else
     {
-        exporters = BuildExporters(
-            encoder.get(), resource, transport.get(), auth.get(), cfg, diagnostics.get());
+        exporters = BuildExporters(encoder.get(), resource, transport.get(), auth.get(), cfg, diag);
     }
 
     // --- Step 10: processor -------------------------------------------------
-    auto processor = BuildSpanProcessor(
-        exporters.exporter.get(), resource, cfg, diagnostics.get(), exporters.group_exporter);
+    auto processor =
+        BuildSpanProcessor(exporters.exporter.get(), resource, cfg, diag, exporters.group_exporter);
 
     // --- Step 11: resolve cardinality cap and build view registry ------------
     const std::size_t max_cardinality = ResolveMaxCardinality(metric_limits);

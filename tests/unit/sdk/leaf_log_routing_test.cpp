@@ -16,10 +16,10 @@
 #include "exporter/leaf_log_router.hpp"
 #include "exporter/otlp_leaf_log_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
-#include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_exporter.hpp"
 #include "fakes/scripted_wire_codec.hpp"
 #include "sdk/batch_log_record_processor.hpp"
+#include "sdk/diagnostics_counters.hpp"
 
 #include <gtest/gtest.h>
 
@@ -41,7 +41,10 @@ using namespace std::chrono_literals;
 namespace
 {
 
-const mti::InstrumentationScope kScope{.name = "lib", .version = "1"};
+mti::InstrumentationScope Lib()
+{
+    return {.name = "lib", .version = "1"};
+}
 
 /// One byte per record.
 class CountingEncoder final : public mti::ILogEncoder
@@ -70,10 +73,10 @@ TEST(LeafLogRoutingTest, NullAndTheProvidersOwnResourceAreItsOwnAndALeafsIsNot)
         mte::LeafLogRouter::LeafPipeline{.codec = nullptr, .exporter = std::move(leaf_owner)}};
     mts::BatchLogRecordProcessor processor{&router, own, mt::BatchOptions{}};
 
-    processor.OnEmit(mt::LogRecord{}, kScope);           // Logger::Emit
-    processor.OnEmit(mt::LogRecord{}, kScope, nullptr);  // the same, spelled out
-    processor.OnEmit(mt::LogRecord{}, kScope, own);
-    processor.OnEmit(mt::LogRecord{}, kScope, leaf);
+    processor.OnEmit(mt::LogRecord{}, Lib());           // Logger::Emit
+    processor.OnEmit(mt::LogRecord{}, Lib(), nullptr);  // the same, spelled out
+    processor.OnEmit(mt::LogRecord{}, Lib(), own);
+    processor.OnEmit(mt::LogRecord{}, Lib(), leaf);
     ASSERT_EQ(processor.ForceFlush(5s), mt::Status::Completed);
 
     ASSERT_EQ(own_exporter.exported.size(), 1U);
@@ -92,7 +95,7 @@ TEST(LeafLogRoutingTest, ADrainOfManyLeavesIsJoinedAndTheProvidersOwnGoesAtOnce)
 {
     constexpr std::size_t kLeaves = 510;
     CountingEncoder encoder;
-    mtmk::FakeDiagnosticsSink sink;
+    mts::DiagnosticsCounters sink;  // thread-safe: two exporter workers
     mtmk::ScriptedWireCodec own_codec;
     auto codec_owner = std::make_unique<mtmk::ScriptedWireCodec>();
     auto& leaf_codec = *codec_owner;
@@ -108,14 +111,14 @@ TEST(LeafLogRoutingTest, ADrainOfManyLeavesIsJoinedAndTheProvidersOwnGoesAtOnce)
                                          .exporter = std::move(leaf_exporter)}};
     mts::BatchLogRecordProcessor processor{&router, own, mt::BatchOptions{}, &sink};
 
-    processor.OnEmit(mt::LogRecord{}, kScope, std::make_shared<const mt::Resource>());
+    processor.OnEmit(mt::LogRecord{}, Lib(), std::make_shared<const mt::Resource>());
     ASSERT_EQ(processor.ForceFlush(5s), mt::Status::Completed);
     ASSERT_TRUE(leaf_codec.WaitForSends(1));
 
-    processor.OnEmit(mt::LogRecord{}, kScope);
+    processor.OnEmit(mt::LogRecord{}, Lib());
     for (std::size_t i = 0; i < kLeaves; ++i)
     {
-        processor.OnEmit(mt::LogRecord{}, kScope, std::make_shared<const mt::Resource>());
+        processor.OnEmit(mt::LogRecord{}, Lib(), std::make_shared<const mt::Resource>());
     }
     processor.OnEmit(mt::LogRecord{}, mti::InstrumentationScope{.name = "lib2", .version = "1"});
     ASSERT_EQ(processor.ForceFlush(5s), mt::Status::Completed);
@@ -128,7 +131,8 @@ TEST(LeafLogRoutingTest, ADrainOfManyLeavesIsJoinedAndTheProvidersOwnGoesAtOnce)
     const auto leaf_sent = leaf_codec.Sent();
     ASSERT_EQ(leaf_sent.size(), 2U);
     EXPECT_EQ(leaf_sent[1].size(), kLeaves) << "one request";
-    EXPECT_EQ(sink.drop_counters.at(static_cast<std::size_t>(mt::DropReason::QueueFull)), 0U);
-    EXPECT_EQ(sink.batches_sent, kLeaves + 3);
+    const auto health = sink.Snapshot();
+    EXPECT_EQ(health.drop_counters.at(static_cast<std::size_t>(mt::DropReason::QueueFull)), 0U);
+    EXPECT_EQ(health.batches_sent, kLeaves + 3) << "both exporters' counts, added up";
     ASSERT_EQ(processor.Shutdown(5s), mt::Status::Completed);
 }

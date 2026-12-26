@@ -15,7 +15,6 @@
 
 #include "exporter/otlp_leaf_log_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
-#include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_exporter.hpp"
 #include "fakes/scripted_wire_codec.hpp"
 
@@ -143,23 +142,21 @@ namespace
 /// The router over the two real exporters.
 struct RealRig
 {
-    explicit RealRig(mte::OtlpLeafLogExporterConfig leaf_cfg = {})
+    explicit RealRig(const mte::OtlpLeafLogExporterConfig& leaf_cfg = {})
     {
         auto codec = std::make_unique<mtmk::ScriptedWireCodec>();
         leaf_codec = codec.get();
-        auto leaves =
-            std::make_unique<mte::OtlpLeafLogExporter>(&encoder, leaf_codec, leaf_cfg, &sink);
+        auto leaves = std::make_unique<mte::OtlpLeafLogExporter>(&encoder, leaf_codec, leaf_cfg);
         router = std::make_unique<mte::LeafLogRouter>(
             own_resource,
             std::make_unique<mte::OtlpLogExporter>(
-                &encoder, &own_codec, mte::OtlpLogExporterConfig{}, &sink),
+                &encoder, &own_codec, mte::OtlpLogExporterConfig{}),
             mte::LeafLogRouter::LeafPipeline{.codec = std::move(codec),
                                              .exporter = std::move(leaves)});
     }
 
     NameEncoder encoder;
     mtmk::ScriptedWireCodec own_codec;
-    mtmk::FakeDiagnosticsSink sink;
     ResourcePtr own_resource = NewResource();
     ResourcePtr leaf_resource = NewResource();
     mtmk::ScriptedWireCodec* leaf_codec = nullptr;
