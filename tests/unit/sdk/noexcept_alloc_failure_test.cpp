@@ -17,7 +17,9 @@
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/log_batch.hpp"
 #include "microtel/internal/log_exporter.hpp"
+#include "microtel/internal/metric_batch.hpp"
 #include "microtel/internal/sampler.hpp"
+#include "microtel/leaf_receiver.hpp"
 #include "microtel/log_record.hpp"
 #include "microtel/provider.hpp"
 #include "microtel/resource.hpp"
@@ -27,12 +29,17 @@
 #include "microtel/trace.hpp"
 
 #include "mocks/mock_exporter.hpp"
+#include "mocks/mock_sampler.hpp"
 #include "mocks/mock_span_processor.hpp"
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/diagnostics_counters.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
 #include "sdk/leaf_metrics_queue.hpp"
 #include "sdk/leaf_metrics_sink.hpp"
+#include "sdk/leaf_receiver.hpp"
+#include "wire/encoder/otlp_encoder.hpp"
+#include "wire/encoder/otlp_metrics_decoder.hpp"
+#include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
 #include "sdk/sdk_span.hpp"
 #include "sdk/simple_span_processor.hpp"
@@ -690,6 +697,172 @@ TEST(NoexceptAllocFailureTest, LeafMetricsQueueDrainThatFailsLeavesTheQueueAsItW
     queue.DrainInto(out);
     EXPECT_EQ(out.size(), 1U);
     EXPECT_EQ(queue.Points(), 0U);
+}
+
+/// Takes every batch and allocates nothing itself.
+class CountingLeafSink : public mts::ILeafMetricsSink
+{
+public:
+    std::uint32_t offers = 0;
+    std::uint32_t points = 0;
+
+    [[nodiscard]] bool Offer(mts::LeafMetricsBatch&& batch) noexcept override
+    {
+        const mts::LeafMetricsBatch taken = std::move(batch);
+        ++offers;
+        points += taken.points;
+        return true;
+    }
+
+    void DropLeaf(const mts::EvictedLeaf& /*leaf*/) noexcept override {}
+};
+
+/// One ResourceMetrics with one point; @p header is a leaf's reserved keys.
+std::vector<std::byte> OnePointRequest(const std::string& id, std::vector<mt::KeyValue> header)
+{
+    header.push_back({.key = "device.id", .value = id});
+    header.push_back({.key = "long", .value = LongValue()});
+    mti::MetricRecord metric{
+        .name = "events",
+        .description = "",
+        .unit = "",
+        .data = mti::SumData{.temporality = mti::AggregationTemporality::Cumulative,
+                             .is_monotonic = true,
+                             .points = {mti::NumberPoint{.value = std::int64_t{1}}}}};
+    std::vector<mti::MetricRecord> metrics;
+    metrics.push_back(std::move(metric));
+    mt::wire::OtlpEncoder encoder;
+    const auto payload = encoder.Encode(
+        mti::MetricBatchHandle{std::move(metrics),
+                               std::make_shared<const mt::Resource>(std::move(header)),
+                               mti::InstrumentationScope{.name = "lib"}});
+    return {payload.Bytes().begin(), payload.Bytes().end()};
+}
+
+/// A receiver with the real decoders. "node" is a full node.
+struct LeafRig
+{
+    mtmk::MockSpanProcessor processor;
+    mtmk::MockSampler sampler;
+    mts::DiagnosticsCounters counters;
+    CountingLeafSink sink;
+    std::unique_ptr<mts::SdkLeafReceiver> receiver;
+
+    LeafRig()
+    {
+        mt::LeafReceiverOptions options;
+        options.leaves = {{"node", mt::LeafConfig{.time_mode = mt::LeafTimeMode::Unix}}};
+        // Too small for the long attribute, so each resolution drops one.
+        options.max_node_resource_bytes = 128;
+        options.max_leaf_resource_bytes = 128;
+        receiver = std::make_unique<mts::SdkLeafReceiver>(
+            std::move(options),
+            mts::LeafReceiverDeps{
+                .owner = nullptr,
+                .sampler = &sampler,
+                .processor = &processor,
+                .diagnostics = &counters,
+                .decoder = std::make_unique<mt::wire::OtlpTraceDecoder>(),
+                .metrics_decoder = std::make_unique<mt::wire::OtlpMetricsDecoder>(),
+                .metrics_sink = &sink,
+            });
+    }
+
+    mt::IngestResult Ingest(const char* id, const std::vector<std::byte>& payload) const
+    {
+        return receiver->Ingest(mt::IngestRequest{
+            .leaf_id = id, .payload = payload, .signal = mt::LeafSignal::Metrics});
+    }
+};
+
+/// Everything @p rig and @p r counted but `payloads_out_of_memory`, summed.
+std::uint64_t CountedBesidesOutOfMemory(const LeafRig& rig, const mt::IngestResult& r)
+{
+    const auto stats = rig.receiver->Stats();
+    return std::uint64_t{r.metric_points_accepted} + r.metric_points_dropped + rig.sink.offers +
+           stats.payloads_accepted + stats.payloads_rejected + stats.leaf_reported_drops +
+           stats.resource_attributes_dropped + stats.leaf_id_conflicts + stats.payloads_lost +
+           stats.payloads_duplicate + stats.payloads_stale;
+}
+
+/// The payload was taken, and what the out-of-memory ones must not count is
+/// counted.
+void ExpectCounted(const LeafRig& rig, const mt::IngestResult& r, std::uint32_t points)
+{
+    EXPECT_EQ(r.metric_points_accepted, points);
+    EXPECT_EQ(rig.receiver->Stats().leaf_id_conflicts, 1U);
+    EXPECT_GT(rig.receiver->Stats().resource_attributes_dropped, 0U);
+}
+
+/// Hand @p payload in again after it ran out of memory: nothing of it was
+/// kept, a leaf's seq included, so it is taken whole.
+void ExpectTakenAgain(const LeafRig& rig,
+                      const char* id,
+                      const std::vector<std::byte>& payload,
+                      std::uint32_t points)
+{
+    EXPECT_EQ(rig.Ingest(id, payload).status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(rig.sink.points, points);
+}
+
+/// Ingest @p payload with allocation number @p skip failing, then again.
+/// @return false when the first made no such allocation.
+bool FailOneAllocationOfIngest(int skip,
+                               const char* id,
+                               const std::vector<std::byte>& payload,
+                               std::uint32_t points)
+{
+    const LeafRig rig;
+    g_allocations_before_failure.store(skip, std::memory_order_release);
+    const auto r = rig.Ingest(id, payload);
+    if (g_allocations_before_failure.exchange(-1) >= 0)
+    {
+        ExpectCounted(rig, r, points);
+        return false;
+    }
+    EXPECT_EQ(r.status, mt::IngestStatus::OutOfMemory);
+    EXPECT_EQ(rig.receiver->Stats().payloads_out_of_memory, 1U);
+    EXPECT_EQ(CountedBesidesOutOfMemory(rig, r), 0U);
+    ExpectTakenAgain(rig, id, payload, points);
+    return true;
+}
+
+/// Every allocation is covered, the attribute copies of the Resource merge
+/// included: none had to be skipped for a fault in the standard library's
+/// `std::variant` copy. @return how many failed.
+int FailEachAllocationOfIngest(const char* id,
+                               const std::vector<std::byte>& payload,
+                               std::uint32_t points)
+{
+    constexpr int kMost = 1000;
+    int skip = 0;
+    while (skip < kMost && FailOneAllocationOfIngest(skip, id, payload, points))
+    {
+        ++skip;
+    }
+    EXPECT_LT(skip, kMost);
+    return skip;
+}
+
+TEST(NoexceptAllocFailureTest, AFullNodesMetricsIngestOutOfMemoryCountsNothingElse)
+{
+    // Two ResourceMetrics, so the second's Resource can fail after the first's.
+    auto payload = OnePointRequest("a", {});
+    const auto second = OnePointRequest("b", {});
+    payload.insert(payload.end(), second.begin(), second.end());
+    EXPECT_GT(FailEachAllocationOfIngest("node", payload, 2), 10);
+}
+
+TEST(NoexceptAllocFailureTest, ALeafsMetricsIngestOutOfMemoryCountsNothingElse)
+{
+    const auto payload =
+        OnePointRequest("a",
+                        {{.key = "microtel.leaf.proto", .value = std::int64_t{2}},
+                         {.key = "microtel.leaf.signal", .value = std::int64_t{1}},
+                         {.key = "microtel.leaf.time_mode", .value = std::int64_t{0}},
+                         {.key = "microtel.leaf.seq", .value = std::int64_t{1}},
+                         {.key = "microtel.leaf.dropped_measurements", .value = std::int64_t{4}}});
+    EXPECT_GT(FailEachAllocationOfIngest("leaf", payload, 1), 10);
 }
 
 #endif

@@ -1353,7 +1353,9 @@ lost. Spans stay distinct by their span ids, but metric series that differed
 only in that attribute reach the backend as one series, with the values of
 several leaves in it. To keep them apart, set the receiving concentrator's
 `leaf_id_attribute` to `""`, or to a key the leaves do not use; either way it
-needs a transport id for every sender.
+needs a transport id for every sender. With an empty transport id, the first
+Resource that declares an id settles it for the whole payload, and
+`leaf_id_conflicts` does not count the others.
 
 Leaf ids are opaque byte strings compared exactly, at most `max_leaf_id_bytes`
 long.

@@ -47,8 +47,9 @@
 //      time` on every point and no metric without one; the queue, smaller
 //      than a payload may be, counts whatever it refused as `queue_full`,
 //      within the dropped count.
-//   6. An accepted metrics payload holds at least one ResourceMetrics, and
-//      only one if any has a leaf header (#640).
+//   6. An accepted metrics payload holds at least one ResourceMetrics, no
+//      more than the point limit, and only one if any has a leaf header
+//      (#640).
 //   7. Each decode arena stayed within its cap, and the cap was
 //      16 x max_payload_bytes + 16 KiB.
 //
@@ -218,9 +219,16 @@ struct Built
     /// The span or point count, so an empty request (whose type no decode can
     /// tell) is known.
     std::size_t items = 0;
-    /// The declared `microtel.leaf.signal`, if a header carries one; the last,
-    /// for a request of several ResourceMetrics.
-    std::optional<std::int64_t> declared_signal;
+    /// Every `microtel.leaf.signal` declared by a header in `bytes`: at most
+    /// one per ResourceSpans or ResourceMetrics.
+    std::vector<std::int64_t> declared_signals;
+};
+
+/// A Resource to encode, and the signal its header declares, if any.
+struct FuzzedHeader
+{
+    std::shared_ptr<const mt::Resource> resource;
+    std::optional<std::int64_t> signal;
 };
 
 std::optional<std::int64_t> MaybeInt(ByteReader& fdp, std::int64_t lo, std::int64_t hi)
@@ -242,17 +250,16 @@ void Put(std::vector<mt::KeyValue>& attrs, std::string_view key, std::optional<s
 
 /// A Resource with a leaf header whose every key is chosen on its own, or
 /// with none at all (a full node's).
-std::vector<mt::KeyValue> FuzzedResource(ByteReader& fdp, Built& built)
+FuzzedHeader FuzzedResource(ByteReader& fdp)
 {
     std::vector<mt::KeyValue> attrs{{.key = "service.name", .value = std::string{"fuzz"}}};
     if (!fdp.Bool())
     {
-        return attrs;
+        return {.resource = std::make_shared<const mt::Resource>(std::move(attrs)), .signal = {}};
     }
     constexpr std::int64_t kTime = 1'000'000'000'000;
     Put(attrs, "microtel.leaf.proto", MaybeInt(fdp, 0, 3));
     const auto signal = MaybeInt(fdp, 0, 3);
-    built.declared_signal = signal.has_value() ? signal : built.declared_signal;
     Put(attrs, "microtel.leaf.signal", signal);
     Put(attrs, "microtel.leaf.seq", MaybeInt(fdp, -1, 100));
     Put(attrs, "microtel.leaf.time_mode", MaybeInt(fdp, 0, 3));
@@ -260,7 +267,7 @@ std::vector<mt::KeyValue> FuzzedResource(ByteReader& fdp, Built& built)
     Put(attrs, "microtel.leaf.sync_age", MaybeInt(fdp, -1, kTime));
     Put(attrs, "microtel.leaf.boot_id", MaybeInt(fdp, 0, 3));
     Put(attrs, "microtel.leaf.dropped_measurements", MaybeInt(fdp, 0, 5));
-    return attrs;
+    return {.resource = std::make_shared<const mt::Resource>(std::move(attrs)), .signal = signal};
 }
 
 std::chrono::system_clock::time_point FuzzedTime(ByteReader& fdp)
@@ -320,13 +327,21 @@ std::vector<std::byte> ToBytes(const mti::EncodedPayload& p)
     return {p.Bytes().begin(), p.Bytes().end()};
 }
 
-/// Add one ResourceMetrics to @p built's request: joined by concatenation, as
-/// the exporter joins them. @return false when it has no metric: the encoder
-/// then writes nothing, its Resource included.
-bool AddResourceMetrics(ByteReader& fdp,
-                        const std::shared_ptr<const mt::Resource>& resource,
-                        Built& built)
+/// Add what @p encoded holds to @p built's request, joined by concatenation as
+/// the exporter joins them. A batch with no item encodes to nothing, its
+/// header included.
+void Add(Built& built, const std::vector<std::byte>& encoded, const FuzzedHeader& header)
 {
+    built.bytes.insert(built.bytes.end(), encoded.begin(), encoded.end());
+    if (!encoded.empty() && header.signal.has_value())
+    {
+        built.declared_signals.push_back(*header.signal);
+    }
+}
+
+void AddResourceMetrics(ByteReader& fdp, Built& built)
+{
+    const FuzzedHeader header = FuzzedResource(fdp);
     std::vector<mti::MetricRecord> metrics;
     const auto n = fdp.InRange<std::size_t>(0, kMetricNames.size());
     for (std::size_t i = 0; i < n; ++i)
@@ -339,37 +354,27 @@ bool AddResourceMetrics(ByteReader& fdp,
                                             .data = FuzzedData(fdp, points)});
     }
     mtw::OtlpEncoder encoder;
-    const auto bytes = ToBytes(encoder.Encode(mti::MetricBatchHandle{
-        std::move(metrics), resource, mti::InstrumentationScope{.name = "leaf"}}));
-    built.bytes.insert(built.bytes.end(), bytes.begin(), bytes.end());
-    return !bytes.empty();
+    Add(built,
+        ToBytes(encoder.Encode(mti::MetricBatchHandle{
+            std::move(metrics), header.resource, mti::InstrumentationScope{.name = "leaf"}})),
+        header);
 }
 
-Built BuildMetrics(ByteReader& fdp,
-                   const std::shared_ptr<const mt::Resource>& resource,
-                   Built built)
+void BuildMetrics(ByteReader& fdp, Built& built)
 {
     built.metrics_request = true;
-    if (!AddResourceMetrics(fdp, resource, built))
-    {
-        built.declared_signal.reset();
-    }
+    AddResourceMetrics(fdp, built);
     // Read last, so an input that ends here is the one ResourceMetrics.
     const auto more = fdp.InRange<std::size_t>(0, kMaxMoreResourceMetrics);
     for (std::size_t i = 0; i < more; ++i)
     {
-        const auto declared = built.declared_signal;
-        const auto next = std::make_shared<const mt::Resource>(FuzzedResource(fdp, built));
-        if (!AddResourceMetrics(fdp, next, built))
-        {
-            built.declared_signal = declared;
-        }
+        AddResourceMetrics(fdp, built);
     }
-    return built;
 }
 
-Built BuildTraces(ByteReader& fdp, const std::shared_ptr<const mt::Resource>& resource, Built built)
+void BuildTraces(ByteReader& fdp, Built& built)
 {
+    const FuzzedHeader header = FuzzedResource(fdp);
     std::vector<mti::SpanRecord> spans;
     built.items = fdp.InRange<std::size_t>(0, kMaxItems);
     for (std::size_t i = 0; i < built.items; ++i)
@@ -386,19 +391,25 @@ Built BuildTraces(ByteReader& fdp, const std::shared_ptr<const mt::Resource>& re
         spans.push_back(std::move(span));
     }
     mtw::OtlpEncoder encoder;
-    built.bytes = ToBytes(encoder.Encode(
-        mti::BatchHandle{std::move(spans), resource, mti::InstrumentationScope{.name = "leaf"}}));
-    return built;
+    Add(built,
+        ToBytes(encoder.Encode(mti::BatchHandle{
+            std::move(spans), header.resource, mti::InstrumentationScope{.name = "leaf"}})),
+        header);
 }
 
 Built BuildRequest(std::span<const std::uint8_t> input)
 {
     ByteReader fdp{input};
     Built built;
-    const bool metrics = fdp.Bool();
-    const auto resource = std::make_shared<const mt::Resource>(FuzzedResource(fdp, built));
-    return metrics ? BuildMetrics(fdp, resource, std::move(built))
-                   : BuildTraces(fdp, resource, std::move(built));
+    if (fdp.Bool())
+    {
+        BuildMetrics(fdp, built);
+    }
+    else
+    {
+        BuildTraces(fdp, built);
+    }
+    return built;
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +447,7 @@ std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
     {
         return std::nullopt;
     }
-    Require(!decoded->empty());
+    Require(!decoded->empty() && decoded->size() <= kMaxPoints);
     std::uint64_t n = 0;
     for (const auto& rm : *decoded)
     {
@@ -520,10 +531,10 @@ void CheckEnvelope(mt::LeafSignal signal, const std::optional<Built>& built, boo
     {
         return;
     }
-    if (built->declared_signal.has_value())
+    for (const std::int64_t declared : built->declared_signals)
     {
         // A trace payload declares no signal; a metrics one declares 1.
-        Require(signal == mt::LeafSignal::Metrics && *built->declared_signal == 1);
+        Require(signal == mt::LeafSignal::Metrics && declared == 1);
     }
     if (built->items > 0)
     {

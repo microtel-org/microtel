@@ -364,8 +364,7 @@ TEST(OtlpMetricsDecoderTest, ASummaryIsCountedAndSkipped)
     ASSERT_TRUE(r.has_value());
     EXPECT_EQ(r->front().summary_metrics, 1U);
     EXPECT_EQ(r->front().summary_points, 2U);
-    ASSERT_EQ(r->front().scopes.size(), 1U);
-    EXPECT_TRUE(r->front().scopes.front().metrics.empty());
+    EXPECT_TRUE(r->front().scopes.empty()) << "its scope has nothing left to hold";
 }
 
 TEST(OtlpMetricsDecoderTest, AMetricWithNoDataIsMalformed)
@@ -628,6 +627,64 @@ TEST(OtlpMetricsDecoderTest, ThePointLimitSpansEveryResourceMetrics)
     EXPECT_EQ(decoded->size(), 2U);
     EXPECT_EQ(FailureOf(bytes, {.max_points = 2, .max_depth = 16, .max_arena_bytes = 1U << 20U}),
               mti::DecodeFailure::TooLarge);
+}
+
+/// A length-delimited field: @p tag and @p body, which is under 128 bytes.
+std::vector<std::byte> Field(std::uint8_t tag, const std::vector<std::byte>& body)
+{
+    std::vector<std::byte> out{std::byte{tag}, static_cast<std::byte>(body.size())};
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+std::vector<std::byte> Joined(const std::vector<std::vector<std::byte>>& parts)
+{
+    std::vector<std::byte> out;
+    for (const auto& part : parts)
+    {
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    return out;
+}
+
+// Field tags: every one length-delimited.
+constexpr std::uint8_t kResourceMetrics = 0x0a;
+constexpr std::uint8_t kScopeMetrics = 0x12;
+constexpr std::uint8_t kMetric = 0x12;
+constexpr std::uint8_t kGauge = 0x2a;
+constexpr std::uint8_t kSum = 0x3a;
+
+// #640: an empty one is two bytes on the wire and far more decoded.
+TEST(OtlpMetricsDecoderTest, MoreResourceMetricsThanThePointLimitAreTooLarge)
+{
+    const auto empty = Field(kResourceMetrics, {});
+    const auto bytes = Joined({empty, empty, empty});
+    const mti::MetricsDecodeLimits fits{
+        .max_points = 3, .max_depth = 16, .max_arena_bytes = 1U << 20U};
+    const auto decoded = Decode(bytes, fits);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->size(), 3U);
+    EXPECT_EQ(FailureOf(bytes, {.max_points = 2, .max_depth = 16, .max_arena_bytes = 1U << 20U}),
+              mti::DecodeFailure::TooLarge);
+}
+
+// The SDK sends a metric with no point for an idle instrument, so these are
+// skipped, not refused, however many there are.
+TEST(OtlpMetricsDecoderTest, MetricsAndScopesWithNoPointAreNotStored)
+{
+    const auto idle = Field(kMetric, Field(kGauge, {}));
+    const auto scopes = Joined({Field(kScopeMetrics, {}),
+                                Field(kScopeMetrics, Joined({idle, idle, idle})),
+                                Field(kScopeMetrics, {})});
+    const auto decoded = Decode(Field(kResourceMetrics, scopes),
+                                {.max_points = 1, .max_depth = 16, .max_arena_bytes = 1U << 20U});
+    ASSERT_TRUE(decoded.has_value());
+    ASSERT_EQ(decoded->size(), 1U);
+    EXPECT_TRUE(decoded->front().scopes.empty());
+
+    // Still checked: a Sum with no temporality.
+    const auto bad = Field(kScopeMetrics, Field(kMetric, Field(kSum, {})));
+    EXPECT_EQ(FailureOf(Field(kResourceMetrics, bad)), mti::DecodeFailure::Malformed);
 }
 
 TEST(OtlpMetricsDecoderTest, SummaryPointsCountAgainstTheLimit)

@@ -499,28 +499,41 @@ TEST(LeafMetricsPipelineTest, ABuiltProviderTakesMetricsWithMetricsOnAndRefusesT
 // From another Provider's ExportTransport (issue #640)
 // ---------------------------------------------------------------------------
 
-/// Long enough that a collection's later batches queue behind the first
-/// request, so the metric exporter joins at least two of three.
-constexpr auto kSlowSend = 200ms;
+/// Long enough to collect and queue; a flush this short then gives up on a
+/// held request.
+constexpr auto kQueueOnly = 50ms;
 
-/// Ingest every metrics request @p from sent into @p to, as "node"; @return
-/// the most batches one request carried.
-std::size_t Forward(const Built& from, const Concentrator& to)
+/// Collect into the exporter's queue behind @p from's held request.
+void QueueBehindHeldSend(const Built& from)
 {
-    const mt::wire::OtlpMetricsDecoder decoder;
-    std::size_t most = 0;
-    for (const auto& request : from.transport->Sent())
-    {
-        const auto decoded = decoder.Decode(
-            request.bytes,
-            mti::MetricsDecodeLimits{.max_points = 512, .max_arena_bytes = 1U << 20U});
-        EXPECT_TRUE(decoded.has_value());
-        most = std::max(most, decoded.has_value() ? decoded->size() : 0);
-        const auto r = Ingest(*to.receiver, "node", request.bytes);
-        EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
-        EXPECT_EQ(r.metric_points_dropped, 0U);
-    }
-    return most;
+    ASSERT_EQ(from.provider->ForceFlush(kQueueOnly), mt::Status::TimedOut);
+}
+
+/// Release @p from's held first request and wait for the one that joined all
+/// that queued behind it.
+std::vector<std::byte> JoinedRequest(const Built& from)
+{
+    from.transport->Release();
+    EXPECT_TRUE(from.transport->WaitForSends(mt::ExportSignal::Metrics, 2, kTimeout));
+    const auto sent = from.transport->Sent();
+    return sent.size() < 2 ? std::vector<std::byte>{} : sent.at(1).bytes;
+}
+
+/// How many ResourceMetrics @p request holds.
+std::size_t ResourceMetricsIn(const std::vector<std::byte>& request)
+{
+    const auto decoded = mt::wire::OtlpMetricsDecoder{}.Decode(
+        request, mti::MetricsDecodeLimits{.max_points = 512, .max_arena_bytes = 1U << 20U});
+    return decoded.has_value() ? decoded->size() : 0;
+}
+
+/// Ingest @p request as "node" and collect it.
+void IngestAndFlush(const Concentrator& c, const std::vector<std::byte>& request)
+{
+    const auto r = Ingest(*c.receiver, "node", request);
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(r.metric_points_dropped, 0U);
+    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
 }
 
 /// Add @p metric's points to @p points, each value after @p prefix.
@@ -555,23 +568,50 @@ std::vector<std::string> ExportedPoints(const Concentrator& c, std::string_view 
     return points;
 }
 
-TEST(LeafMetricsPipelineTest, AFullNodesMeterScopesAllArriveUnderTheirScope)
+/// A full node with one recorded counter in each of @p scopes, valued 1, 2...;
+/// @return the request that joined them.
+std::vector<std::byte> NodeRequest(const std::vector<std::string_view>& scopes)
 {
-    const Built node = Build(true, mt::LeafReceiverOptions{.enabled = false}, kSlowSend);
-    ASSERT_NE(node.provider, nullptr);
+    const Built node = Build(true, mt::LeafReceiverOptions{.enabled = false});
+    if (node.provider == nullptr)
+    {
+        return {};
+    }
+    // The held request is a first collection of the first scope alone.
+    node.transport->Hold();
     std::int64_t value = 1;
-    for (const std::string_view scope : {"net", "disk", "app"})
+    for (const std::string_view scope : scopes)
     {
         node.provider->GetMeter(scope)->CreateCounter<std::int64_t>("events")->Add(value++, {});
+        if (scope == scopes.front())
+        {
+            QueueBehindHeldSend(node);
+            EXPECT_TRUE(node.transport->WaitForSends(mt::ExportSignal::Metrics, 1, kTimeout));
+        }
     }
-    ASSERT_EQ(node.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    QueueBehindHeldSend(node);
+    return JoinedRequest(node);
+}
 
+TEST(LeafMetricsPipelineTest, AFullNodesTwoMeterScopesArriveUnderTheirScopes)
+{
+    const auto request = NodeRequest({"net", "disk"});
+    ASSERT_EQ(ResourceMetricsIn(request), 2U);
     const Concentrator c;
-    EXPECT_GE(Forward(node, c), 2U) << "no request joined two scopes: nothing was tested";
-    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    IngestAndFlush(c, request);
+    EXPECT_EQ(ExportedPoints(c, "device.id"),
+              (std::vector<std::string>{"node/disk=2", "node/net=1"}));
+    EXPECT_EQ(c.Drops(mt::DropReason::LeafPayloadMalformed), 0U);
+}
+
+TEST(LeafMetricsPipelineTest, AFullNodesThreeMeterScopesArriveUnderTheirScopes)
+{
+    const auto request = NodeRequest({"net", "disk", "app"});
+    ASSERT_EQ(ResourceMetricsIn(request), 3U);
+    const Concentrator c;
+    IngestAndFlush(c, request);
     EXPECT_EQ(ExportedPoints(c, "device.id"),
               (std::vector<std::string>{"node/app=3", "node/disk=2", "node/net=1"}));
-    EXPECT_EQ(c.Drops(mt::DropReason::LeafPayloadMalformed), 0U);
 }
 
 // A concentrator forwarding its leaves is a full node to the next one, which
@@ -580,27 +620,32 @@ TEST(LeafMetricsPipelineTest, AFullNodesMeterScopesAllArriveUnderTheirScope)
 // their own ids.
 TEST(LeafMetricsPipelineTest, AChainedConcentratorsLeavesArriveAndCanKeepTheirIds)
 {
-    const Built edge = Build(true, Options(), kSlowSend);
+    const Built edge = Build(true, Options());
     ASSERT_NE(edge.provider, nullptr);
+    edge.transport->Hold();
+    ASSERT_EQ(Ingest(*edge.receiver, "first", LeafPayload(1, 9)).status,
+              mt::IngestStatus::Accepted);
+    QueueBehindHeldSend(edge);
+    ASSERT_TRUE(edge.transport->WaitForSends(mt::ExportSignal::Metrics, 1, kTimeout));
     std::int64_t value = 1;
     for (const std::string_view leaf : {"a", "b", "c"})
     {
         ASSERT_EQ(Ingest(*edge.receiver, leaf, LeafPayload(1, value++)).status,
                   mt::IngestStatus::Accepted);
     }
-    ASSERT_EQ(edge.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    QueueBehindHeldSend(edge);
+    const auto request = JoinedRequest(edge);
+    ASSERT_EQ(ResourceMetricsIn(request), 3U);
 
     auto options = Options();
     options.leaf_id_attribute = "";
-    const Concentrator c{{.leaf = std::move(options)}};
-    EXPECT_GE(Forward(edge, c), 2U) << "no request joined two leaves: nothing was tested";
-    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
-    EXPECT_EQ(ExportedPoints(c, "device.id"),
+    const Concentrator keeps{{.leaf = std::move(options)}};
+    IngestAndFlush(keeps, request);
+    EXPECT_EQ(ExportedPoints(keeps, "device.id"),
               (std::vector<std::string>{"a/leaf-lib=1", "b/leaf-lib=2", "c/leaf-lib=3"}));
 
     const Concentrator restamps;
-    (void)Forward(edge, restamps);
-    EXPECT_EQ(restamps.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    IngestAndFlush(restamps, request);
     EXPECT_EQ(ExportedPoints(restamps, "device.id"),
               (std::vector<std::string>{"node/leaf-lib=1", "node/leaf-lib=2", "node/leaf-lib=3"}));
 }

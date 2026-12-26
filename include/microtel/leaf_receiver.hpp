@@ -219,7 +219,8 @@ struct LeafReceiverOptions
     /// Payloads decoding to more spans than this are rejected (§3.7).
     std::uint32_t max_spans_per_payload = 512;
     /// Metrics payloads decoding to more data points than this, across every
-    /// metric, are rejected as `TooLarge` (ICP 0050 Decision 7).
+    /// metric, or holding more ResourceMetrics, are rejected as `TooLarge`
+    /// (ICP 0050 Decision 7).
     std::uint32_t max_metric_points_per_payload = 512;
     /// Bound on the leaf metric points held between two collections, across
     /// every leaf (ICP 0050 Decision 7). A payload that does not fit is

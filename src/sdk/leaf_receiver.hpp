@@ -117,6 +117,7 @@ public:
 
 private:
     struct Payload;
+    struct PreparedMetrics;
     struct Budget
     {
         std::uint32_t bytes = 0;
@@ -173,10 +174,11 @@ private:
     /// The resolver's answer, or nullopt when there is no resolver or it
     /// threw anything but `std::bad_alloc`, which propagates.
     [[nodiscard]] std::optional<LeafConfig> AskResolver(std::string_view leaf_id) const;
-    /// The leaf's Resource for the payload's ResourceSpans @p index, from the
-    /// table or resolved; the first's was looked up by `Identify`.
-    [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(const Payload& payload,
-                                                              std::size_t index);
+    /// The leaf's Resource for the payload's ResourceSpans or ResourceMetrics
+    /// @p index, from the table or resolved; the first's was looked up by
+    /// `Identify`. The attributes dropped resolving it are the caller's to
+    /// count; 0 for one from the table.
+    [[nodiscard]] ResolvedLeafResource ResourceFor(const Payload& payload, std::size_t index);
     /// How one ResourceSpans' or ResourceMetrics' timestamps become Unix
     /// times (§5), given the boot-relative @p anchor the leaf table returned
     /// (none for a previous boot's payload, corrected as concentrator-stamped);
@@ -202,9 +204,10 @@ private:
     /// @return false when the payload was dropped whole as a duplicate, late
     ///         or stale one.
     [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
-    /// Move what ResourceMetrics @p index has points for to @p scopes, under
-    /// its resolved Resource.
-    void TakeScopes(Payload& payload, std::size_t index, std::vector<LeafScopeMetrics>& scopes);
+    /// Everything `EnqueueMetrics` does that can throw but the sequence:
+    /// resolves the Resource of each ResourceMetrics that has a point.
+    /// Counts nothing.
+    [[nodiscard]] PreparedMetrics PrepareMetrics(Payload& payload);
     /// The leaf's boot and sequence state for a metrics payload from a leaf,
     /// counted; false when the payload is to be dropped.
     [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);
@@ -246,7 +249,7 @@ private:
     /// `max_leaf_resource_bytes` (ICP 0036, §4.5).
     [[nodiscard]] Budget BudgetFor(const LeafSettings& settings) const noexcept;
     /// Count a payload that declares an id other than the transport's (§4.4).
-    void CountIdConflict(const IngestRequest& request, const Payload& payload) noexcept;
+    void CountIdConflict(const Payload& payload) noexcept;
     /// Count a rejected payload once, against @p reason.
     [[nodiscard]] IngestResult Reject(IngestStatus status, DropReason reason) noexcept;
     /// Whether the transport id alone refuses the payload as an unknown

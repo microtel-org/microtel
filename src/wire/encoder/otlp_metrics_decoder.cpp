@@ -401,14 +401,14 @@ bool ConvertScopeMetrics(const UpbScopeMet* sm, internal::DecodedResourceMetrics
         ToString(opentelemetry_proto_metrics_v1_ScopeMetrics_schema_url(sm));
     std::size_t n = 0;
     const UpbMetric* const* metrics = opentelemetry_proto_metrics_v1_ScopeMetrics_metrics(sm, &n);
-    scope_metrics.metrics.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
     {
+        const std::size_t points = PointsOf(metrics[i]);
         if (opentelemetry_proto_metrics_v1_Metric_data_case(metrics[i]) ==
             opentelemetry_proto_metrics_v1_Metric_data_summary)
         {
             ++out.summary_metrics;
-            out.summary_points += PointsOf(metrics[i]);
+            out.summary_points += points;
             continue;
         }
         auto data = ConvertData(metrics[i], out.points_without_sum);
@@ -416,13 +416,22 @@ bool ConvertScopeMetrics(const UpbScopeMet* sm, internal::DecodedResourceMetrics
         {
             return false;
         }
+        if (points == 0)
+        {
+            // An idle instrument's: checked, but not stored, so what is
+            // stored is bounded by the point limit.
+            continue;
+        }
         scope_metrics.metrics.push_back(internal::MetricRecord{
             .name = ToString(opentelemetry_proto_metrics_v1_Metric_name(metrics[i])),
             .description = ToString(opentelemetry_proto_metrics_v1_Metric_description(metrics[i])),
             .unit = ToString(opentelemetry_proto_metrics_v1_Metric_unit(metrics[i])),
             .data = std::move(*data)});
     }
-    out.scopes.push_back(std::move(scope_metrics));
+    if (!scope_metrics.metrics.empty())
+    {
+        out.scopes.push_back(std::move(scope_metrics));
+    }
     return true;
 }
 
@@ -439,7 +448,6 @@ bool ConvertResourceMetrics(const UpbResMet* rm, internal::DecodedResourceMetric
     std::size_t n = 0;
     const UpbScopeMet* const* scopes =
         opentelemetry_proto_metrics_v1_ResourceMetrics_scope_metrics(rm, &n);
-    out.scopes.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
     {
         if (!ConvertScopeMetrics(scopes[i], out))
@@ -512,7 +520,9 @@ Expected<std::vector<internal::DecodedResourceMetrics>, internal::DecodeFailure>
     const UpbResMet* const* rms =
         opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_resource_metrics(
             req, &n_rm);
-    if (CountPoints(rms, n_rm) > limits.max_points)
+    // Each ResourceMetrics is stored, points or not, so their number is bounded
+    // too: an empty one is two bytes on the wire (#640).
+    if (n_rm > limits.max_points || CountPoints(rms, n_rm) > limits.max_points)
     {
         return make_unexpected(internal::DecodeFailure::TooLarge);
     }
