@@ -668,6 +668,46 @@ TEST(Http2TransportIntegrationTest, ConnectSucceedsFromReconnecting)
 }
 
 // ---------------------------------------------------------------------------
+// Concurrent Connect (issue #629, ICP 0057)
+// ---------------------------------------------------------------------------
+
+TEST(Http2TransportIntegrationTest, ConcurrentConnect_EveryCallerSucceedsOnOneConnection)
+{
+    MinimalHttp2Server server;  // accepts one connection only
+    const int port = server.Start();
+    ASSERT_GT(port, 0);
+    auto reactor_result = mtt::EpollReactor::Create();
+    ASSERT_TRUE(reactor_result.has_value());
+    auto transport_result = mtt::Http2Transport::Create(std::move(*reactor_result));
+    ASSERT_TRUE(transport_result.has_value());
+    auto& t = *transport_result;
+
+    mti::ConnectOptions opts;
+    opts.endpoint = "http://127.0.0.1:" + std::to_string(port);
+    opts.insecure = true;
+    opts.connect_timeout = std::chrono::milliseconds(5000);
+
+    std::array<std::thread, 4> callers;
+    for (auto& caller : callers)
+    {
+        caller = std::thread(
+            [&]
+            {
+                const auto r = t->Connect(opts);
+                EXPECT_TRUE(r.has_value()) << r.error().message;
+            });
+    }
+    for (auto& caller : callers)
+    {
+        caller.join();
+    }
+    EXPECT_TRUE(t->Connect(opts).has_value()) << "already connected is success";
+
+    (void)t->Close(std::chrono::milliseconds(1000));
+    server.Stop();
+}
+
+// ---------------------------------------------------------------------------
 // HTTP/1.1-only peer (issue #166)
 //
 // A plaintext microtel endpoint is h2c with prior knowledge, and the most

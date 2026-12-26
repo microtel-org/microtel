@@ -308,13 +308,16 @@ void Http1Transport::CloseConnection() noexcept
 microtel::Expected<void, microtel::Error> Http1Transport::Connect(
     const internal::ConnectOptions& opts)
 {
+    return m_connect_gate.Run(opts, [this, &opts] { return ConnectOnce(opts); });
+}
+
+microtel::Expected<void, microtel::Error> Http1Transport::ConnectOnce(
+    const internal::ConnectOptions& opts)
+{
     microtel::ConnectionState prior = microtel::ConnectionState::Disconnected;
     if (!ClaimConnectSlot(m_state, prior))
     {
-        const auto* const msg = (prior == microtel::ConnectionState::Closed) ? "transport is closed"
-                                                                             : "already connecting";
-        return microtel::Unexpected<microtel::Error>{
-            {.kind = microtel::Error::Kind::Network, .message = msg}};
+        return UnclaimedConnectResult(prior);
     }
 
     auto endpoint = ParseEndpoint(opts.endpoint, opts.insecure);
@@ -356,6 +359,7 @@ microtel::Status Http1Transport::Close(std::chrono::milliseconds timeout) noexce
     {
         return microtel::Status::AlreadyShutDown;
     }
+    m_connect_gate.Close();
 
     // Joined either way, as in Http2Transport::Close: the loop touches `this`.
     const bool exited_in_time = m_io_thread.Stop(timeout, *m_reactor);

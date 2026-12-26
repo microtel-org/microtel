@@ -13,6 +13,7 @@
 #include "common/raii/ssl_ctx.hpp"
 #include "common/raii/ssl_session.hpp"
 #include "common/raii/unique_fd.hpp"
+#include "transport/connect_gate.hpp"
 #include "transport/connection_setup.hpp"
 #include "transport/event_log_limiter.hpp"
 #include "transport/http1_response_parser.hpp"
@@ -94,6 +95,9 @@ public:
     ///
     /// A TLS peer must select `http/1.1` or no protocol at all; anything else
     /// fails with `Error::Kind::Protocol`.
+    ///
+    /// Succeeds at once when already connected. A call during another caller's
+    /// attempt waits for its result (`ConnectGate`).
     [[nodiscard]] microtel::Expected<void, microtel::Error> Connect(
         const internal::ConnectOptions& opts) override;
 
@@ -168,6 +172,10 @@ private:
 
     explicit Http1Transport(std::unique_ptr<internal::IReactor> reactor) noexcept;
 
+    /// @brief One connect attempt, on the calling thread. `m_connect_gate`
+    ///        runs one at a time.
+    [[nodiscard]] microtel::Expected<void, microtel::Error> ConnectOnce(
+        const internal::ConnectOptions& opts);
     [[nodiscard]] static microtel::Expected<Connection, microtel::Error> OpenConnection(
         const internal::ConnectOptions& opts, const EndpointInfo& endpoint);
     [[nodiscard]] bool RegisterConnection() noexcept;
@@ -206,6 +214,8 @@ private:
     /// The I/O thread, running `IoThreadTurn` until `Close` stops it with a
     /// timed wait (see `IoThreadRunner`).
     IoThreadRunner m_io_thread;
+
+    ConnectGate m_connect_gate;
 
     // Written by `Connect` before it publishes `Connected`; read by the I/O
     // thread after it observes `Connected`.

@@ -12,6 +12,14 @@ target_include_directories(connect_error_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 microtel_add_test(
+    NAME    connect_gate_test
+    SOURCES connect_gate_test.cpp
+    LIBS    microtel_transport)
+
+target_include_directories(connect_gate_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+microtel_add_test(
     NAME    epoll_reactor_test
     SOURCES epoll_reactor_test.cpp
     LIBS    microtel_transport)

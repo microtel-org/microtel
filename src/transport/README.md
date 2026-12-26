@@ -25,6 +25,7 @@ changing `IWireCodec`.
 | [`epoll_reactor.hpp`](epoll_reactor.hpp) | `EpollReactor`, the `IReactor` implementation |
 | [`nosignal_io.hpp`](nosignal_io.hpp) | `SendNoSignal` and the SIGPIPE-safe TLS `BIO` |
 | [`connect_error.hpp`](connect_error.hpp) | The `Error` a failed TCP connect reports, from its errno |
+| [`connect_gate.hpp`](connect_gate.hpp) | `ConnectGate`: one connect attempt at a time, whose result every caller that arrives meanwhile waits for ([ICP 0057](../../docs/icps/0057-connect-waits-for-a-running-attempt.md)) |
 | [`connection_setup.hpp`](connection_setup.hpp) | Connection setup shared by the transports: `ClaimConnectSlot`, `ParseEndpoint`, `TcpConnect`, `TlsConnect` (the TLS client handshake, ALPN list from the caller) and `SelectedAlpn` |
 | [`http1_response_parser.hpp`](http1_response_parser.hpp) | `Http1ResponseParser`, the incremental HTTP/1.1 response parser for the fallback path ([ICP 0042](../../docs/icps/0042-http1-fallback-for-otlp-http.md) §3) |
 
@@ -61,6 +62,7 @@ tracks A, B, C and E could unblock).
 - `tests/unit/transport/`: `http2_transport_test.cpp` against `FakeReactor`,
   `epoll_reactor_test.cpp` against a real epoll instance,
   `nosignal_io_test.cpp`, `connect_error_test.cpp`,
+  `connect_gate_test.cpp` (sharing one connect attempt),
   `connection_setup_test.cpp` (the setup error paths),
   `event_log_limiter_test.cpp`, and
   `http1_response_parser_test.cpp` (every case fed whole and one byte at a

@@ -123,14 +123,14 @@ bool FallbackTransport::IsHttp1() const noexcept
 microtel::Expected<void, microtel::Error> FallbackTransport::Connect(
     const internal::ConnectOptions& opts)
 {
-    const std::unique_lock connect_lk{m_connect_mu, std::try_to_lock};
-    if (!connect_lk.owns_lock())
-    {
-        return microtel::Unexpected<microtel::Error>{
-            {.kind = microtel::Error::Kind::Network, .message = "already connecting"}};
-    }
-    // m_http2 and m_http1 change only under m_connect_mu, which this call
-    // holds, so they can be used outside m_mu from here on.
+    return m_connect_gate.Run(opts, [this, &opts] { return ConnectOnce(opts); });
+}
+
+microtel::Expected<void, microtel::Error> FallbackTransport::ConnectOnce(
+    const internal::ConnectOptions& opts)
+{
+    // m_http2 and m_http1 change only inside an attempt, and m_connect_gate
+    // runs one at a time, so they can be used outside m_mu from here on.
     {
         const std::scoped_lock lk{m_mu};
         if (m_closed)
@@ -218,8 +218,7 @@ internal::RequestHandle FallbackTransport::Send(internal::RequestSpec spec) noex
     const std::scoped_lock lk{m_mu};
     if (m_switching)
     {
-        // Retryable, like "already connecting": the codec's next attempt
-        // finds the HTTP/1.1 transport.
+        // Retryable: the codec's next attempt finds the HTTP/1.1 transport.
         return Refuse("switching to HTTP/1.1");
     }
     if (m_http1)
@@ -285,6 +284,7 @@ microtel::Status FallbackTransport::Close(std::chrono::milliseconds timeout) noe
         m_closed = true;
         active = ActiveLocked();
     }
+    m_connect_gate.Close();
     // Outside m_mu, so Send and GetState do not wait on the join. `active`
     // outlives this: the inner transports are destroyed only by the switch,
     // which stops at m_closed, and by the destructor, after this returns.

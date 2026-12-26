@@ -118,6 +118,12 @@ thread by the release-store of `m_state = Connected`, which the I/O thread
 acquire-loads before touching them. The per-stream state is genuinely
 I/O-thread-only.
 
+One caller connects at a time. The others wait for its result in `ConnectGate`
+(`src/transport/connect_gate.hpp`,
+[ICP 0057](icps/0057-connect-waits-for-a-running-attempt.md)), each bounded by
+its own timeouts. The I/O thread never waits there and never calls `Connect`:
+the switch to HTTP/1.1, which runs inside an attempt, joins it.
+
 **Calls into:** OpenSSL, nghttp2, libc syscalls. Receives completion notifications from nghttp2 callbacks.
 
 **May not:** call into the encoder, the SDK, or any caller-facing API. The I/O thread is purely the byte-mover.
@@ -234,6 +240,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_mu` | `CallbackAuthProvider` | cached-token read / refresh |
 | `m_mu` | `EpollReactor` | `m_callbacks` register / unregister / dispatch lookup |
 | `m_pending_mu`, `m_cancel_mu` | `Http2Transport` | request-queue push / drain; cancel-queue push / drain |
+| `m_mu` | `ConnectGate` (one in each transport) | starting, joining, ending or closing a connect attempt; a leaf, not held during the attempt or while a caller waits for it |
 | `m_io_done_mu` | `IoThreadRunner` (in `Http2Transport` and `Http1Transport`) | the I/O-loop-exited flag `Close` waits on |
 | `m_done_mu` | `BatchSpanProcessor`, `BatchLogRecordProcessor` | the worker-exited flag `Shutdown` waits on; a leaf, never held with `m_mu` |
 | `m_mu` | `LeafMetricsQueue` (concentrator builds only) | one offer, eviction drop or drain of the leaf metric points awaiting collection (`src/sdk/leaf_metrics_queue.cpp`); a leaf lock, never held across a call out, taken by `Ingest` and by the thread running a collection, never by recording on an instrument |

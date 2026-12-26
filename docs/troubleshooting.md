@@ -422,8 +422,15 @@ Source for every message below: `src/transport/http2_transport.cpp` and
 
 - **If you see** `transport is closed` **→** `Connect()` was called after
   `Shutdown()`. A shut-down provider cannot reconnect; build a new one.
-- **If you see** `already connecting` **→** another thread's connect is in
-  progress. Retry after it finishes, or rely on the lazy connect.
+- **If you see** `timed out waiting for another thread's connect`
+  (`Cancelled`) **→** another thread's connect was still running after this
+  caller's `timeouts.connect_ms` plus `timeouts.tls_ms`. The host accepts
+  connections but does not complete them: see the timeouts above.
+- **If you see** `already connecting` **→** `Connect()` was called from inside a
+  connect, for example by a log sink. Call it from another thread. Up to
+  v1.4.0 it also meant that another thread was connecting, and it lost metrics
+  and logs when `Shutdown()` was the first export
+  ([#629](https://github.com/microtel-org/microtel/issues/629)).
 
 ---
 

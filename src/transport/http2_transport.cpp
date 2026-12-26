@@ -299,14 +299,17 @@ microtel::ConnectionState Http2Transport::GetState() const noexcept
 microtel::Expected<void, microtel::Error> Http2Transport::Connect(
     const internal::ConnectOptions& opts)
 {
+    return m_connect_gate.Run(opts, [this, &opts] { return ConnectOnce(opts); });
+}
+
+microtel::Expected<void, microtel::Error> Http2Transport::ConnectOnce(
+    const internal::ConnectOptions& opts)
+{
     // Claim the right to connect. `prior` is the state we won from.
     microtel::ConnectionState prior = microtel::ConnectionState::Disconnected;
     if (!ClaimConnectSlot(m_state, prior))
     {
-        const auto* const msg = (prior == microtel::ConnectionState::Closed) ? "transport is closed"
-                                                                             : "already connecting";
-        return microtel::Unexpected<microtel::Error>{
-            {.kind = microtel::Error::Kind::Network, .message = msg}};
+        return UnclaimedConnectResult(prior);
     }
 
     m_peer_spoke_http1.store(false, std::memory_order_release);  // per attempt (ICP 0042)
@@ -383,6 +386,7 @@ microtel::Status Http2Transport::Close(std::chrono::milliseconds timeout) noexce
     {
         return microtel::Status::AlreadyShutDown;
     }
+    m_connect_gate.Close();
 
     // Wait for the loop to exit, bounded by the caller's timeout, and join it
     // either way: the loop touches members of `this`, so detaching a thread

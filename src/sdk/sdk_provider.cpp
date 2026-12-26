@@ -299,7 +299,13 @@ Expected<void, Error> SdkProvider::Connect()
         // the link is the application's (ICP 0036 Decision 1).
         return {};
     }
-    auto result = m_transport->Connect(m_connect_opts);
+    // Refused here, not left to the transport: Connect waits for an attempt
+    // already running (ICP 0057), and in a forked child, or behind a worker
+    // that outlived Shutdown, there may be none that will finish.
+    auto result = m_shut_down.load(std::memory_order_acquire)
+                      ? Expected<void, Error>{make_unexpected(
+                            Error{.kind = Error::Kind::Network, .message = "transport is closed"})}
+                      : m_transport->Connect(m_connect_opts);
     if (!result)
     {
         // The eager path. The codecs' lazy EnsureConnected covers the other

@@ -23,7 +23,7 @@ unit test and belongs in `tests/unit/exporter/`.
 | Subdirectory | What it covers |
 |---|---|
 | `transport/` | `Http2Transport` over a real loopback socket against an in-process nghttp2 server: connect, send, TLS certificate verification (ICP 0022), and the frame-level gRPC cases (GOAWAY, RST_STREAM, split DATA frames) that `FakeTransport` cannot express. |
-| `sdk/` | The export pipeline built by a real `SdkBuilder`: exporter health counters, the retry budget, auth-failure blast radius, and exemplar and log trace-correlation wiring. |
+| `sdk/` | The export pipeline built by a real `SdkBuilder`: exporter health counters, the retry budget, auth-failure blast radius, the first connection when all three signals race to open it (ICP 0057), and exemplar and log trace-correlation wiring. |
 | `sugar/` | The single integration test for the v1.1 sugar layer (ICP 0028 §3): a sugar-only call tree driven through `SdkTracer` and `BatchSpanProcessor` to an exporter. |
 | `otelcpp_shim/` | All three signals driven through the opentelemetry-cpp API onto a real microtel `Provider`, over loopback HTTP/2, with the captured OTLP bytes decoded and checked. |
 

@@ -10,6 +10,7 @@
 #include "microtel/provider.hpp"
 #include "microtel/status.hpp"
 
+#include "transport/connect_gate.hpp"
 #include "transport/http1_transport.hpp"
 #include "transport/http2_transport.hpp"
 
@@ -46,9 +47,9 @@ namespace microtel::transport
 /// `Cancel` for an HTTP/2 request that arrives after the switch cannot cancel
 /// an unrelated HTTP/1.1 request with the same inner id.
 ///
-/// @threadsafety As `ITransport`. Concurrent `Connect` calls do not queue:
-///               one connects and the others fail "already connecting", as
-///               on `Http2Transport`.
+/// @threadsafety As `ITransport`. Of concurrent `Connect` calls one connects,
+///               switch included, and the others wait for its result
+///               (`ConnectGate`).
 class FallbackTransport final : public internal::ITransport
 {
 public:
@@ -83,6 +84,8 @@ private:
     FallbackTransport(ReactorFactory reactor_factory,
                       std::unique_ptr<Http2Transport> http2) noexcept;
 
+    [[nodiscard]] microtel::Expected<void, microtel::Error> ConnectOnce(
+        const internal::ConnectOptions& opts);
     [[nodiscard]] microtel::Expected<void, microtel::Error> SwitchToHttp1(
         const internal::ConnectOptions& opts);
     [[nodiscard]] microtel::Expected<void, microtel::Error> ConnectHttp1(
@@ -90,9 +93,9 @@ private:
     [[nodiscard]] internal::ITransport* ActiveLocked() const noexcept;
 
     ReactorFactory m_reactor_factory;
-    /// Held for the whole of a `Connect`, by try-lock: it is what keeps
-    /// `m_http2` and `m_http1` from being replaced under a `Connect`.
-    std::mutex m_connect_mu;
+    /// Runs one `Connect` attempt at a time: it is what keeps `m_http2` and
+    /// `m_http1` from being replaced under a `Connect`.
+    ConnectGate m_connect_gate;
 
     mutable std::mutex m_mu;
     std::unique_ptr<Http2Transport> m_http2;

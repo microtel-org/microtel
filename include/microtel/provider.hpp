@@ -173,6 +173,10 @@ public:
     /// transparently (ICP 0017). Returns a network-level outcome — DNS / TCP
     /// / TLS / HTTP/2 SETTINGS exchange. No telemetry is sent.
     ///
+    /// Returns success when already connected. If an export or another caller
+    /// is connecting, waits for that attempt and returns its result
+    /// (ICP 0057).
+    ///
     /// @threadsafety Thread-safe.
     [[nodiscard]] virtual Expected<void, Error> Connect() = 0;
 

@@ -14,6 +14,7 @@
 #include "common/raii/ssl_ctx.hpp"
 #include "common/raii/ssl_session.hpp"
 #include "common/raii/unique_fd.hpp"
+#include "transport/connect_gate.hpp"
 #include "transport/io_thread_runner.hpp"
 
 #include <array>
@@ -64,6 +65,9 @@ public:
     Http2Transport& operator=(Http2Transport&&) = delete;
 
     /// @brief DNS + TCP + optional TLS + nghttp2 SETTINGS exchange.
+    ///
+    /// Succeeds at once when already connected. A call during another caller's
+    /// attempt waits for its result (`ConnectGate`).
     [[nodiscard]] microtel::Expected<void, microtel::Error> Connect(
         const internal::ConnectOptions& opts) override;
 
@@ -186,6 +190,11 @@ private:
 
     explicit Http2Transport(std::unique_ptr<internal::IReactor> reactor) noexcept;
 
+    /// @brief One connect attempt, on the calling thread. `m_connect_gate`
+    ///        runs one at a time.
+    [[nodiscard]] microtel::Expected<void, microtel::Error> ConnectOnce(
+        const internal::ConnectOptions& opts);
+
     /// @brief One pass of the I/O loop; `m_io_thread` calls it until `Close`.
     void IoThreadTurn() noexcept;
     void OnIoEvent(int fd, internal::EventMask events) noexcept;
@@ -302,6 +311,8 @@ private:
     /// The I/O thread, running `IoThreadTurn` until `Close` stops it with a
     /// timed wait (see `IoThreadRunner`).
     IoThreadRunner m_io_thread;
+
+    ConnectGate m_connect_gate;
 
     // Connection resources — written by Connect(), read by I/O-thread callbacks.
     // Thread-safety: Connect() writes these before the release-store of
