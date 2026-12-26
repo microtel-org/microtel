@@ -815,10 +815,12 @@ bool FailOneAllocationOfIngest(int skip,
     const LeafRig rig;
     g_allocations_before_failure.store(skip, std::memory_order_release);
     const auto r = rig.Ingest(id, payload);
-    if (g_allocations_before_failure.exchange(-1) >= 0)
+    const bool failed = g_allocations_before_failure.exchange(-1) < 0;
+    if (!failed || r.status == mt::IngestStatus::Accepted)
     {
+        // Accepted despite a failure: only the over-budget Warn was lost.
         ExpectCounted(rig, r, points);
-        return false;
+        return failed;
     }
     EXPECT_EQ(r.status, mt::IngestStatus::OutOfMemory);
     EXPECT_EQ(rig.receiver->Stats().payloads_out_of_memory, 1U);

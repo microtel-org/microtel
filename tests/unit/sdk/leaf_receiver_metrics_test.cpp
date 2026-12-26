@@ -1110,6 +1110,53 @@ TEST_F(LeafReceiverMetricsTest, EachRebootTriggerRemapsTheStart)
     expect_remap({.seq = 1, .encode_time = kEncode, .boot_id = 8}, "new boot_id");
 }
 
+/// @p h's payload from a leaf on firmware @p version, with one attribute too
+/// long for the Resource budget of `ADroppedPayloadLeavesTheLeafTableAlone`.
+mti::DecodedResourceMetrics FirmwarePayload(const Header& h, std::string version)
+{
+    auto rm = LeafPayload(h);
+    rm.resource.push_back({.key = "service.version", .value = std::move(version)});
+    rm.resource.push_back({.key = "long", .value = std::string(200, 'x')});
+    return rm;
+}
+
+// A payload that is not accepted changes no state (design §4.3): not the
+// cached Resource, whatever it declares, nor what is counted for one.
+TEST_F(LeafReceiverMetricsTest, ADroppedPayloadLeavesTheLeafTableAlone)
+{
+    options.max_leaves = 2;
+    options.max_leaf_resource_bytes = 128;
+    auto rx = Make();
+    (void)Send(*rx, FirmwarePayload({.seq = 5, .boot_id = 7}, "old"));
+    (void)Send(*rx, FirmwarePayload({.seq = 1, .boot_id = 7}, "other"), kArrival, "other-leaf");
+    const auto other = metrics_sink.offered.back().scopes.at(0).resource;
+    (void)Send(*rx, FirmwarePayload({.seq = 1, .boot_id = 8}, "new"));
+    (void)Send(*rx, FirmwarePayload({.seq = 2, .boot_id = 8}, "new"));
+    const auto current = metrics_sink.offered.back().scopes.at(0).resource;
+    ASSERT_EQ(metrics_sink.offered.size(), 4U);
+    const auto before = rx->Stats();
+    ASSERT_EQ(before.resource_attributes_dropped, 3U) << "one per Resource resolved";
+
+    for (const Header& h : {Header{.seq = 6, .boot_id = 7},   // stale: the previous boot's
+                            Header{.seq = 2, .boot_id = 8},   // a duplicate
+                            Header{.seq = 1, .boot_id = 8}})  // late
+    {
+        EXPECT_EQ(Send(*rx, FirmwarePayload(h, "old")).status, mt::IngestStatus::PartiallyAccepted);
+    }
+    const auto after = rx->Stats();
+    EXPECT_EQ(after.payloads_stale, 2U);
+    EXPECT_EQ(after.payloads_duplicate, 1U);
+    EXPECT_EQ(after.resource_attributes_dropped, before.resource_attributes_dropped);
+    EXPECT_EQ(after.leaves_evicted, 0U);
+
+    (void)Send(*rx, FirmwarePayload({.seq = 3, .boot_id = 8}, "new"));
+    EXPECT_EQ(metrics_sink.offered.back().scopes.at(0).resource, current)
+        << "still the cached Resource, not one resolved again";
+    (void)Send(*rx, FirmwarePayload({.seq = 2, .boot_id = 7}, "other"), kArrival, "other-leaf");
+    EXPECT_EQ(metrics_sink.offered.back().scopes.at(0).resource, other);
+    EXPECT_EQ(rx->Stats().resource_attributes_dropped, before.resource_attributes_dropped);
+}
+
 TEST_F(LeafReceiverMetricsTest, APreviousBootPayloadIsStaleAndMovesNothing)
 {
     auto rx = Make();
