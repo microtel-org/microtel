@@ -76,11 +76,17 @@ TEST(OtelCppLogRecordShim, SetSeverityAlsoSetsTheTextTheReferenceExporterSends)
     EXPECT_EQ(fatal_shim.ReleaseRecord().severity_text, "FATAL4");
 }
 
-TEST(OtelCppLogRecordShim, SeverityOutsideTheEnumGetsNoText)
+TEST(OtelCppLogRecordShim, SeverityOutsideTheEnumIsUnspecifiedAndInvalid)
 {
+    // The reference OTLP exporter's `default:` case. The earlier, valid call
+    // must leave neither its number nor its text behind.
     LogRecordShim shim;
+    shim.SetSeverity(otel_logs::Severity::kInfo);
     shim.SetSeverity(static_cast<otel_logs::Severity>(200));
-    EXPECT_EQ(shim.ReleaseRecord().severity_text, "");
+
+    const auto record = shim.ReleaseRecord();
+    EXPECT_EQ(record.severity_number, microtel::SeverityNumber::Unspecified);
+    EXPECT_EQ(record.severity_text, "INVALID");
 }
 
 TEST(OtelCppLogRecordShim, SetBodyConvertsViaAttributeConversion)

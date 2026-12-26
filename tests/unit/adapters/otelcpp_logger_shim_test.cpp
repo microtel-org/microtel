@@ -15,13 +15,16 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <variant>
 
+#include <opentelemetry/logs/event_id.h>
 #include <opentelemetry/logs/provider.h>
+#include <opentelemetry/logs/severity.h>
 #include <opentelemetry/trace/default_span.h>
 #include <opentelemetry/trace/scope.h>
 #include <opentelemetry/trace/span_context.h>
@@ -101,6 +104,46 @@ TEST(OtelCppLoggerShim, CreatedRecordsInheritTheLoggerOptions)
     EXPECT_EQ(fake->emitted[0].attributes[0].key, "host");
 }
 
+// ── Enabled ───────────────────────────────────────────────────────────────────
+
+TEST(OtelCppLoggerShim, EveryLevelIsEnabledThroughTheApi)
+{
+    // The API's default is "nothing enabled"; the reference SDK's is
+    // "everything". Asked through the API type, as an application does.
+    auto provider = std::make_shared<microtel::testing::FakeProvider>();
+    LoggerProviderShim shim{provider};
+    const opentelemetry::nostd::shared_ptr<otel_logs::Logger> logger = shim.GetLogger("my.lib");
+    constexpr std::int64_t kEventId = 7;
+
+    for (auto level = static_cast<std::uint8_t>(otel_logs::Severity::kInvalid);
+         level <= static_cast<std::uint8_t>(otel_logs::Severity::kFatal4);
+         ++level)
+    {
+        const auto severity = static_cast<otel_logs::Severity>(level);
+        EXPECT_TRUE(logger->Enabled(severity)) << static_cast<int>(level);
+        EXPECT_TRUE(logger->Enabled(severity, kEventId)) << static_cast<int>(level);
+        EXPECT_TRUE(logger->Enabled(severity, otel_logs::EventId{kEventId, "event"}))
+            << static_cast<int>(level);
+    }
+}
+
+// ── Observed time ─────────────────────────────────────────────────────────────
+
+TEST(OtelCppLoggerShim, ObservedTimeIsStampedWhenTheRecordIsCreated)
+{
+    auto fake = std::make_shared<microtel::testing::FakeLogger>();
+    LoggerShim shim{"my.scope", fake};
+
+    const auto before = std::chrono::system_clock::now();
+    auto record = shim.CreateLogRecord();
+    const auto after = std::chrono::system_clock::now();
+    shim.EmitLogRecord(std::move(record));
+
+    ASSERT_EQ(fake->emitted.size(), 1U);
+    EXPECT_GE(fake->emitted[0].observed_time, before);
+    EXPECT_LE(fake->emitted[0].observed_time, after);
+}
+
 // ── Trace correlation ─────────────────────────────────────────────────────────
 
 TEST(OtelCppLoggerShim, RecordCreatedInsideAScopeCarriesTheActiveSpan)
@@ -134,6 +177,18 @@ TEST(OtelCppLoggerShim, ExplicitIdsOverrideTheActiveSpan)
     ASSERT_EQ(fake->emitted.size(), 1U);
     EXPECT_EQ(fake->emitted[0].trace_id.ToHex(), "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd");
     EXPECT_EQ(fake->emitted[0].span_id.ToHex(), "cdcdcdcdcdcdcdcd");
+}
+
+TEST(OtelCppLoggerShim, ANullSpanInTheContextIsNoTraceContext)
+{
+    auto fake = std::make_shared<microtel::testing::FakeLogger>();
+    LoggerShim shim{"my.scope", fake};
+    const otel_trace::Scope scope{opentelemetry::nostd::shared_ptr<otel_trace::Span>{}};
+
+    shim.EmitLogRecord(shim.CreateLogRecord());
+
+    ASSERT_EQ(fake->emitted.size(), 1U);
+    EXPECT_FALSE(fake->emitted[0].trace_id.IsValid());
 }
 
 TEST(OtelCppLoggerShim, RecordCreatedOutsideAnyScopeHasNoTraceContext)

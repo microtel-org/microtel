@@ -9,17 +9,25 @@
 #include "adapters/otelcpp/log_record_shim.hpp"
 #include "adapters/otelcpp/shim_options.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context_value.h>
 #include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/logs/event_id.h>
 #include <opentelemetry/logs/logger.h>
 #include <opentelemetry/logs/logger_provider.h>
+#include <opentelemetry/logs/severity.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/unique_ptr.h>
-#include <opentelemetry/trace/context.h>
+#include <opentelemetry/trace/span.h>
+#include <opentelemetry/trace/span_context.h>
+#include <opentelemetry/trace/span_metadata.h>
 
 /// @file
 /// `LoggerShim` / `LoggerProviderShim` — implement otel-cpp's `logs::Logger`
@@ -28,6 +36,27 @@
 
 namespace microtel::adapters::otelcpp
 {
+
+namespace detail
+{
+
+/// @brief The span context the calling thread's otel-cpp context holds, or an
+///        invalid one. Unlike `trace::GetSpan`, allocates nothing when the
+///        context holds no span.
+[[nodiscard]] inline opentelemetry::trace::SpanContext CurrentOtelSpanContext() noexcept
+{
+    const opentelemetry::context::ContextValue value =
+        opentelemetry::context::RuntimeContext::GetCurrent().GetValue(
+            opentelemetry::trace::kSpanKey);
+    using SpanPtr = opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span>;
+    if (const auto* const span = std::get_if<SpanPtr>(&value); span != nullptr && *span != nullptr)
+    {
+        return (*span)->GetContext();
+    }
+    return opentelemetry::trace::SpanContext::GetInvalid();
+}
+
+}  // namespace detail
 
 /// @brief An otel-cpp logger backed by a microtel logger.
 ///
@@ -52,6 +81,9 @@ public:
                ShimOptions options = {}) noexcept
         : m_name{std::move(name)}, m_logger{std::move(logger)}, m_options{options}
     {
+        // The API's own default is "nothing enabled", which would silence every
+        // caller that checks `Enabled` first. microtel filters no log by level.
+        SetMinimumSeverity(static_cast<std::uint8_t>(opentelemetry::logs::Severity::kInvalid));
     }
 
     [[nodiscard]] const opentelemetry::nostd::string_view GetName() noexcept override
@@ -59,7 +91,8 @@ public:
         return m_name;
     }
 
-    /// @brief A new record, stamped with the active span's ids if there is one.
+    /// @brief A new record, stamped with the observed time and with the active
+    ///        span's ids if there is one.
     ///
     /// The reference SDK's `Logger::CreateLogRecord` does the same. It has to
     /// happen here, not in microtel's logger: a `trace::Scope` installs into
@@ -69,11 +102,10 @@ public:
     CreateLogRecord() noexcept override
     {
         auto record = std::make_unique<LogRecordShim>(m_options);
-        const auto active =
-            opentelemetry::trace::GetSpan(opentelemetry::context::RuntimeContext::GetCurrent());
-        if (active != nullptr && active->GetContext().IsValid())
+        record->SetObservedTimestamp(std::chrono::system_clock::now());
+        const auto context = detail::CurrentOtelSpanContext();
+        if (context.IsValid())
         {
-            const auto context = active->GetContext();
             record->SetTraceId(context.trace_id());
             record->SetSpanId(context.span_id());
             record->SetTraceFlags(context.trace_flags());
@@ -90,6 +122,22 @@ public:
         }
         auto* shim = static_cast<LogRecordShim*>(log_record.get());
         m_logger->Emit(shim->ReleaseRecord());
+    }
+
+protected:
+    // `Enabled(severity, event_id)` asks these after the level check. The API's
+    // versions answer false.
+    [[nodiscard]] bool EnabledImplementation(
+        opentelemetry::logs::Severity /*severity*/,
+        const opentelemetry::logs::EventId& /*event_id*/) const noexcept override
+    {
+        return true;
+    }
+
+    [[nodiscard]] bool EnabledImplementation(opentelemetry::logs::Severity /*severity*/,
+                                             std::int64_t /*event_id*/) const noexcept override
+    {
+        return true;
     }
 
 private:
