@@ -29,8 +29,8 @@
  * ----------------------
  *
  * A series is (instrument, attribute set). A record call's attributes are
- * read in place, never copied to the stack: an attribute whose key appears
- * again later in the call is superseded (the last value wins) and is
+ * read in place, never copied to the stack (leaf_attr_set.h): one whose key
+ * appears again later in the call is superseded (the last value wins) and is
  * skipped, so the call's set has no duplicate key, and neither has a stored
  * set. Matching is then exact: equal counts, and every remaining attribute of
  * the call found in the stored set with the same type and value.
@@ -39,6 +39,8 @@
 #include "leaf_core.h"
 
 #if MICROTEL_LEAF_METRICS
+
+#include "leaf_attr_set.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -222,11 +224,6 @@ microtel_leaf_status_t microtel_leaf_metrics_attach(microtel_leaf_t* leaf,
 /* Attributes                                                               */
 /* ------------------------------------------------------------------------ */
 
-static int same_key(const microtel_leaf_kv_t* a, const microtel_leaf_kv_t* b)
-{
-    return a->key_len == b->key_len && memcmp(a->key, b->key, a->key_len) == 0;
-}
-
 /* Same type and value; a bool compares as true or false, a double by bits. */
 static int same_value(const microtel_leaf_kv_t* a, const microtel_leaf_kv_t* b)
 {
@@ -242,43 +239,6 @@ static int same_value(const microtel_leaf_kv_t* a, const microtel_leaf_kv_t* b)
            (a->value.s.len == 0u || memcmp(a->value.s.ptr, b->value.s.ptr, a->value.s.len) == 0);
 }
 
-/* Whether attrs[i] is superseded: a later attribute of the call has its key. */
-static int superseded(const microtel_leaf_kv_t* attrs, size_t count, size_t i)
-{
-    size_t j;
-    for (j = i + 1u; j < count; ++j)
-    {
-        if (same_key(&attrs[i], &attrs[j]))
-        {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Validates every attribute, then counts the distinct keys; 0 with *valid
- * cleared when one is invalid. Every attribute is validated before any is
- * compared: a duplicate check reads the keys of the ones after it. */
-static size_t distinct_count(const microtel_leaf_kv_t* attrs, size_t count, int* valid)
-{
-    size_t n = 0;
-    size_t i;
-    *valid = 1;
-    for (i = 0; i < count; ++i)
-    {
-        if (!microtel_leaf_internal_kv_valid(&attrs[i]))
-        {
-            *valid = 0;
-            return 0;
-        }
-    }
-    for (i = 0; i < count; ++i)
-    {
-        n += superseded(attrs, count, i) ? 0u : 1u;
-    }
-    return n;
-}
-
 /* Whether the `n` packed attributes at `p` hold `kv`'s key with its value. */
 static int stored_has(const uint8_t* p, uint32_t n, const microtel_leaf_kv_t* kv)
 {
@@ -287,7 +247,7 @@ static int stored_has(const uint8_t* p, uint32_t n, const microtel_leaf_kv_t* kv
     for (i = 0; i < n; ++i)
     {
         p += microtel_leaf_internal_unpack_kv(p, &found);
-        if (same_key(&found, kv))
+        if (microtel_leaf_internal_same_key(&found, kv))
         {
             return same_value(&found, kv);
         }
@@ -312,7 +272,7 @@ static int series_matches(const uint8_t* series,
     }
     for (i = 0; i < count; ++i)
     {
-        if (!superseded(attrs, count, i) &&
+        if (!microtel_leaf_internal_superseded(attrs, count, i) &&
             !stored_has(series + off + sizeof(series_hdr), s.attr_count, &attrs[i]))
         {
             return 0;
@@ -384,7 +344,6 @@ static microtel_leaf_status_t create_series(leaf_state* st,
     series_hdr s;
     uint8_t* p;
     uint32_t off;
-    size_t i;
 #if MICROTEL_LEAF_METRIC_HISTOGRAM
     const microtel_leaf_instrument_desc_t* d = &h->instruments[m->inst];
     if (m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
@@ -392,10 +351,7 @@ static microtel_leaf_status_t create_series(leaf_state* st,
         size += microtel_leaf_internal_histogram_size(d->bound_count);
     }
 #endif
-    for (i = 0; i < count; ++i)
-    {
-        size += superseded(attrs, count, i) ? 0u : microtel_leaf_internal_kv_size(&attrs[i]);
-    }
+    size = microtel_leaf_internal_attrs_size(size, attrs, count);
     off = microtel_leaf_internal_region_alloc(&h->region, size);
     if (off == NONE32)
     {
@@ -410,13 +366,7 @@ static microtel_leaf_status_t create_series(leaf_state* st,
     p = st->metrics + off;
     memcpy(p, &s, sizeof(s));
     p += sizeof(s);
-    for (i = 0; i < count; ++i)
-    {
-        if (!superseded(attrs, count, i))
-        {
-            p += microtel_leaf_internal_pack_kv(p, &attrs[i]);
-        }
-    }
+    p = microtel_leaf_internal_pack_attrs(p, attrs, count);
 #if MICROTEL_LEAF_METRIC_HISTOGRAM
     if (m->kind == MICROTEL_LEAF_METRIC_KIND_HISTOGRAM)
     {
@@ -474,7 +424,7 @@ static microtel_leaf_status_t record(microtel_leaf_t* leaf,
     }
     if (status == MICROTEL_LEAF_OK)
     {
-        distinct = distinct_count(attrs, count, &valid);
+        distinct = microtel_leaf_internal_distinct_count(attrs, count, &valid);
         status = valid ? MICROTEL_LEAF_OK : MICROTEL_LEAF_ERR_ARG;
     }
     if (status == MICROTEL_LEAF_OK && state_of(leaf)->metrics == NULL)

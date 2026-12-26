@@ -7,6 +7,8 @@
 - Decision 6 names the internal changes leaf logs and metrics need: an `ILogRecordProcessor` overload and a composite metric producer.
 - Decision 7 gains the new counters.
 
+**Clarified 2026-12-26** (#569; approved by the user on 2026-12-26): Decision 3 says that `seq` counts only encodes that produce a payload, and that a logs encode with nothing to report produces none.
+
 The design, [`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §4, has the detail.
 
 **Affected interfaces / docs:**
@@ -49,7 +51,7 @@ Leaf metrics are sent cumulative since boot, with a start time the concentrator 
    - **It caches the result** in the leaf-table entry (§4.5) until the next reboot, so the start does not jitter with link latency, and a backend sees one series, not a new one per payload.
    - **Robustness:** reconstructing the start from `Δ` survives a lost first payload and a concentrator restart, except with no clock. That case is a documented limitation: a lost first payload or a restart moves the start, and a backend may read that as a reset.
    - **No per-series state:** the cache is per leaf, bounded by `max_leaves`.
-3. **Sequence numbers: loss, reordering and reboots.** `microtel.leaf.seq` counts successful encodes per signal since boot, from 1. The concentrator keeps the highest accepted `seq` per (leaf, signal), with a reorder window of `W = 64` payloads.
+3. **Sequence numbers: loss, reordering and reboots.** `microtel.leaf.seq` counts successful encodes that produce a payload, per signal since boot, from 1. A logs encode with no record and no dropped record to report succeeds, produces no payload and does not advance `seq`: the header-only payload would be rejected, and the next one would then count a payload that was never lost. The concentrator keeps the highest accepted `seq` per (leaf, signal), with a reorder window of `W = 64` payloads.
    - **A reboot** is decided when any of these hold:
      - a non-zero `microtel.leaf.boot_id` that differs from both the current one and the one it replaced. When the leaf sends one, it is the only trigger.
      - Without a `boot_id`: a second, non-duplicate `seq = 1` in the same boot.

@@ -19,8 +19,9 @@
 #                              traces (the default), metrics (counter,
 #                              up-down counter and gauge) or
 #                              metrics-histogram (the same and the histogram
-#                              kind); logs and all land with #569. The probe
-#                              exercises the profile's signals (size_probe.c).
+#                              kind), logs, or all (every signal and metric
+#                              kind). The probe exercises the profile's
+#                              signals (size_probe.c).
 #
 #   cortex-m0plus, cortex-m4   arm-none-eabi-gcc with newlib-nano (apt
 #                              gcc-arm-none-eabi libnewlib-arm-none-eabi);
@@ -33,7 +34,8 @@
 #
 # The flash figures are targets, not gates (< 7,500 bytes wire per ICP 0051
 # Decision 3, < 30 KB upb; for the metrics profile the design's < 6,000 bytes
-# wire, and with the histogram < 7,000, §5): the script prints OVER or UNDER. One budget is a gate (docs/leaf-metrics-logs-design.md §5, ICP 0049 Decision 3): the
+# wire, with the histogram < 7,000, for logs < 5,500 and for all < 12,500, §5):
+# the script prints OVER or UNDER. One budget is a gate (docs/leaf-metrics-logs-design.md §5, ICP 0049 Decision 3): the
 # trace-only wire leaf on Cortex-M0+ keeps v1.4.0's footprint, at most 6,700
 # bytes of flash and an 808-byte worst-case static stack. The script fails if
 # that cell is over either, or if the build, the link, the stack analysis or
@@ -73,9 +75,15 @@ case "$PROFILE" in
         PROFILE_DEFINES=(-DMICROTEL_LEAF_TRACES=0 -DMICROTEL_LEAF_METRICS=1 -DMICROTEL_LEAF_LOGS=0
             -DMICROTEL_LEAF_METRIC_HISTOGRAM=1)
         ;;
-    logs | all)
-        echo "leaf-footprint: profile '$PROFILE' has no probe yet: it lands with leaf logs (#569)" >&2
-        exit 2
+    logs)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=OFF -DMICROTEL_LEAF_METRICS=OFF -DMICROTEL_LEAF_LOGS=ON)
+        PROFILE_DEFINES=(-DMICROTEL_LEAF_TRACES=0 -DMICROTEL_LEAF_METRICS=0 -DMICROTEL_LEAF_LOGS=1)
+        ;;
+    all)
+        PROFILE_CONFIG=(-DMICROTEL_LEAF_TRACES=ON -DMICROTEL_LEAF_METRICS=ON -DMICROTEL_LEAF_LOGS=ON
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=ON)
+        PROFILE_DEFINES=(-DMICROTEL_LEAF_TRACES=1 -DMICROTEL_LEAF_METRICS=1 -DMICROTEL_LEAF_LOGS=1
+            -DMICROTEL_LEAF_METRIC_HISTOGRAM=1)
         ;;
     *)
         echo "leaf-footprint: unknown profile '$PROFILE' (traces, metrics, metrics-histogram, logs or all)" >&2
@@ -88,10 +96,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 readonly UPB_TARGET_BYTES=$((30 * 1024))
 readonly WIRE_TARGET_BYTES=7500
-# The metrics-only profile's wire budget (docs/leaf-metrics-logs-design.md §5),
-# a target, and the same with the histogram kind.
+# The other profiles' wire budgets (docs/leaf-metrics-logs-design.md §5),
+# targets: metrics only, the same with the histogram kind, logs only, and all.
 readonly METRICS_WIRE_TARGET_BYTES=6000
 readonly METRICS_HISTOGRAM_WIRE_TARGET_BYTES=7000
+readonly LOGS_WIRE_TARGET_BYTES=5500
+readonly ALL_WIRE_TARGET_BYTES=12500
 # The trace-only gate: v1.4.0 measured 6,629 bytes and 808.
 readonly TRACES_M0PLUS_FLASH_GATE=6700
 readonly TRACES_M0PLUS_STACK_GATE=808
@@ -131,11 +141,12 @@ case "$ENCODER" in
         # Writes protobuf itself: the leaf archive is the whole closure.
         LIBS=(-lmicrotel_leaf)
         TARGET_BYTES=$WIRE_TARGET_BYTES
-        if [[ "$PROFILE" == metrics ]]; then
-            TARGET_BYTES=$METRICS_WIRE_TARGET_BYTES
-        elif [[ "$PROFILE" == metrics-histogram ]]; then
-            TARGET_BYTES=$METRICS_HISTOGRAM_WIRE_TARGET_BYTES
-        fi
+        case "$PROFILE" in
+            metrics) TARGET_BYTES=$METRICS_WIRE_TARGET_BYTES ;;
+            metrics-histogram) TARGET_BYTES=$METRICS_HISTOGRAM_WIRE_TARGET_BYTES ;;
+            logs) TARGET_BYTES=$LOGS_WIRE_TARGET_BYTES ;;
+            all) TARGET_BYTES=$ALL_WIRE_TARGET_BYTES ;;
+        esac
         ;;
     *)
         echo "leaf-footprint: unknown backend '$ENCODER'" >&2
@@ -212,7 +223,7 @@ fi
 # would prove nothing.
 # Not grep -q: it would stop reading early, and pipefail would then see nm
 # killed by SIGPIPE (the upb probe's symbol list outruns the pipe buffer).
-if [[ "$PROFILE" == metrics-histogram ]] &&
+if [[ "$PROFILE" == metrics-histogram || "$PROFILE" == all ]] &&
     ! "${PREFIX}-nm" "$PROBE" | awk '{print $NF}' |
     grep -x microtel_leaf_internal_u64_double_bits >/dev/null; then
     echo "leaf-footprint: FAIL: the histogram probe does not link the int-to-double conversion," \
@@ -220,12 +231,12 @@ if [[ "$PROFILE" == metrics-histogram ]] &&
     GATE_FAILED=1
 fi
 IMAGE="$("${PREFIX}-size" "$PROBE")"
-# The caller-owned RAM: leaf state, record buffer, (metrics) series buffer
-# and (upb) scratch.
+# The caller-owned RAM: leaf state, record buffer, (metrics) series buffer,
+# (logs) log buffer and (upb) scratch.
 CALLER_RAM="$("${PREFIX}-nm" --print-size --size-sort "$PROBE" |
     while read -r _ size _ name; do
         case "$name" in
-            g_leaf | g_records | g_series | g_scratch)
+            g_leaf | g_records | g_series | g_logs | g_scratch)
                 printf -- '- `%s`: %d bytes\n' "$name" "$((16#$size))"
                 ;;
         esac
@@ -238,8 +249,8 @@ ${SOFT_FLOAT_LINE}
 
 Caller-owned RAM in the probe (\`sizeof(microtel_leaf_t)\`, the record buffer
 its one span needs, or its Resource and scope alone without traces, the series
-buffer of its three metric series, or four with the histogram, and the upb
-encode scratch):
+buffer of its three metric series, or four with the histogram, the log buffer
+of its two records, and the upb encode scratch):
 
 ${CALLER_RAM}
 

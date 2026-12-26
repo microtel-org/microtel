@@ -84,15 +84,21 @@ typedef struct microtel_leaf_internal_event
     const uint8_t* attrs; /**< private to the core */
 } microtel_leaf_internal_event;
 
+/** @brief The InstrumentationScope, which every signal's payload has. */
+typedef struct microtel_leaf_internal_scope
+{
+    const char* name;
+    size_t name_len;
+    const char* version;
+    size_t version_len;
+} microtel_leaf_internal_scope;
+
 /** @brief The read-only, backend-neutral view of one payload. */
 typedef struct microtel_leaf_internal_batch
 {
     const void* core;      /**< private to the core */
     size_t resource_count; /**< configured plus reserved attributes */
-    const char* scope_name;
-    size_t scope_name_len;
-    const char* scope_version;
-    size_t scope_version_len;
+    microtel_leaf_internal_scope scope;
     size_t span_count; /**< ended spans */
     microtel_leaf_kv_t reserved[MICROTEL_LEAF_INTERNAL_MAX_RESERVED];
     size_t reserved_count;
@@ -171,10 +177,7 @@ typedef struct microtel_leaf_internal_metrics_batch
 {
     const void* core;      /**< private to the core */
     size_t resource_count; /**< configured plus reserved attributes */
-    const char* scope_name;
-    size_t scope_name_len;
-    const char* scope_version;
-    size_t scope_version_len;
+    microtel_leaf_internal_scope scope;
     microtel_leaf_kv_t reserved[MICROTEL_LEAF_INTERNAL_MAX_METRICS_RESERVED];
     size_t reserved_count;
     uint64_t start_time_unix_nano; /**< private: every point's, the attach time */
@@ -184,6 +187,51 @@ typedef struct microtel_leaf_internal_metrics_batch
     uint32_t instrument_count;     /**< private to the core */
     uint32_t series_end;           /**< private to the core */
 } microtel_leaf_internal_metrics_batch;
+
+/** Most reserved Resource attributes a logs payload carries (§1.4, §2.3). */
+#define MICROTEL_LEAF_INTERNAL_MAX_LOGS_RESERVED 9u
+
+/** Bytes of a record's ids; a span's two are stored one after the other. */
+#define MICROTEL_LEAF_INTERNAL_TRACE_ID_BYTES 16u
+#define MICROTEL_LEAF_INTERNAL_SPAN_ID_BYTES 8u
+#define MICROTEL_LEAF_INTERNAL_SPAN_IDS_BYTES                                                      \
+    (MICROTEL_LEAF_INTERNAL_TRACE_ID_BYTES + MICROTEL_LEAF_INTERNAL_SPAN_ID_BYTES)
+
+/** @brief One LogRecord, with every value final: its time already converted. */
+typedef struct microtel_leaf_internal_log
+{
+    uint64_t time_unix_nano;
+    uint32_t severity_number;
+    const char* body; /**< never NULL */
+    size_t body_len;
+    const uint8_t* span_ids; /**< the 16-byte trace id, then the 8-byte span id;
+                                  NULL for a record with no span */
+    size_t attr_count;
+    const uint8_t* attrs; /**< private to the core */
+} microtel_leaf_internal_log;
+
+/**
+ * @brief The read-only view of one logs payload (docs/leaf-metrics-logs-
+ *        design.md §1.4). It shares the trace batch's header part, as the
+ *        metrics batch does.
+ *
+ * Logs follow the trace rules above, with these for LogRecord: `body` always
+ * written, as an AnyValue with a string value, which is written even when
+ * empty; `trace_id` and `span_id` only when `span_ids` is non-NULL; and never
+ * `observed_time_unix_nano` (the concentrator's), `severity_text`,
+ * `dropped_attributes_count`, `flags` or `event_name`.
+ */
+typedef struct microtel_leaf_internal_logs_batch
+{
+    const void* core;      /**< private to the core */
+    size_t resource_count; /**< configured plus reserved attributes */
+    microtel_leaf_internal_scope scope;
+    microtel_leaf_kv_t reserved[MICROTEL_LEAF_INTERNAL_MAX_LOGS_RESERVED];
+    size_t reserved_count;
+    uint64_t time_offset; /**< private to the core */
+    const uint8_t* logs;  /**< private to the core */
+    uint32_t logs_end;    /**< private to the core */
+} microtel_leaf_internal_logs_batch;
 
 /** @brief Where a backend writes the payload: exactly one of `buf` and `write` is set. */
 typedef struct microtel_leaf_internal_sink
@@ -247,6 +295,24 @@ int microtel_leaf_internal_next_point(const microtel_leaf_internal_metrics_batch
 int microtel_leaf_internal_next_point_attr(const microtel_leaf_internal_point* point,
                                            microtel_leaf_internal_cursor* cursor,
                                            microtel_leaf_kv_t* out);
+
+/** @brief Next Resource attribute of a logs payload: the configured ones, then
+ *         the reserved ones (leaf_payload.c). The log cursors below are
+ *         leaf_logs.c's, defined when logs are on. */
+int microtel_leaf_internal_next_logs_resource_attr(const microtel_leaf_internal_logs_batch* batch,
+                                                   microtel_leaf_internal_cursor* cursor,
+                                                   microtel_leaf_kv_t* out);
+
+/** @brief Next log record, in emit order. Returns 0 at the end. */
+int microtel_leaf_internal_next_log(const microtel_leaf_internal_logs_batch* batch,
+                                    microtel_leaf_internal_cursor* cursor,
+                                    microtel_leaf_internal_log* out);
+
+/** @brief Next attribute of `log`, in the order the record stored them.
+ *         Returns 0 at the end. */
+int microtel_leaf_internal_next_log_attr(const microtel_leaf_internal_log* log,
+                                         microtel_leaf_internal_cursor* cursor,
+                                         microtel_leaf_kv_t* out);
 
 /** @brief The aggregate of `point`, a series of the histogram `metric`
  *         (leaf_metrics.c). This and the accessors below are defined when
@@ -348,6 +414,34 @@ microtel_leaf_status_t microtel_leaf_internal_encode_wire_metrics(
 
 microtel_leaf_status_t microtel_leaf_internal_encode_dual_metrics(
     const microtel_leaf_internal_metrics_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
+
+/**
+ * @brief Each backend's logs request (backend_<b>_logs.c, and the test-only
+ *        dual one), defined when logs are on: the trace entry point's
+ *        contract, for an ExportLogsServiceRequest. The logs core (leaf_logs.c)
+ *        names its backend's as MICROTEL_LEAF_BACKEND_ENCODE with `_logs`
+ *        appended.
+ */
+microtel_leaf_status_t microtel_leaf_internal_encode_upb_logs(
+    const microtel_leaf_internal_logs_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
+
+microtel_leaf_status_t microtel_leaf_internal_encode_wire_logs(
+    const microtel_leaf_internal_logs_batch* batch,
+    const microtel_leaf_internal_sink* sink,
+    void* scratch,
+    size_t scratch_size,
+    size_t* written);
+
+microtel_leaf_status_t microtel_leaf_internal_encode_dual_logs(
+    const microtel_leaf_internal_logs_batch* batch,
     const microtel_leaf_internal_sink* sink,
     void* scratch,
     size_t scratch_size,

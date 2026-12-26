@@ -13,6 +13,9 @@
  * through memcpy, so the buffer needs no alignment.
  */
 
+/* The attribute set's one copy, when metrics and logs share it. */
+#define LEAF_ATTR_SET_DEFINE
+#include "leaf_attr_set.h"
 #include "leaf_core.h"
 
 #include <stdint.h>

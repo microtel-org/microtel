@@ -331,7 +331,7 @@ A failed encode resets none.
 |---|---|---|---|---|
 | `microtel.leaf.proto` | `1` | `2` | `2` | wire contract version |
 | `microtel.leaf.signal` | — | `1` | `2` | the payload's signal |
-| `microtel.leaf.seq` | — | always | always | successful encodes of this signal since boot, from 1 |
+| `microtel.leaf.seq` | — | always | always | successful encodes of this signal that produced a payload since boot, from 1; a logs encode with nothing to report produces none (§3.1) |
 | `microtel.leaf.time_mode` | always | always | always | as §3.8 |
 | `microtel.leaf.encode_time` | with a clock | with a clock | with a clock | as §3.8 |
 | `microtel.leaf.sync_age` | sync-relative | sync-relative | sync-relative | as §3.8 |
@@ -339,6 +339,8 @@ A failed encode resets none.
 | `microtel.leaf.dropped_spans`, `dropped_items` | when non-zero | — | — | as §1.7 |
 | `microtel.leaf.dropped_measurements` | — | when non-zero | — | since the last successful metrics encode |
 | `microtel.leaf.dropped_logs`, `truncated_bodies` | — | — | when non-zero | since the last successful logs encode |
+
+**Clarified 2026-12-26** (#569, user-approved; ICP 0050 Decision 3): `seq` counts payloads, so an encode that succeeds without producing one does not advance it.
 
 At most 8 keys on a metrics payload and 9 on a logs payload (§1.4). The concentrator strips every `microtel.leaf.*` key, known or not, before it exports the leaf's Resource. It already does for trace payloads (`src/sdk/leaf_resource.cpp`, `IsReserved`).
 
@@ -400,8 +402,12 @@ microtel_leaf_status_t microtel_leaf_log_emit_in_span(microtel_leaf_t *leaf, mic
 /* encode, encode_to, encoded_size: as for metrics, prefixed microtel_leaf_logs_ */
 ```
 
-- **`min_severity` compares numerically.** A non-zero `min_severity` therefore also discards `UNSPECIFIED` records, uncounted.
+- **`min_severity` compares numerically.** A non-zero `min_severity` therefore also discards `UNSPECIFIED` records, uncounted. A discarded call returns `MICROTEL_LEAF_OK` and is not looked at further: its body, attributes and span are not checked. A `min_severity` above 24 would discard everything, so `attach` rejects it (`MICROTEL_LEAF_ERR_ARG`).
+- **An encode with nothing to report writes nothing** (user-approved 2026-12-26). With no record and `dropped_logs` at 0, `logs_encode` and `logs_encode_to` return `MICROTEL_LEAF_OK` with `*written = 0`, `write` is not called, and `seq` and the counters do not change; `logs_encoded_size` returns 0. The caller sends nothing. A header-only payload is one the concentrator rejects (§4.1), and a skipped sequence number would read there as a lost payload. Argument and state errors still come first. Drops alone are something to report: that payload is sent.
+- **Attributes are a set, as for metrics** (§2.1): a key given twice keeps its last value, and `max_attributes_per_log` applies to the distinct keys. A record over it is dropped whole, `MICROTEL_LEAF_ERR_LIMIT`, and counted in `dropped_logs`.
+- **An empty body** (`NULL` with length 0 included) is a record with an empty string body. `flags`, `dropped_attributes_count` and `event_name` are never sent.
 - **A separate `_in_span` function** keeps `microtel_leaf_log_emit`'s signature the same whether or not traces are compiled in, so switching traces off never breaks log call sites.
+- **`_in_span` takes an open span, or an ended one not yet encoded.** Any other handle is `MICROTEL_LEAF_ERR_STATE`: nothing is stored or counted.
 - **The span's ids are copied** at emit (24 bytes per record): the span may be encoded and released before the record is.
 - **Correlation is explicit.** The leaf has no "current span": it has no threads and no context (§1.1).
 - **Copied at emit:** the body (after truncation, §3.2) and the attributes' keys and string values, so a caller may pass stack strings.
@@ -414,9 +420,10 @@ microtel_leaf_status_t microtel_leaf_log_emit_in_span(microtel_leaf_t *leaf, mic
   - if the step-back stopped on a lead byte, it was the start of the character that did not fit, so the record keeps `body[0..cut)`.
 
   The leaf therefore never splits a character, and never emits a partial one the concentrator would reject as invalid UTF-8 (§2.3).
+  - If it stopped anywhere else, the body is not valid UTF-8 there, and the record keeps all `max_body_bytes` bytes. Stepping back would gain nothing, and could split a complete character that a stray continuation byte follows.
   - This is not validation: a body that was already invalid stays invalid.
-  - Each truncation counts `truncated_bodies`.
-- **`attach` rejects a buffer that cannot hold one record of the largest size the config allows**, so a configuration that can never log fails at attach, not silently.
+  - Each truncation counts `truncated_bodies`, once its record is stored: a record that is refused counts only as dropped.
+- **`attach` rejects a buffer that cannot hold one record with a body of `max_body_bytes`** (`MICROTEL_LEAF_ERR_NO_SPACE`), so a configuration that can never log fails at attach, not silently. The minimum is the buffer's 20-byte header, a 24-byte record header, 24 bytes of ids when traces are compiled in, and `max_body_bytes`. Attributes are not part of it: a record need have none, their keys and strings have no bound, and a generous `max_attributes_per_log` must not reject a buffer that can log.
 
 ### 3.3 When the buffer is full
 
@@ -459,11 +466,11 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 
   - Its default implementation forwards to the two-argument `OnEmit`, so `SimpleLogRecordProcessor` and test fakes are unchanged.
   - `BatchLogRecordProcessor` overrides it.
-  - Only `LeafReceiver` calls it.
+  - Only `LeafReceiver` calls it, and only as a fallback. It prefers `BatchLogRecordProcessor::Enqueue`, which takes the same arguments and returns whether the record was queued, so `IngestResult` can count accepted and dropped logs. Spans work the same way (`BatchSpanProcessor::Enqueue`).
 - **SDK logging keeps a zero-refcount fast path:**
   - `BatchLogRecordProcessor`'s queued item (`QueuedLog`) gains a `std::shared_ptr<const Resource> resource` member.
-  - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work.
-  - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. The grouping already exists and keys on the Resource now.
+  - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work. One case is outside that: under `DropOldest` (not the default), an SDK record that evicts a leaf's record releases that record's reference on the caller's thread, after the queue's lock is released. When a lowered `max_queue_size` makes one record evict several, only the last of them is destroyed off the lock.
+  - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. Before PR 6a it grouped by scope alone; it now uses the span processor's group index, which compares a Resource by pointer.
 - **Gate:** PR 6a merges only if `hot-loop-logs` shows no regression in microtel's emit p50 against its base, on a quiet host.
 
 ### 4.2 The leaf metrics queue
@@ -565,10 +572,11 @@ Late payloads never re-anchor anything.
 | traces only | 6,629 (measured) | 512 | 808 (measured) | **≤ 6,700 / 512**: a gate from PR 1 (ICP 0049 promises no change) |
 | metrics only (counter, up-down, gauge) | 4,800–5,400 | 512–640 | about 800 | **≤ 6,000 / 640** |
 | metrics only, with histogram | 5,800–6,400; 5,918 measured (no soft float) | 640–768 | about 800 | **≤ 7,000 / 768** |
-| logs only | 4,300–4,700 | 512–640 | about 750 | **≤ 5,500 / 640** |
-| all on, histogram included | 10,400–11,500 | 1,280 | about 850 | **≤ 12,500 / 1,536** |
+| logs only | 4,300–4,700; 3,927 measured | 512–640; 480 measured | about 750; 616 measured | **≤ 5,500 / 640** |
+| all on, histogram included | 10,400–11,500; 12,490 measured | 1,280; 1,000 measured | about 850; 904 measured | **≤ 12,500 / 1,536** |
 
 - **Caller RAM** is `microtel_leaf_t` (256 bytes) plus each signal's buffer as the probe sizes it.
+- **What a leaf with several signals shares.** The attribute set (metrics with logs), the payload header and the wire backend's request writer have one copy there. A leaf with one signal compiles each into its one user instead, because a call into another file, or through a pointer, costs it flash and stack: so its size is what it was before the signals shared anything.
 - **Record-call stack.** The append-only path (§1.2) has no compaction, so a metrics or log record call should use less stack than `span_set_attribute` (528 bytes static on M0+). Each PR measures it.
 - **No `__aeabi_l2d`.** The int64-to-double conversion (histograms only) was estimated at 300–500 bytes on M0+. PR 3 measured libgcc's at 3,540 (9,300 bytes for the histogram profile), so the leaf converts in integer arithmetic instead (132 bytes) and links no soft-float routine: the profile measures 5,918 bytes, 1,252 more than without the kind (4,666), with 592 of caller RAM ([`leaf-footprint.md`](bench-results/leaf-footprint.md)).
 - **The upb backend's** budgets per profile on Cortex-M4 are set from PR 2's and PR 5's first measurements. Trace-only upb is 14,284 bytes today.
@@ -590,9 +598,9 @@ Late payloads never re-anchor anything.
 | Cortex-M0+ and Cortex-M4 under QEMU (`leaf-target`) | ✓ | ✓ | ✓ | ✓ |
 | footprint (`leaf-footprint`), per target and backend | ✓ | ✓ | ✓ | ✓ |
 
-**The QEMU board's 16 KiB of RAM.** The Cortex-M0 board (micro:bit) has 16 KiB of RAM, and the trace runner already uses most of it. If an all-on runner does not fit, the runner is built once per profile, and each must still leave the 4,608 bytes of stack its linker script requires.
+**The QEMU board's 16 KiB of RAM.** The Cortex-M0 board (micro:bit) has 16 KiB of RAM, and the trace runner already uses most of it. An all-on runner does not fit, so on that board the all-on profile is three runners, one per signal, each linked with the whole leaf, and each leaves the 4,608 bytes of stack its linker script requires.
 
-**A covering compile matrix, not every combination.** A new compile-only job, `leaf-config-matrix`, builds each configuration below with both backends: 16 builds, `-std=c11 -pedantic-errors -Werror` on the host compiler. Each is linked against a probe that calls every enabled function.
+**A covering compile matrix, not every combination.** A new compile-only job, `leaf-config-matrix`, builds each configuration below, and nine more pairings of kinds and signals (`ci/scripts/leaf-config-matrix.sh`), with both backends: 34 builds, `-std=c11 -pedantic-errors -Werror` on the host compiler. Each is linked against a probe that calls every enabled function.
 
 | # | Traces | Metrics kinds | Logs |
 |---|:-:|---|:-:|
@@ -622,6 +630,8 @@ Together these switch each kind on alone and off alone, each signal off on its o
 **Alignment and attributes:**
 - the M0+ QEMU runner uses odd-length keys and string values and buffers at offsets 1 to 3 (§1.2);
 - unit tests cover order-insensitive series matching, duplicate keys (last wins; `{a, a}` never matches `{a, b}`), and too many attributes after deduplication.
+
+**Collector conformance for logs** lands with their ingest, in PR 6b; until then the logs and all-on profiles have the other checks.
 
 **UTF-8 truncation:** one-, two-, three- and four-byte characters straddling `max_body_bytes`, and an already-invalid body left as it is.
 
