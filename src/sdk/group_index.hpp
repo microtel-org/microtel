@@ -62,7 +62,8 @@ class GroupIndex
 public:
     /// @brief The index of @p key's group, adding it as the next group if it
     ///        is new; a new group's index is the previous group count.
-    /// @throws std::bad_alloc if the index cannot grow.
+    /// @throws std::bad_alloc if the index cannot grow. The keys and the map
+    ///         may then disagree, so call `Clear` before using it again.
     [[nodiscard]] std::size_t FindOrAdd(const GroupKey& key)
     {
         // A group's records tend to arrive together (one leaf payload's
@@ -76,7 +77,8 @@ public:
         return m_last;
     }
 
-    /// @brief Forget every key, keeping the storage.
+    /// @brief Forget every key, keeping the storage. Required after
+    ///        `FindOrAdd` throws.
     void Clear() noexcept
     {
         m_keys.clear();

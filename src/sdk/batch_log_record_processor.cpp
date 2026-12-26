@@ -197,8 +197,9 @@ void BatchLogRecordProcessor::ExportBatch(std::vector<QueuedLog> batch) noexcept
     catch (const std::exception&)
     {
         // Only the grouping allocates, so none of the drain has reached the
-        // exporter: all of it is lost, and the worker goes on to the next
-        // (docs/error-model.md §5.1).
+        // exporter: all of it is lost, and the worker goes on to the next.
+        // Only the counter shows it: ForceFlush and Shutdown can still return
+        // Completed, where docs/error-model.md §5.1 asks for Failed (#628).
         RecordDropped(DropReason::QueueFull, batch.size());
     }
     // On either path: the index borrows the batch's scope strings, which the

@@ -808,34 +808,65 @@ TEST(BatchLogRecordProcessorTest, EnqueueAfterShutdownRefusesAndReleasesTheResou
 // DropOldest eviction
 // ---------------------------------------------------------------------------
 
+/// A Resource deleter's body: has another thread take the processor's lock,
+/// and notes whether it could while the deleter ran.
+struct LockProbe
+{
+    mt::BatchOptions opts;
+    /// Null when the processor may be gone: the probe then does nothing.
+    mts::BatchLogRecordProcessor* target = nullptr;
+    std::future<void> locker;
+    bool lock_was_free = false;
+
+    void Run()
+    {
+        if (target == nullptr)
+        {
+            return;
+        }
+        locker = std::async(std::launch::async, [this] { target->SetOptions(opts); });
+        lock_was_free = locker.wait_for(kTimeout) == std::future_status::ready;
+    }
+
+    /// Wait for the other thread, which is done with the processor after it.
+    void Finish()
+    {
+        if (locker.valid())
+        {
+            locker.wait();
+        }
+        target = nullptr;
+    }
+};
+
 // The evicted record may hold the last reference to its Resource, so its
 // destruction can be any amount of work: not work every other caller should
-// wait for behind m_mu. The Resource's deleter has another thread take m_mu.
+// wait for behind m_mu.
 TEST(BatchLogRecordProcessorTest, DropOldestDestroysTheEvictedRecordOffTheLock)
 {
-    mt::BatchOptions opts = ManualDrainOpts();
-    opts.max_queue_size = 1;
-    opts.drop_policy = mt::DropPolicy::DropOldest;
-    mtfk::FakeLogExporter exp;
-    auto blp = MakeBlp(exp, opts);
-    std::future<void> locker;
-    bool destroyed = false;
-    bool lock_was_free = false;
-    const auto probe = [&](const mt::Resource* resource)
+    // Before the exporter and the processor, either of which still holds the
+    // Resource when it goes if the eviction did not happen.
+    LockProbe probe{.opts = ManualDrainOpts()};
+    probe.opts.max_queue_size = 1;
+    probe.opts.drop_policy = mt::DropPolicy::DropOldest;
+    const auto run_probe = [&probe](const mt::Resource* resource)
     {
-        destroyed = true;
-        locker = std::async(std::launch::async, [&] { blp->SetOptions(opts); });
-        lock_was_free = locker.wait_for(kTimeout) == std::future_status::ready;
         const std::unique_ptr<const mt::Resource> owned{resource};
+        probe.Run();
     };
-    ResourcePtr last{std::make_unique<const mt::Resource>().release(), probe};
+    mtfk::FakeLogExporter exp;
+    auto blp = MakeBlp(exp, probe.opts);
+    probe.target = blp.get();
+    ResourcePtr last{std::make_unique<const mt::Resource>().release(), run_probe};
+    const std::weak_ptr<const mt::Resource> watch = last;
     ASSERT_TRUE(blp->Enqueue(mt::LogRecord{}, Scope("s"), std::move(last)));
-    EXPECT_FALSE(destroyed);
+    EXPECT_FALSE(watch.expired());
 
     Emit(*blp);
+    probe.Finish();
 
-    EXPECT_TRUE(destroyed);
-    EXPECT_TRUE(lock_was_free) << "the evicted record was destroyed under m_mu";
+    EXPECT_TRUE(watch.expired());
+    EXPECT_TRUE(probe.lock_was_free) << "the evicted record was destroyed under m_mu";
     (void)blp->Shutdown(kShort);
 }
 

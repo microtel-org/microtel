@@ -381,13 +381,13 @@ TEST(NoexceptAllocFailureTest, CompositeSamplerRetuneSurvivesAllocationFailure)
     EXPECT_FALSE(handle.Get()->Description().empty());
 }
 
-// The log processor. Its worker and its enqueue both allocate in noexcept
-// frames (docs/error-model.md §5.1), and a record lost to it is counted once,
-// as `queue_full`: there was no room for it.
+// The log processor. Its enqueue, on the caller's thread (docs/error-model.md
+// §2.2), and its worker (§5.1) both allocate in noexcept frames. A record lost
+// to it is counted once, as `queue_full`: there was no room for it.
 
 // Counts what it is given and allocates nothing, so that a failure injected
 // into a drain is the processor's.
-class CountingLogExporter final : public mti::ILogExporter
+class CountingLogExporter : public mti::ILogExporter
 {
 public:
     std::atomic<std::uint64_t> records{0};
@@ -488,7 +488,28 @@ TEST(NoexceptAllocFailureTest, LogEnqueueThatCannotCopyItsScopeEvictsNothing)
     EXPECT_EQ(exporter.records, 1U);
 }
 
-// A log processor with one drain's worth of leaf records to queue.
+// Keeps the batches too, still without allocating.
+class KeepingLogExporter final : public CountingLogExporter
+{
+public:
+    static constexpr std::size_t kCapacity = 16;
+    std::array<mti::LogBatchHandle, kCapacity> batches;
+    std::size_t count = 0;
+
+    mti::ExportResult Export(mti::LogBatchHandle&& batch) noexcept override
+    {
+        records += batch.Records().size();
+        if (count < kCapacity)
+        {
+            batches.at(count) = std::move(batch);
+        }
+        ++count;
+        return mti::ExportResult::Success;
+    }
+};
+
+// A log processor with one drain's worth of leaf records to queue,
+// each leaf under a scope of its own.
 class LogDrain
 {
 public:
@@ -511,13 +532,16 @@ public:
     {
         for (std::uint64_t i = 0; i < kRecords; ++i)
         {
-            EXPECT_TRUE(m_processor.Enqueue(
-                mt::LogRecord{}, {.name = "s", .version = "1"}, m_leaves.at(i % kLeaves)));
+            const std::size_t leaf = i % kLeaves;
+            EXPECT_TRUE(m_processor.Enqueue(mt::LogRecord{}, LeafScope(leaf), m_leaves.at(leaf)));
         }
         g_allocations_before_failure.store(skip, std::memory_order_release);
-        EXPECT_EQ(m_processor.ForceFlush(kFlushTimeout), mt::Status::Completed);
-        // Still armed if the drain made fewer allocations than that.
-        return g_allocations_before_failure.exchange(-1) < 0 && skip >= 0;
+        const mt::Status flushed = m_processor.ForceFlush(kFlushTimeout);
+        // Still armed if the drain made fewer allocations than that. Disarmed
+        // before the check, which may allocate.
+        const int left = g_allocations_before_failure.exchange(-1);
+        EXPECT_EQ(flushed, mt::Status::Completed);
+        return left < 0 && skip >= 0;
     }
 
     [[nodiscard]] std::uint64_t Exported() const
@@ -528,6 +552,19 @@ public:
     {
         return QueueFullCount(m_counters);
     }
+    // Check that the drains so far exported one batch per leaf, in order, each
+    // under its own Resource and scope: nothing of a failed drain is mixed in.
+    void ExpectOneBatchPerLeaf() const
+    {
+        ASSERT_EQ(m_exporter.count, kLeaves);
+        for (std::size_t i = 0; i < kLeaves; ++i)
+        {
+            const mti::LogBatchHandle& batch = m_exporter.batches.at(i);
+            EXPECT_EQ(&batch.ResourceRef(), m_leaves.at(i).get()) << i;
+            EXPECT_EQ(batch.Scope().name, LeafScope(i).name) << i;
+            EXPECT_EQ(batch.Records().size(), kRecords / kLeaves) << i;
+        }
+    }
     // Whether every leaf's Resource is held by this object alone.
     [[nodiscard]] bool ResourcesReleased() const
     {
@@ -536,8 +573,15 @@ public:
     }
 
 private:
+    // Past the small-string buffer, so a scope string left dangling by a
+    // failed drain is freed memory, not a stale copy.
+    static mti::InstrumentationScope LeafScope(std::size_t leaf)
+    {
+        return {.name = LongValue() + std::to_string(leaf), .version = "1"};
+    }
+
     mts::DiagnosticsCounters m_counters;
-    CountingLogExporter m_exporter;
+    KeepingLogExporter m_exporter;
     std::array<std::shared_ptr<const mt::Resource>, kLeaves> m_leaves;
     mts::BatchLogRecordProcessor m_processor{
         &m_exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &m_counters};
@@ -566,6 +610,7 @@ TEST(NoexceptAllocFailureTest, LogWorkerSurvivesAnyAllocationFailureOfADrain)
         (void)drain.Run(-1);
         ASSERT_EQ(drain.Dropped(), LogDrain::kRecords) << skip;
         ASSERT_EQ(drain.Exported(), LogDrain::kRecords) << skip;
+        drain.ExpectOneBatchPerLeaf();
     }
     // One vector per group at the least, so the loop did fail what it meant to.
     EXPECT_GT(skip, static_cast<int>(LogDrain::kLeaves));

@@ -193,6 +193,8 @@ Three concrete consequences:
 2. **The I/O thread never throws.** Same pattern. Internal failures complete the in-flight request with `Error::Kind::InternalFailure` and a short message; the worker observes a failed `WireResult` and proceeds.
 3. **Caller-thread methods are `noexcept`.** Anything that would unwind is caught at the API boundary; the path drops-and-counts.
 
+**Known gap in consequence 1** ([#628](https://github.com/microtel-org/microtel/issues/628)). The rule stands; the batch processors do not meet it yet. When `BatchLogRecordProcessor` has no memory to group a drain, it survives and counts every record of the drain as `queue_full`, but `ForceFlush` and `Shutdown` can still return `Completed`, not `Failed`: only the counter shows the loss. An allocation failure in `BatchSpanProcessor`, or while either processor's worker collects a drain, still terminates the process.
+
 **No `std::exception_ptr` is moved between threads.** Errors are recorded as diagnostics on the producing thread; the consuming thread observes a *result* (a counter increment, a failed `WireResult`, a `Status`) and acts on it.
 
 ---
