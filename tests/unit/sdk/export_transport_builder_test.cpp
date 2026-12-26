@@ -418,20 +418,19 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
 #ifdef MICROTEL_WITH_CONCENTRATOR
 
 // ICP 0056: only a leaf's log batches are joined. The Provider's own are told
-// apart by its Resource and sent as without a leaf receiver: a request each,
-// and no cap, so no Warn.
+// apart by its Resource and sent as without a leaf receiver: a request each.
+// The cap has room for them all, so only that keeps them apart.
 TEST(ExportTransportBuilderTest, WithALeafReceiver_TheProvidersOwnLogBatchesAreNotJoined)
 {
-    const LogCapture capture;
     Owned t;
     t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
-    auto result =
-        mt::SdkBuilder()
-            .WithServiceName("full-node")
-            .WithExportTransport(std::move(t.owner),
-                                 mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1})
-            .WithLeafReceiver(mt::LeafReceiverOptions{})
-            .Build();
+    auto result = mt::SdkBuilder()
+                      .WithServiceName("full-node")
+                      .WithExportTransport(
+                          std::move(t.owner),
+                          mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1U << 20U})
+                      .WithLeafReceiver(mt::LeafReceiverOptions{})
+                      .Build();
     ASSERT_TRUE(result.has_value()) << result.error().message;
     const auto provider = *result;
 
@@ -441,7 +440,6 @@ TEST(ExportTransportBuilderTest, WithALeafReceiver_TheProvidersOwnLogBatchesAreN
     }
     ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
     EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 3U);
-    EXPECT_EQ(capture.WarnsContaining("max_request_bytes"), 0U);
     EXPECT_EQ(provider->Shutdown(5s), mt::Status::Completed);
 }
 

@@ -267,6 +267,13 @@ ConnectionState ExportTransportChannel::State() const noexcept
     return m_state.load(std::memory_order_relaxed);
 }
 
+std::uint64_t ExportTransportChannel::SendsForTesting(ExportSignal signal) const noexcept
+{
+    const std::scoped_lock lock{m_mu};
+    const TurnQueue& queue = m_turns.at(static_cast<std::size_t>(signal));
+    return queue.next - queue.serving;
+}
+
 // ---------------------------------------------------------------------------
 // ExportTransportCodec
 // ---------------------------------------------------------------------------

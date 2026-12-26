@@ -25,6 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -133,7 +134,87 @@ TEST(LeafLogRouterTest, FlushAndShutdownReachBothAndReturnTheWorse)
     EXPECT_EQ(rig.own->force_flush_call_count, 1);
     EXPECT_EQ(rig.leaves->force_flush_call_count, 1);
     EXPECT_EQ(rig.own->shutdown_call_count, 1);
-    EXPECT_EQ(rig.leaves->shutdown_call_count, 1) << "told to stop with no time left too";
+    EXPECT_EQ(rig.leaves->shutdown_call_count, 1);
+}
+
+namespace
+{
+
+/// Records the timeout each call was given, and takes `takes` over it.
+class SlowLogExporter final : public mti::ILogExporter
+{
+public:
+    explicit SlowLogExporter(std::chrono::milliseconds takes,
+                             std::vector<std::chrono::milliseconds>& given)
+        : m_takes(takes), m_given(&given)
+    {
+    }
+
+    [[nodiscard]] mti::ExportResult Export(mti::LogBatchHandle&& batch) noexcept override
+    {
+        const mti::LogBatchHandle taken = std::move(batch);
+        return mti::ExportResult::Success;
+    }
+    [[nodiscard]] mt::Status ForceFlush(std::chrono::milliseconds timeout) noexcept override
+    {
+        return Take(timeout);
+    }
+    [[nodiscard]] mt::Status Shutdown(std::chrono::milliseconds timeout) noexcept override
+    {
+        return Take(timeout);
+    }
+
+private:
+    mt::Status Take(std::chrono::milliseconds timeout) noexcept
+    {
+        m_given->push_back(timeout);
+        std::this_thread::sleep_for(m_takes);
+        return mt::Status::Completed;
+    }
+
+    std::chrono::milliseconds m_takes;
+    std::vector<std::chrono::milliseconds>* m_given;
+};
+
+/// What each exporter was given by a ForceFlush, then a Shutdown, of
+/// @p timeout, when the Provider's own takes @p own_takes over each.
+struct Given
+{
+    std::vector<std::chrono::milliseconds> own;
+    std::vector<std::chrono::milliseconds> leaves;
+};
+Given TimeoutsGiven(std::chrono::milliseconds timeout, std::chrono::milliseconds own_takes)
+{
+    Given given;
+    mte::LeafLogRouter router{
+        NewResource(),
+        std::make_unique<SlowLogExporter>(own_takes, given.own),
+        mte::LeafLogRouter::LeafPipeline{
+            .codec = nullptr, .exporter = std::make_unique<SlowLogExporter>(0ms, given.leaves)}};
+    EXPECT_EQ(router.ForceFlush(timeout), mt::Status::Completed);
+    EXPECT_EQ(router.Shutdown(timeout), mt::Status::Completed);
+    return given;
+}
+
+}  // namespace
+
+TEST(LeafLogRouterTest, TheLeavesGetWhatTheProvidersOwnLeftOfTheTimeout)
+{
+    const Given given = TimeoutsGiven(10s, 50ms);
+    EXPECT_EQ(given.own, (std::vector<std::chrono::milliseconds>{10s, 10s}));
+    ASSERT_EQ(given.leaves.size(), 2U);
+    for (const auto timeout : given.leaves)
+    {
+        EXPECT_LE(timeout, 10s - 50ms);
+        EXPECT_GT(timeout, 0ms);
+    }
+}
+
+TEST(LeafLogRouterTest, WithTheTimeoutUsedUpTheLeavesAreStillCalledWithZero)
+{
+    const Given given = TimeoutsGiven(20ms, 40ms);
+    EXPECT_EQ(given.own, (std::vector<std::chrono::milliseconds>{20ms, 20ms}));
+    EXPECT_EQ(given.leaves, (std::vector<std::chrono::milliseconds>{0ms, 0ms}));
 }
 
 namespace

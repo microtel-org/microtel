@@ -101,10 +101,13 @@ struct SendResult
 /// that request becomes a non-retryable failure carrying
 /// `Error::Kind::InternalFailure`, and no other request is affected.
 ///
-/// @threadsafety `Send` may be called concurrently from one exporter worker
-///   per enabled signal (at most three), never concurrently for one signal.
-///   With the default `ExportTransportOptions` (traces only) there is one
-///   caller. `Cancel` may be called from any thread, concurrently with `Send`.
+/// @threadsafety `Send` may be called concurrently for different signals (at
+///   most three calls at once), never concurrently for one signal. Each signal
+///   has one calling thread, except logs on a `Provider` with a leaf receiver:
+///   those come from two threads, one call at a time, so do not keep per-signal
+///   state in `thread_local`s. With the default `ExportTransportOptions`
+///   (traces only) there is one caller. `Cancel` may be called from any
+///   thread, concurrently with `Send`.
 /// @see docs/icps/0036-custom-export-transport.md
 class ExportTransport
 {

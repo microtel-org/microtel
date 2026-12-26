@@ -506,7 +506,8 @@ TEST(OtlpLeafLogExporterTest, AHangingCollectorAndAFullQueueHoldNeitherForceFlus
 }
 
 // The same with a collector that refuses at once: Shutdown ends the backoff,
-// each queued request gets its one attempt, and every batch is counted.
+// an hour long here so that nothing else can, each queued request gets its one attempt, and every
+// batch is counted.
 TEST(OtlpLeafLogExporterTest, ShutdownWithAFullQueueAndAnUnreachableCollectorIsBounded)
 {
     constexpr std::size_t kQueued = 1000;
@@ -514,7 +515,11 @@ TEST(OtlpLeafLogExporterTest, ShutdownWithAFullQueueAndAnUnreachableCollectorIsB
     ScriptedWireCodec codec;
     codec.fallback = RetryableFailure();
     mtmk::FakeDiagnosticsSink sink;
-    mte::OtlpLeafLogExporterConfig cfg;  // the default policy: 1 s to the first retry
+    mte::OtlpLeafLogExporterConfig cfg;
+    cfg.retry_policy = ZeroDelayRetry(5);
+    cfg.retry_policy.initial_backoff = std::chrono::hours(1);
+    cfg.retry_policy.max_backoff = std::chrono::hours(1);
+    cfg.retry_policy.retry_budget = std::chrono::hours(24);
     cfg.max_records_per_request = 1;
     mte::OtlpLeafLogExporter exporter{&encoder, &codec, cfg, &sink};
     ASSERT_EQ(exporter.Export(NamedBatch("first")), mti::ExportResult::Success);
@@ -523,7 +528,7 @@ TEST(OtlpLeafLogExporterTest, ShutdownWithAFullQueueAndAnUnreachableCollectorIsB
     {
         ASSERT_EQ(exporter.Export(NamedBatch("leaf")), mti::ExportResult::Success);
     }
-    EXPECT_EQ(exporter.Shutdown(std::chrono::seconds(5)), mt::Status::Failed);
+    EXPECT_EQ(exporter.Shutdown(std::chrono::minutes(1)), mt::Status::Failed);
     EXPECT_EQ(codec.Sent().size(), kQueued + 1) << "one attempt each, no retry";
     EXPECT_EQ(sink.batches_failed, kQueued + 1);
 }

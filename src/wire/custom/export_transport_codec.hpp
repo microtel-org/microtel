@@ -95,6 +95,11 @@ public:
     /// @brief The connection state, as the class comment defines it.
     [[nodiscard]] ConnectionState State() const noexcept;
 
+    /// @brief How many `Send` calls of @p signal are in progress or waiting
+    ///        their turn, for tests that must wait on it rather than sleep.
+    ///        Production code never reads it.
+    [[nodiscard]] std::uint64_t SendsForTesting(ExportSignal signal) const noexcept;
+
 private:
     /// @brief One signal's place in `Send`, held for as long as this lives.
     class Turn final
@@ -132,7 +137,7 @@ private:
     /// in-flight count that no `Send` can slip past between the check and the
     /// flag. A leaf lock: nothing else is taken under it, and the transport is
     /// never called while it is held.
-    std::mutex m_mu;
+    mutable std::mutex m_mu;
     std::uint32_t m_in_flight = 0;
     bool m_cancelled = false;
     std::optional<internal::TimePointSteady> m_shutdown_deadline;
