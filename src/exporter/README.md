@@ -16,6 +16,7 @@ the wire codecs, which know nothing about OpenTelemetry semantics.
 | [`otlp_metric_exporter.hpp`](otlp_metric_exporter.hpp) | `OtlpMetricExporter` | metrics |
 | [`otlp_log_exporter.hpp`](otlp_log_exporter.hpp) | `OtlpLogExporter` | logs |
 | [`otlp_exporter_base.hpp`](otlp_exporter_base.hpp) | `OtlpExporterBase` | all three |
+| [`joined_requests.hpp`](joined_requests.hpp) | `SendJoined` | metrics, logs |
 | [`flush_tracker.hpp`](flush_tracker.hpp) | `FlushTracker` | all three |
 | [`retry_policy.hpp`](retry_policy.hpp) | `RetryPolicyConfig`, `ComputeBackoff` | all three |
 | [`retry_engine.hpp`](retry_engine.hpp) | `RetryEngine` | all three |
@@ -27,8 +28,9 @@ worker, one wakes `ForceFlush` and `Shutdown`), the `FlushTracker`, the
 `Export`, `ForceFlush`, `Shutdown`, the worker loop and its drain, and the
 drop and drain-failure accounting. Each exporter supplies only what is its
 signal's: what a drained batch turns into on the wire (`ProcessBatches`;
-`FanOutAndProcess` for traces), and, for traces only, the span budget
-(`max_queued_spans`) and the queue-depth gauge. The base's class comment lists
+`FanOutAndProcess` for traces), its queue budget in items
+(`max_queued_spans`, `max_queued_points`, `max_queued_records`), and, for
+traces only, the queue-depth gauge. The base's class comment lists
 the hooks, and the two rules a derived exporter keeps: `StartWorker()` last in
 its constructor, `ShutdownAndJoinWorker()` first in its destructor.
 
@@ -36,8 +38,9 @@ All three exporters retry through one `RetryEngine`. It applies a retry
 budget, exponential backoff with jitter and a per-export deadline
 (`docs/sequences/retry-after-failure.md`), and records each batch's
 final-outcome counter. `Shutdown` wakes a backoff sleep and ends the retry
-loop (`docs/sequences/shutdown-drain.md`). Each exporter makes attempt 0
-itself as a `SendAll` fan-out, then hands each result to the engine.
+loop (`docs/sequences/shutdown-drain.md`). The trace exporter makes attempt 0
+itself as a `SendAll` fan-out, then hands each result to the engine; the
+metric and log exporters send one request at a time (`SendJoined`).
 
 ## Owner
 
@@ -73,6 +76,12 @@ Track A — Trace SDK.
   that each delivered request restarts, and none after `Shutdown` stopped
   waiting (`ShutdownTimedOut`). Its queue
   counts points.
+- And for logs, through the same `SendJoined`: `OtlpLogExporter` joins a drain
+  with `wire::ConcatenateLogsRequests`, up to `max_records_per_request`
+  records and `max_request_bytes` bytes (ICP 0056). Its queue counts records.
+  A batch whose encoding came back empty is not joined
+  (`isolate_empty_encodings`), so it cannot be counted as delivered with a
+  request it is missing from. The metric exporter does not set that flag yet.
 - `Shutdown` waits for worker exit under one deadline (#588). On timeout it
   runs `on_shutdown_timeout` once, outside the lock. For an application
   `ExportTransport` this calls `Cancel` (ICP 0036 Decision 2). The derived

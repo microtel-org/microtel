@@ -129,8 +129,7 @@ public:
     /// @param channel borrowed; must outlive the codec.
     /// @param signal the signal this codec's exporter sends.
     /// @param max_request_bytes the size above which a request is logged; 0
-    ///        for no check (logs, which are not joined). The `Warn` names
-    ///        the signal.
+    ///        for no check. The `Warn` names the signal.
     /// @param clock for the Warn's rate limit, or nullptr for
     ///        `std::chrono::steady_clock`. Borrowed.
     ExportTransportCodec(ExportTransportChannel* channel,

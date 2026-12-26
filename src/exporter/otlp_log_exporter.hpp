@@ -11,24 +11,70 @@
 #include "microtel/internal/wire_codec.hpp"
 #include "microtel/provider.hpp"
 
+#include "common/saturating.hpp"
 #include "exporter/otlp_exporter_base.hpp"
 #include "exporter/retry_policy.hpp"
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
 namespace microtel::exporter
 {
 
+/// @brief How many full processor batches the log exporter's queue holds, as
+///        the trace exporter's does.
+inline constexpr std::size_t kQueuedFullLogBatches = 256;
+
+/// @brief Default most log records in one joined request: the default
+///        `BatchOptions::max_export_batch_size`.
+inline constexpr std::size_t kDefaultMaxRecordsPerRequest = 512;
+
+/// @brief The log exporter's queue budget in records, for a processor that
+///        cuts batches of @p max_export_batch_size records:
+///        `kQueuedFullLogBatches` of them, saturated.
+///
+/// In records, not batches, because a processor drain becomes one batch per
+/// `(Resource, scope)` group: hundreds of small ones from hundreds of leaves
+/// (issue #345, for traces).
+[[nodiscard]] constexpr std::size_t QueuedRecordBudget(std::size_t max_export_batch_size) noexcept
+{
+    return common::SaturatingMultiply(kQueuedFullLogBatches, max_export_batch_size);
+}
+
 /// @brief Configuration for `OtlpLogExporter`.
 struct OtlpLogExporterConfig
 {
     /// @brief Maximum number of log batches held in the worker queue.
-    /// `Export` returns `Dropped` when the queue is at capacity.
-    std::size_t max_queue_size = 256;
-    /// @brief Per-export deadline passed to `IWireCodec::SendAll`.
+    /// `Export` returns `Dropped` when the queue is at capacity. Every batch
+    /// the processor hands over carries at least one record, so at its
+    /// default, equal to `max_queued_records`, this never binds before the
+    /// record budget.
+    std::size_t max_queue_size = QueuedRecordBudget(kDefaultMaxRecordsPerRequest);
+    /// @brief Most log records summed over the queued batches. A batch that
+    ///        would take the queue past it is refused like one that finds the
+    ///        queue full (`Dropped`, `queue_full` per record); the limit is a
+    ///        ceiling the queue may reach. A batch larger than the whole
+    ///        budget is accepted only when no record is queued, so that a
+    ///        `SetBatchOptions` raising the batch size past the budget fixed
+    ///        at build time does not refuse every batch. `SdkBuilder` sets it
+    ///        to `QueuedRecordBudget(BatchOptions::max_export_batch_size)`.
+    std::size_t max_queued_records = QueuedRecordBudget(kDefaultMaxRecordsPerRequest);
+    /// @brief Most log records one export request may carry when the worker
+    ///        joins a drain's batches into one request. A batch is never
+    ///        split: one larger than this goes as a request of its own.
+    ///        `SdkBuilder` sets it to `BatchOptions::max_export_batch_size`.
+    std::size_t max_records_per_request = kDefaultMaxRecordsPerRequest;
+    /// @brief Most encoded bytes one joined request may carry; 0 for no cap.
+    ///        A join stops before the batch that would take the request past
+    ///        it; a batch over it alone still goes alone and whole.
+    ///        `SdkBuilder` sets it from
+    ///        `ExportTransportOptions::max_request_bytes` for an application
+    ///        transport, and leaves it 0 for HTTP and gRPC.
+    std::size_t max_request_bytes = 0;
+    /// @brief Per-export deadline passed to `IWireCodec::Send`.
     std::chrono::milliseconds export_deadline{std::chrono::seconds(10)};
     /// @brief Retry / backoff policy — the same engine and defaults as traces.
     RetryPolicyConfig retry_policy{};
@@ -44,7 +90,20 @@ struct OtlpLogExporterConfig
 ///
 /// Owns a worker thread. `Export` is non-blocking: it enqueues the batch and
 /// returns immediately. The worker drains the queue, encodes each batch via
-/// `ILogEncoder`, and submits the encoded bytes to `IWireCodec::SendAll`.
+/// `ILogEncoder`, and submits the encoded bytes to `IWireCodec::Send`.
+///
+/// **One drain, joined** (ICP 0056). The batches the worker drains together
+/// are joined into one `ExportLogsServiceRequest`, up to
+/// `max_records_per_request` records and `max_request_bytes` bytes, by
+/// concatenating their encodings (`wire::ConcatenateLogsRequests`), as the
+/// trace and metric exporters do (`docs/leaf-concentrator-design.md` §3.6.1).
+/// A drain that needs more than one request sends them as the metric exporter
+/// does: one after another in queue order, each resolved, retries included,
+/// before the next, so one stream's records reach the collector in order,
+/// under one `export_deadline` that each delivered request restarts. Once it
+/// has passed, or once `Shutdown` has stopped waiting, the rest are not sent,
+/// and each of their batches is counted as failed
+/// (`retry_budget_exhausted`).
 ///
 /// The `IWireCodec` must be pointed at the OTLP logs endpoint (`/v1/logs` for
 /// HTTP, the logs gRPC path for gRPC-over-HTTP/2).
@@ -96,9 +155,24 @@ private:
 
     /// @name `OtlpExporterBase` hooks.
     /// @{
+    /// @brief A batch's items are its records: what `queue_full` and
+    ///        `post_shutdown` count, and what the budget holds.
     [[nodiscard]] static std::size_t ItemCount(const internal::LogBatchHandle& batch) noexcept
     {
         return batch.Records().size();
+    }
+    [[nodiscard]] bool AdmitsLocked(std::uint64_t records) const noexcept
+    {
+        return m_queued_records == 0 || m_queued_records + records <= m_config.max_queued_records;
+    }
+    void OnQueuedLocked(std::uint64_t records) noexcept
+    {
+        m_queued_records += records;
+    }
+    /// @brief The whole queue was taken, so the whole budget is free again.
+    void OnDrainedLocked() noexcept
+    {
+        m_queued_records = 0;
     }
     [[nodiscard]] std::size_t MaxQueueSize() const noexcept
     {
@@ -113,6 +187,9 @@ private:
     internal::ILogEncoder* m_encoder;
     internal::IWireCodec* m_codec;
     OtlpLogExporterConfig m_config;
+    /// Summed records of the queued batches, held against
+    /// `max_queued_records`. Guarded by the base's queue mutex.
+    std::uint64_t m_queued_records = 0;
 };
 
 }  // namespace microtel::exporter

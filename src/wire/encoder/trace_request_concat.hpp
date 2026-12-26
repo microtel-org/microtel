@@ -41,4 +41,13 @@ namespace microtel::wire
 [[nodiscard]] internal::EncodedPayload ConcatenateMetricsRequests(
     std::span<internal::EncodedPayload> parts);
 
+/// @brief Join several `ExportLogsServiceRequest` encodings into one request,
+///        as `ConcatenateTraceRequests` does for traces.
+///
+/// `ExportLogsServiceRequest` too has exactly one field, `repeated
+/// ResourceLogs resource_logs = 1`, so the joined bytes are a request whose
+/// `resource_logs` are the parts', in order (ICP 0056). Same contract as above.
+[[nodiscard]] internal::EncodedPayload ConcatenateLogsRequests(
+    std::span<internal::EncodedPayload> parts);
+
 }  // namespace microtel::wire

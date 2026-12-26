@@ -323,16 +323,19 @@ std::vector<std::vector<std::byte>> AttemptsOfOneRetriedRequest(
     return attempts;
 }
 
-/// @p attempts is one request per scope, and the first request, which failed,
-/// is retried. The two scopes reach the exporter in two `Export` calls, so its
-/// worker may send both before the retry or retry the first before it sees the
-/// second: the order is not asserted, only that the retry repeats the first
-/// attempt byte for byte and the other request differs.
-void ExpectTheFirstRequestRetriedByteForByte(const std::vector<std::vector<std::byte>>& attempts)
+/// The metric and log exporters join what one drain holds into one request
+/// (#568, ICP 0056): the two scopes leave as one request, or as two when the
+/// worker took the first before the second was queued. Either way the failed
+/// first attempt is retried byte for byte, and before anything else is sent.
+void ExpectTheFirstRequestRetriedAtOnceByteForByte(
+    const std::vector<std::vector<std::byte>>& attempts)
 {
-    ASSERT_EQ(attempts.size(), 3U) << "two requests and the retry of the first";
-    EXPECT_EQ(std::ranges::count(attempts, attempts[0]), 2)
-        << "the first attempt and its byte-identical retry; the other request differs";
+    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
+    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
+    if (attempts.size() == 3U)
+    {
+        EXPECT_NE(attempts[2], attempts[0]);
+    }
 }
 
 }  // namespace
@@ -346,17 +349,7 @@ TEST(ExportTransportBuilderTest, Retry_MetricRequestIsByteIdentical)
             p.GetMeter("m")->CreateCounter<std::int64_t>("a")->Add(7, {});
             p.GetMeter("m2")->CreateCounter<double>("b")->Add(1.5, {});
         });
-    // The metric exporter joins what one drain holds into one request
-    // (#568): the two scopes leave as one request, or as two when the worker
-    // took the first before the second was queued. Either way the failed
-    // first attempt is retried byte for byte, and before anything else is
-    // sent.
-    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
-    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
-    if (attempts.size() == 3U)
-    {
-        EXPECT_NE(attempts[2], attempts[0]);
-    }
+    ExpectTheFirstRequestRetriedAtOnceByteForByte(attempts);
 }
 
 TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)
@@ -367,7 +360,7 @@ TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)
                                                           p.GetLogger("l")->Emit(mt::LogRecord{});
                                                           p.GetLogger("l2")->Emit(mt::LogRecord{});
                                                       });
-    ExpectTheFirstRequestRetriedByteForByte(attempts);
+    ExpectTheFirstRequestRetriedAtOnceByteForByte(attempts);
 }
 
 // ---------------------------------------------------------------------------
@@ -412,6 +405,52 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
         << "each batch alone: joining any two crosses the cap";
     EXPECT_EQ(capture.WarnsContaining("metrics request exceeds max_request_bytes"), 1U)
         << "the metrics codec has the cap too";
+}
+
+// ICP 0056: and joined log requests, of one processor drain.
+TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningLogBatchesToo)
+{
+    const LogCapture capture;
+    Owned t;
+    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
+    const auto provider = BuildWith(
+        std::move(t.owner), mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1});
+    ASSERT_NE(provider, nullptr);
+
+    for (const char* const scope : {"l1", "l2", "l3"})
+    {
+        provider->GetLogger(scope)->Emit(mt::LogRecord{});
+    }
+    ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
+
+    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 3U)
+        << "each batch alone: joining any two crosses the cap";
+    EXPECT_EQ(capture.WarnsContaining("logs request exceeds max_request_bytes"), 1U)
+        << "the logs codec has the cap too";
+}
+
+// One drain of a batch per scope, more of them than the exporter's former
+// bound of 256 batches, while the transport is slow: nothing is dropped, and
+// they leave as a few requests.
+TEST(ExportTransportBuilderTest, ALogDrainOfManyBatchesIsJoinedAndNotDropped)
+{
+    constexpr std::size_t kScopes = 512;
+    Owned t;
+    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
+    const auto provider = BuildWith(
+        std::move(t.owner), mt::ExportTransportOptions{.logs = true, .max_request_bytes = 0});
+    ASSERT_NE(provider, nullptr);
+
+    for (std::size_t i = 0; i < kScopes; ++i)
+    {
+        provider->GetLogger("scope" + std::to_string(i))->Emit(mt::LogRecord{});
+    }
+    ASSERT_EQ(provider->ForceFlush(10s), mt::Status::Completed);
+
+    const auto health = provider->GetExporterHealth();
+    EXPECT_EQ(health.drop_counters[static_cast<std::size_t>(mt::DropReason::QueueFull)], 0U);
+    EXPECT_EQ(health.batches_sent, kScopes);
+    EXPECT_LE(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 8U);
 }
 
 TEST(ExportTransportBuilderTest, MaxRequestBytesZero_JoinsBySpanCountOnly)

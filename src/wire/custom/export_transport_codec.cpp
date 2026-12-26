@@ -42,6 +42,21 @@ constexpr auto kOversizeWarnInterval = std::chrono::minutes(1);
                                              : "export transport: send failed";
 }
 
+/// What the oversized-request Warn calls a request of @p signal.
+[[nodiscard]] constexpr std::string_view SignalName(ExportSignal signal) noexcept
+{
+    switch (signal)
+    {
+        case ExportSignal::Traces:
+            return "trace";
+        case ExportSignal::Metrics:
+            return "metrics";
+        case ExportSignal::Logs:
+            return "logs";
+    }
+    return "unknown";
+}
+
 /// `SendResult` → `WireResult`: ICP 0036 Decision 1, `docs/error-model.md` §7.3.
 [[nodiscard]] internal::WireResult MapResult(SendResult result)
 {
@@ -274,14 +289,16 @@ void ExportTransportCodec::WarnIfOversized(std::size_t size) noexcept
     m_last_oversize_warn = now;
     try
     {
-        const bool traces = m_signal == ExportSignal::Traces;
+        // A metric batch is not cut by the batch options.
+        const bool batch_size_bounds_it = m_signal != ExportSignal::Metrics;
         internal::LogImpl(
             LogLevel::Warn,
             "export transport: a " + std::to_string(size) + "-byte " +
-                (traces ? "trace" : "metrics") + " request exceeds max_request_bytes (" +
+                std::string{SignalName(m_signal)} + " request exceeds max_request_bytes (" +
                 std::to_string(m_max_request_bytes) +
                 ") and is sent whole; a single batch is never split" +
-                (traces ? " - lower BatchOptions::max_export_batch_size to bound it" : ""));
+                (batch_size_bounds_it ? " - lower BatchOptions::max_export_batch_size to bound it"
+                                      : ""));
     }
     catch (const std::exception&)
     {

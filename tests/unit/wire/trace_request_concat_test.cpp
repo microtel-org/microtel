@@ -5,7 +5,8 @@
 // concatenation of two ExportTraceServiceRequest encodings is a valid request
 // whose resource_spans are the first's followed by the second's; and
 // ConcatenateMetricsRequests, the same for ExportMetricsServiceRequest
-// (docs/leaf-metrics-logs-design.md §4.2). Checked by decoding the output with
+// (docs/leaf-metrics-logs-design.md §4.2); and ConcatenateLogsRequests, for
+// ExportLogsServiceRequest (ICP 0056). Checked by decoding the output with
 // upb.
 
 #include "wire/encoder/trace_request_concat.hpp"
@@ -15,9 +16,11 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "opentelemetry/proto/collector/logs/v1/logs_service.upb.h"
 #include "opentelemetry/proto/collector/metrics/v1/metrics_service.upb.h"
 #include "opentelemetry/proto/collector/trace/v1/trace_service.upb.h"
 #include "opentelemetry/proto/common/v1/common.upb.h"
+#include "opentelemetry/proto/logs/v1/logs.upb.h"
 #include "opentelemetry/proto/metrics/v1/metrics.upb.h"
 #include "opentelemetry/proto/resource/v1/resource.upb.h"
 #include "opentelemetry/proto/trace/v1/trace.upb.h"
@@ -26,7 +29,9 @@
 
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/encoded_payload.hpp"
+#include "microtel/internal/log_batch.hpp"
 #include "microtel/internal/metric_batch.hpp"
+#include "microtel/log_record.hpp"
 #include "microtel/resource.hpp"
 
 #include <gtest/gtest.h>
@@ -243,4 +248,81 @@ TEST(TraceRequestConcatTest, MetricsRequestsConcatenateToTheirResourceMetricsInO
     const auto merged = mtw::ConcatenateMetricsRequests(parts);
 
     EXPECT_EQ(DecodeMetricNames(merged), (std::vector<std::string>{"delta.3", "delta.4", "c"}));
+}
+
+namespace
+{
+
+mti::EncodedPayload EncodeLogsFor(const std::string& device, const std::vector<std::string>& bodies)
+{
+    std::vector<mt::LogRecord> records(bodies.size());
+    for (std::size_t i = 0; i < bodies.size(); ++i)
+    {
+        records[i].body = bodies[i];
+    }
+    const mti::LogBatchHandle batch{std::move(records),
+                                    std::make_shared<const mt::Resource>(std::vector<mt::KeyValue>{
+                                        {.key = "device.id", .value = device}}),
+                                    mti::InstrumentationScope{.name = "scope", .version = "1"}};
+    mtw::OtlpEncoder encoder;
+    return encoder.Encode(batch);
+}
+
+/// A ResourceLogs: its first Resource attribute's value and its first scope's
+/// record bodies, in order.
+using DecodedLogs = std::pair<std::string, std::vector<std::string>>;
+
+DecodedLogs DecodeResourceLogs(const opentelemetry_proto_logs_v1_ResourceLogs* rl)
+{
+    std::size_t n = 0;
+    const auto* const* attrs = opentelemetry_proto_resource_v1_Resource_attributes(
+        opentelemetry_proto_logs_v1_ResourceLogs_resource(rl), &n);
+    DecodedLogs out{View(opentelemetry_proto_common_v1_AnyValue_string_value(
+                        opentelemetry_proto_common_v1_KeyValue_value(attrs[0]))),
+                    {}};
+    const auto* const* scopes = opentelemetry_proto_logs_v1_ResourceLogs_scope_logs(rl, &n);
+    const auto* const* records = opentelemetry_proto_logs_v1_ScopeLogs_log_records(scopes[0], &n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        out.second.push_back(View(opentelemetry_proto_common_v1_AnyValue_string_value(
+            opentelemetry_proto_logs_v1_LogRecord_body(records[i]))));
+    }
+    return out;
+}
+
+std::vector<DecodedLogs> DecodeLogs(const mti::EncodedPayload& payload)
+{
+    upb_Arena* const arena = upb_Arena_New();
+    std::vector<DecodedLogs> out;
+    const auto bytes = payload.Bytes();
+    const auto* const req = opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_parse(
+        reinterpret_cast<const char*>(bytes.data()), bytes.size(), arena);
+    EXPECT_NE(req, nullptr);
+    std::size_t n = 0;
+    const auto* const* rls =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_resource_logs(req, &n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        out.push_back(DecodeResourceLogs(rls[i]));
+    }
+    upb_Arena_Free(arena);
+    return out;
+}
+
+}  // namespace
+
+TEST(TraceRequestConcatTest, LogsRequestsConcatenateToTheirResourceLogsInOrder)
+{
+    std::vector<mti::EncodedPayload> parts;
+    parts.push_back(EncodeLogsFor("leaf-a", {"1", "2"}));
+    parts.push_back(EncodeLogsFor("leaf-b", {"3"}));
+    parts.push_back(EncodeLogsFor("leaf-a", {"4"}));
+
+    const auto merged = mtw::ConcatenateLogsRequests(parts);
+
+    using Logs = std::vector<DecodedLogs>;
+    EXPECT_EQ(DecodeLogs(merged),
+              (Logs{{"leaf-a", {"1", "2"}}, {"leaf-b", {"3"}}, {"leaf-a", {"4"}}}));
 }

@@ -20,4 +20,11 @@ template <std::unsigned_integral T>
     return a > std::numeric_limits<T>::max() - b ? std::numeric_limits<T>::max() : a + b;
 }
 
+/// @brief @p a × @p b, or the type's maximum when the product would wrap.
+template <std::unsigned_integral T>
+[[nodiscard]] constexpr T SaturatingMultiply(T a, T b) noexcept
+{
+    return a != 0 && b > std::numeric_limits<T>::max() / a ? std::numeric_limits<T>::max() : a * b;
+}
+
 }  // namespace microtel::common

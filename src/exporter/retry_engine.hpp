@@ -31,7 +31,7 @@ using RetryAttempt = std::function<internal::WireResult()>;
 /// @brief The retry loop and final-outcome accounting shared by the trace,
 ///        metric and log exporters.
 ///
-/// Each exporter makes attempt 0 itself (a `SendAll` fan-out) and hands the
+/// Each exporter makes attempt 0 itself (`SendAll` or `Send`) and hands the
 /// result to `Settle`, which retries a retryable failure per
 /// `RetryPolicyConfig` and records exactly one outcome for the batch
 /// (`docs/error-model.md` §3, `docs/sequences/retry-after-failure.md`).

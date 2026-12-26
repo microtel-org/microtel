@@ -414,7 +414,7 @@ TEST(ExportTransportCodecTest, OversizedRequest_IsSentWholeWithOneRateLimitedWar
     EXPECT_EQ(capture.Warns().size(), 2U) << "the next interval warns again";
 }
 
-// Metric requests are joined under the same cap (ICP 0054): the Warn names
+// Metric and log requests are joined under the same cap (ICP 0054, ICP 0056): the Warn names
 // the signal it is about, so an operator can tell which exporter it was.
 TEST(ExportTransportCodecTest, OversizedRequest_TheWarnNamesItsSignal)
 {
@@ -425,11 +425,17 @@ TEST(ExportTransportCodecTest, OversizedRequest_TheWarnNamesItsSignal)
 
     (void)metrics.Send(PayloadOf(17), kPerExport);
     (void)traces.Send(PayloadOf(17), kPerExport);
+    mtw::ExportTransportCodec logs{rig.channel.get(), mt::ExportSignal::Logs, 16, &rig.clock};
+    (void)logs.Send(PayloadOf(17), kPerExport);
 
-    ASSERT_EQ(capture.Warns().size(), 2U) << "one rate limit per codec";
+    ASSERT_EQ(capture.Warns().size(), 3U) << "one rate limit per codec";
     EXPECT_NE(capture.Warns()[0].find("metrics request"), std::string::npos) << capture.Warns()[0];
     EXPECT_EQ(capture.Warns()[0].find("trace"), std::string::npos) << capture.Warns()[0];
     EXPECT_NE(capture.Warns()[1].find("trace request"), std::string::npos) << capture.Warns()[1];
+    EXPECT_NE(capture.Warns()[2].find("logs request"), std::string::npos) << capture.Warns()[2];
+    EXPECT_EQ(capture.Warns()[0].find("max_export_batch_size"), std::string::npos)
+        << "the batch options do not cut metric batches";
+    EXPECT_NE(capture.Warns()[2].find("max_export_batch_size"), std::string::npos);
 }
 
 TEST(ExportTransportCodecTest, NoCap_NeverWarns)

@@ -708,6 +708,32 @@ struct ExporterPack
     return ex_cfg;
 }
 
+/// @brief The log exporter's configuration for either transport.
+///
+/// Sized from the log processor's batch options as the trace exporter is from
+/// the span processor's: a request carries at most one full batch's worth of
+/// records, and the queue holds a fixed number of them however many Resources
+/// a drain is split over (ICP 0056). Fixed at build time, like the trace
+/// exporter's. Leaf logs need no room of their own: they come through the
+/// same processor queue.
+///
+/// @param on_shutdown_timeout `OtlpLogExporterConfig`'s hook; empty for none.
+[[nodiscard]] exporter::OtlpLogExporterConfig LogExporterConfig(
+    const config::Config& cfg, std::function<void()> on_shutdown_timeout)
+{
+    const std::size_t queued_records =
+        exporter::QueuedRecordBudget(cfg.batch.max_export_batch_size);
+    return exporter::OtlpLogExporterConfig{
+        .max_queue_size = queued_records,
+        .max_queued_records = queued_records,
+        .max_records_per_request = cfg.batch.max_export_batch_size,
+        .max_request_bytes = 0,
+        .export_deadline = cfg.timeouts.per_export,
+        .retry_policy = SharedRetryPolicy(cfg),
+        .on_shutdown_timeout = std::move(on_shutdown_timeout),
+    };
+}
+
 [[nodiscard]] ExporterPack BuildExporters(wire::OtlpEncoder* encoder,
                                           internal::ITransport* transport,
                                           internal::IAuthProvider* auth,
@@ -741,12 +767,7 @@ struct ExporterPack
     auto metric_exp = std::make_unique<exporter::OtlpMetricExporter>(
         encoder, metric_codec.get(), MetricExporterConfig(cfg, {}), diag);
     auto log_exp = std::make_unique<exporter::OtlpLogExporter>(
-        encoder,
-        log_codec.get(),
-        exporter::OtlpLogExporterConfig{.export_deadline = cfg.timeouts.per_export,
-                                        .retry_policy = SharedRetryPolicy(cfg),
-                                        .on_shutdown_timeout = {}},
-        diag);
+        encoder, log_codec.get(), LogExporterConfig(cfg, {}), diag);
 
     trace_exp->RegisterTransportWorker(*close);
     metric_exp->RegisterTransportWorker(*close);
@@ -802,14 +823,13 @@ struct ExporterPack
     }
     if (opts.logs)
     {
-        pack.log_codec = std::make_unique<wire::ExportTransportCodec>(channel, ExportSignal::Logs);
+        // Log requests are joined under the same cap too (ICP 0056).
+        pack.log_codec = std::make_unique<wire::ExportTransportCodec>(
+            channel, ExportSignal::Logs, opts.max_request_bytes);
+        exporter::OtlpLogExporterConfig log_cfg = LogExporterConfig(cfg, cancel);
+        log_cfg.max_request_bytes = opts.max_request_bytes;
         pack.log_exporter = std::make_unique<exporter::OtlpLogExporter>(
-            encoder,
-            pack.log_codec.get(),
-            exporter::OtlpLogExporterConfig{.export_deadline = cfg.timeouts.per_export,
-                                            .retry_policy = SharedRetryPolicy(cfg),
-                                            .on_shutdown_timeout = cancel},
-            diag);
+            encoder, pack.log_codec.get(), log_cfg, diag);
     }
     return pack;
 }
