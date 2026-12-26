@@ -94,21 +94,9 @@ public:
     /// The path of every export received, sorted.
     [[nodiscard]] std::vector<std::string> Paths() const
     {
-        std::vector<std::string> paths;
-        if (m_wire == Wire::Http1Fallback)
-        {
-            for (const auto& request : m_http1.Requests())
-            {
-                if (request.method == "POST")
-                {
-                    paths.push_back(request.target);
-                }
-            }
-        }
-        else
-        {
-            paths = m_h2.WaitForPaths(0, std::chrono::milliseconds{0});
-        }
+        auto paths = m_wire == Wire::Http1Fallback
+                         ? Http1Paths()
+                         : m_h2.WaitForPaths(0, std::chrono::milliseconds{0});
         std::ranges::sort(paths);
         return paths;
     }
@@ -125,6 +113,20 @@ public:
     }
 
 private:
+    /// Without the HTTP/2 preface that the fallback starts with.
+    [[nodiscard]] std::vector<std::string> Http1Paths() const
+    {
+        std::vector<std::string> paths;
+        for (const auto& request : m_http1.Requests())
+        {
+            if (request.method == "POST")
+            {
+                paths.push_back(request.target);
+            }
+        }
+        return paths;
+    }
+
     Wire m_wire;
     PathRecordingServer m_h2;
     FakeHttp1Peer m_http1;

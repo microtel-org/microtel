@@ -240,41 +240,53 @@ TEST(ConnectGateTest, AttemptThatThrows_ReleasesWaitersAndTheGate)
     EXPECT_EQ(Message(gate.Run(Options(), [] { return Result{}; })), "connected");
 }
 
+namespace
+{
+
+struct HammerCounts
+{
+    std::atomic<int> running{0};
+    std::atomic<int> overlaps{0};
+    std::atomic<int> unexpected{0};
+};
+
+/// One thread's share of the hammer: failing connects, back to back.
+void HammerGate(mtt::ConnectGate& gate, HammerCounts& counts)
+{
+    constexpr int kRounds = 500;
+    const auto attempt = [&counts]
+    {
+        counts.overlaps.fetch_add(counts.running.fetch_add(1));
+        std::this_thread::yield();
+        counts.running.fetch_sub(1);
+        return Refused();
+    };
+    for (int i = 0; i < kRounds; ++i)
+    {
+        const Result r = gate.Run(Options(), attempt);
+        counts.unexpected.fetch_add(Message(r) == "connection refused" ? 0 : 1);
+    }
+}
+
+}  // namespace
+
 // Callers arriving at every point of an attempt, over and over: no lost
 // wakeup, never two attempts at once. Mostly for TSAN.
 TEST(ConnectGateTest, Hammer_NeverRunsTwoAttemptsAtOnce)
 {
     constexpr int kThreads = 4;
-    constexpr int kRounds = 500;
     mtt::ConnectGate gate;
-    std::atomic<int> running{0};
-    std::atomic<int> overlaps{0};
-    std::atomic<int> unexpected{0};
+    HammerCounts counts;
     std::vector<std::thread> callers;
     callers.reserve(kThreads);
     for (int t = 0; t < kThreads; ++t)
     {
-        callers.emplace_back(
-            [&]
-            {
-                for (int i = 0; i < kRounds; ++i)
-                {
-                    const Result r = gate.Run(Options(),
-                                              [&]
-                                              {
-                                                  overlaps.fetch_add(running.fetch_add(1));
-                                                  std::this_thread::yield();
-                                                  running.fetch_sub(1);
-                                                  return Refused();
-                                              });
-                    unexpected.fetch_add(Message(r) == "connection refused" ? 0 : 1);
-                }
-            });
+        callers.emplace_back([&] { HammerGate(gate, counts); });
     }
     for (auto& caller : callers)
     {
         caller.join();
     }
-    EXPECT_EQ(overlaps.load(), 0);
-    EXPECT_EQ(unexpected.load(), 0);
+    EXPECT_EQ(counts.overlaps.load(), 0);
+    EXPECT_EQ(counts.unexpected.load(), 0);
 }

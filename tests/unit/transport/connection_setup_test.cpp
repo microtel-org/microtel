@@ -13,6 +13,7 @@
 #include "transport/connection_setup.hpp"
 
 #include "microtel/internal/transport.hpp"
+#include "microtel/provider.hpp"
 
 #include <gtest/gtest.h>
 #include <openssl/bio.h>
@@ -209,6 +210,19 @@ TEST(ParseEndpointTest, MissingHostOrPort_IsMalformed)
 // ---------------------------------------------------------------------------
 // TcpConnect
 // ---------------------------------------------------------------------------
+
+TEST(UnclaimedConnectResultTest, ConnectedIsSuccess_OtherStatesSayWhyNot)
+{
+    EXPECT_TRUE(mtt::UnclaimedConnectResult(mt::ConnectionState::Connected).has_value());
+
+    const auto closed = mtt::UnclaimedConnectResult(mt::ConnectionState::Closed);
+    ASSERT_FALSE(closed.has_value());
+    EXPECT_EQ(closed.error().message, "transport is closed");
+
+    const auto connecting = mtt::UnclaimedConnectResult(mt::ConnectionState::Connecting);
+    ASSERT_FALSE(connecting.has_value());
+    EXPECT_EQ(connecting.error().message, "already connecting");
+}
 
 TEST(TcpConnectTest, ListeningPeer_Connects)
 {
