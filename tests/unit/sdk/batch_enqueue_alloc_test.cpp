@@ -180,8 +180,10 @@ double AllocationsPerSpanEnd(const mti::InstrumentationScope& scope)
 }
 
 /// Allocations per `OnEmit` on a log processor, for records of scope
-/// @p scope, in a steady state.
-double AllocationsPerLogEmit(const mti::InstrumentationScope& scope)
+/// @p scope, in a steady state: an SDK record's, or a leaf record's if
+/// @p resource is set.
+double AllocationsPerLogEmit(const mti::InstrumentationScope& scope,
+                             const std::shared_ptr<const mt::Resource>& resource = nullptr)
 {
     mtfk::FakeLogExporter exp;
     mt::sdk::BatchLogRecordProcessor blp{
@@ -195,7 +197,14 @@ double AllocationsPerLogEmit(const mti::InstrumentationScope& scope)
         const std::size_t before = AllocationCount();
         for (auto& record : records)
         {
-            blp.OnEmit(std::move(record), scope);
+            if (resource != nullptr)
+            {
+                blp.OnEmit(std::move(record), scope, resource);
+            }
+            else
+            {
+                blp.OnEmit(std::move(record), scope);
+            }
         }
         allocations = AllocationCount() - before;
 
@@ -239,4 +248,13 @@ TEST(BatchEnqueueAllocTest, LogEmit_LongScope_AllocatesOnlyTheScopeCopy)
     const double per_emit = AllocationsPerLogEmit({.name = kLongScopeName, .version = "1.2.3"});
     RecordProperty("allocations_per_emit", std::to_string(per_emit));
     EXPECT_LE(per_emit, 1.0) << "allocations per OnEmit: " << per_emit;
+}
+
+// A leaf record shares its Resource: one more reference, no allocation.
+TEST(BatchEnqueueAllocTest, LogEmit_LeafResource_AllocatesNothing)
+{
+    const double per_emit = AllocationsPerLogEmit({.name = "bench", .version = ""},
+                                                  std::make_shared<const mt::Resource>());
+    RecordProperty("allocations_per_emit", std::to_string(per_emit));
+    EXPECT_EQ(per_emit, 0.0) << "allocations per OnEmit: " << per_emit;
 }

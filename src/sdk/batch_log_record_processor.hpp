@@ -23,11 +23,15 @@ namespace microtel::sdk
 {
 
 /// @brief A queued log record paired with the scope of the logger that
-///        emitted it.
+///        emitted it and, for a leaf's record, the leaf's Resource.
 struct QueuedLog
 {
     LogRecord record;
     internal::InstrumentationScope scope;
+    /// Null for the SDK's own records, which are exported under the
+    /// processor's Resource: moving a null `shared_ptr` through the queue
+    /// touches no reference count, so `Logger::Emit` pays none.
+    std::shared_ptr<const Resource> resource{};
 };
 
 /// @brief Asynchronous batching log record processor.
@@ -36,8 +40,9 @@ struct QueuedLog
 /// thread in batches of up to `max_export_batch_size`. Draining is triggered by
 /// the `schedule_delay` timer, the queue reaching `max_export_batch_size`, or an
 /// explicit `ForceFlush` / `Shutdown`. On drain, queued records are grouped by
-/// `(Resource, InstrumentationScope)` into one `LogBatchHandle` per scope
-/// (design §2), each handed to the exporter.
+/// `(Resource, InstrumentationScope)` into one `LogBatchHandle` per group
+/// (`docs/logs-design.md` §2), each handed to the exporter. A Resource is
+/// compared by pointer, since the leaf receiver shares one object per leaf.
 ///
 /// The logs analogue of `BatchSpanProcessor`, sharing its worker lifecycle
 /// (`BatchProcessorBase`) and reusing `BatchOptions` (queue / batch / delay /
@@ -59,7 +64,8 @@ class BatchLogRecordProcessor final
 public:
     /// @param exporter non-owning; must stay alive until `Shutdown` and
     ///        `JoinWorker` have returned.
-    /// @param resource shared with every batch this processor emits.
+    /// @param resource shared with every batch of records that carry no
+    ///        Resource of their own. Not null.
     /// @param opts queue capacity, batch size, schedule delay, drop policy.
     /// @param diag non-owning diagnostics sink, or `nullptr` to disable drop
     ///        accounting. Borrowed for the processor's lifetime.
@@ -76,6 +82,21 @@ public:
     BatchLogRecordProcessor& operator=(BatchLogRecordProcessor&&) = delete;
 
     void OnEmit(LogRecord&& record, const internal::InstrumentationScope& scope) noexcept override;
+    void OnEmit(LogRecord&& record,
+                const internal::InstrumentationScope& scope,
+                std::shared_ptr<const Resource> resource) noexcept override;
+
+    /// @brief `OnEmit`, saying whether the record was queued, as
+    ///        `BatchSpanProcessor::Enqueue` does for spans.
+    ///
+    /// @param resource the record's own, or `nullptr` for the processor's.
+    /// @return true if @p record was queued, even if `DropOldest` evicted
+    ///         others for it; false if it was dropped, and counted, because
+    ///         the queue was full under `DropNewest` or the processor has
+    ///         been shut down.
+    [[nodiscard]] bool Enqueue(LogRecord&& record,
+                               const internal::InstrumentationScope& scope,
+                               std::shared_ptr<const Resource> resource) noexcept;
 
     // ForceFlush, Shutdown, SetOptions and JoinWorker come from
     // BatchProcessorBase.
@@ -86,8 +107,8 @@ private:
     ///        to make room. Counts the drop either way. Called with `m_mu`
     ///        held.
     [[nodiscard]] bool AdmitLocked() noexcept;
-    /// @brief Group a drained batch by scope and hand each group to the
-    ///        exporter. Worker thread, no lock held (`BatchProcessorBase`).
+    /// @brief Group a drained batch by Resource and scope and hand each group
+    ///        to the exporter. Worker thread, no lock held (`BatchProcessorBase`).
     void ExportBatch(std::vector<QueuedLog> batch) noexcept;
     /// @brief A log record charges nothing: this processor has no byte budget.
     [[nodiscard]] static constexpr std::size_t BytesOf(const QueuedLog& /*item*/) noexcept

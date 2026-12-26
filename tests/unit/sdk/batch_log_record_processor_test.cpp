@@ -3,11 +3,14 @@
 //
 // Unit tests for BatchLogRecordProcessor — M14 L4.2 (docs/logs-design.md §2).
 // Queue + worker + batch, ForceFlush / Shutdown, drop policy, per-scope
-// grouping into LogBatchHandles, and concurrent OnEmit (TSAN target).
+// grouping into LogBatchHandles, and concurrent OnEmit (TSAN target). A leaf
+// record's own Resource: docs/leaf-metrics-logs-design.md §4.1.
 
 #include "sdk/batch_log_record_processor.hpp"
 
+#include "microtel/attribute.hpp"
 #include "microtel/internal/batch.hpp"
+#include "microtel/internal/log_record_processor.hpp"
 #include "microtel/log_record.hpp"
 #include "microtel/provider.hpp"
 #include "microtel/resource.hpp"
@@ -18,9 +21,12 @@
 #include "fakes/fake_counting_exporter.hpp"
 #include "fakes/fake_diagnostics_sink.hpp"
 #include "fakes/fake_log_exporter.hpp"
+#include "fakes/fake_log_record_processor.hpp"
+#include "sdk/diagnostics_counters.hpp"
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +35,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace mt = microtel;
@@ -504,6 +511,288 @@ TEST(BatchLogRecordProcessorTest, SetOptionsBatchBelowTheQueueDrainsWithoutAFlus
     ASSERT_TRUE(exp.batches.WaitFor(1, kWakeTimeout)) << "SetOptions did not wake the worker";
     EXPECT_EQ(exp.batches.Sizes(), (std::vector<std::size_t>{2}));
     (void)blp->Shutdown(kShort);
+}
+
+// ---------------------------------------------------------------------------
+// A record's own Resource — leaf logs (ICP 0050 Decision 6)
+// ---------------------------------------------------------------------------
+
+using ResourcePtr = std::shared_ptr<const mt::Resource>;
+
+ResourcePtr MakeResource(const std::string& id)
+{
+    return std::make_shared<const mt::Resource>(
+        std::vector<mt::KeyValue>{{.key = "device.id", .value = id}});
+}
+
+mt::LogRecord MakeLog(std::string body)
+{
+    mt::LogRecord record;
+    record.body = std::move(body);
+    return record;
+}
+
+std::vector<std::string> Bodies(const mti::LogBatchHandle& handle)
+{
+    std::vector<std::string> bodies;
+    for (const auto& record : handle.Records())
+    {
+        bodies.push_back(std::get<std::string>(record.body));
+    }
+    return bodies;
+}
+
+mti::InstrumentationScope Scope(std::string name, std::string version = "")
+{
+    return {.name = std::move(name), .version = std::move(version)};
+}
+
+// The interface's default ignores the Resource, and passes on the rest.
+TEST(LogRecordProcessorInterfaceTest, OnEmitWithResourceForwardsToTheTwoArgumentForm)
+{
+    mtfk::FakeLogRecordProcessor fake;
+    mti::ILogRecordProcessor& processor = fake;
+    const ResourcePtr leaf = MakeResource("leaf");
+
+    processor.OnEmit(MakeLog("body"), Scope("s", "1"), leaf);
+
+    ASSERT_EQ(fake.emitted.size(), std::size_t{1});
+    EXPECT_EQ(std::get<std::string>(fake.emitted[0].record.body), "body");
+    EXPECT_EQ(fake.emitted[0].scope.name, "s");
+    EXPECT_EQ(fake.emitted[0].scope.version, "1");
+    EXPECT_EQ(leaf.use_count(), 1);
+}
+
+TEST(BatchLogRecordProcessorTest, DrainGroupsByResourceAndScopeNullMeansTheProcessorsResource)
+{
+    mtfk::FakeLogExporter exp;
+    const ResourcePtr own = MakeResource("gateway");
+    const ResourcePtr leaf_a = MakeResource("a");
+    const ResourcePtr leaf_b = MakeResource("b");
+    mts::BatchLogRecordProcessor blp{&exp, own, ManualDrainOpts()};
+    mti::ILogRecordProcessor& processor = blp;
+
+    processor.OnEmit(MakeLog("sdk"), Scope("s"));
+    processor.OnEmit(MakeLog("a1"), Scope("s"), leaf_a);
+    processor.OnEmit(MakeLog("b1"), Scope("s"), leaf_b);
+    processor.OnEmit(MakeLog("a2"), Scope("s"), leaf_a);
+    processor.OnEmit(MakeLog("null"), Scope("s"), nullptr);
+    processor.OnEmit(MakeLog("own"), Scope("s"), own);
+    ASSERT_EQ(blp.ForceFlush(kTimeout), mt::Status::Completed);
+
+    ASSERT_EQ(exp.exported.size(), std::size_t{3});
+    EXPECT_EQ(&exp.exported[0].ResourceRef(), own.get());
+    EXPECT_EQ(Bodies(exp.exported[0]), (std::vector<std::string>{"sdk", "null", "own"}));
+    EXPECT_EQ(&exp.exported[1].ResourceRef(), leaf_a.get());
+    EXPECT_EQ(Bodies(exp.exported[1]), (std::vector<std::string>{"a1", "a2"}));
+    EXPECT_EQ(&exp.exported[2].ResourceRef(), leaf_b.get());
+    EXPECT_EQ(Bodies(exp.exported[2]), (std::vector<std::string>{"b1"}));
+    (void)blp.Shutdown(kShort);
+}
+
+// Pointer identity, not value: the leaf table shares one object per leaf, and
+// two objects that happen to be equal are only two groups, never a wrong one.
+TEST(BatchLogRecordProcessorTest, DrainKeepsDistinctResourcesScopesAndVersionsApart)
+{
+    mtfk::FakeLogExporter exp;
+    auto blp = MakeBlp(exp, ManualDrainOpts());
+    const ResourcePtr leaf = MakeResource("same");
+    const ResourcePtr equal = MakeResource("same");
+
+    blp->OnEmit(MakeLog("leaf"), Scope("s", "1"), leaf);
+    blp->OnEmit(MakeLog("equal"), Scope("s", "1"), equal);
+    blp->OnEmit(MakeLog("version"), Scope("s", "2"), leaf);
+    blp->OnEmit(MakeLog("name"), Scope("t", "1"), leaf);
+    ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+
+    ASSERT_EQ(exp.exported.size(), std::size_t{4});
+    EXPECT_EQ(&exp.exported[0].ResourceRef(), leaf.get());
+    EXPECT_EQ(&exp.exported[1].ResourceRef(), equal.get());
+    EXPECT_EQ(&exp.exported[2].ResourceRef(), leaf.get());
+    EXPECT_EQ(exp.exported[2].Scope().version, "2");
+    EXPECT_EQ(&exp.exported[3].ResourceRef(), leaf.get());
+    EXPECT_EQ(exp.exported[3].Scope().name, "t");
+    (void)blp->Shutdown(kShort);
+}
+
+// More groups than the index scans, so it switches to its hash map, over two
+// drains, which share the worker's index.
+TEST(BatchLogRecordProcessorTest, ConsecutiveDrainsOfManyGroupsKeepFirstSeenOrderAndEveryRecord)
+{
+    constexpr std::size_t kLeaves = 20;
+    mtfk::FakeLogExporter exp;
+    auto blp = MakeBlp(exp, ManualDrainOpts());
+    std::vector<ResourcePtr> leaves;
+    leaves.reserve(kLeaves);
+    for (std::size_t i = 0; i < kLeaves; ++i)
+    {
+        leaves.push_back(MakeResource(std::to_string(i)));
+    }
+
+    for (const std::string drain : {"x", "y"})
+    {
+        exp.exported.clear();
+        for (const std::string round : {"0", "1"})
+        {
+            for (std::size_t i = 0; i < kLeaves; ++i)
+            {
+                blp->OnEmit(
+                    MakeLog(drain + std::to_string(i) + "s" + round), Scope("s"), leaves[i]);
+                blp->OnEmit(
+                    MakeLog(drain + std::to_string(i) + "t" + round), Scope("t"), leaves[i]);
+            }
+        }
+        ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+
+        ASSERT_EQ(exp.exported.size(), 2 * kLeaves) << drain;
+        for (std::size_t g = 0; g < 2 * kLeaves; ++g)
+        {
+            const std::string scope = g % 2 == 0 ? "s" : "t";
+            const std::string prefix = drain + std::to_string(g / 2) + scope;
+            EXPECT_EQ(&exp.exported[g].ResourceRef(), leaves[g / 2].get()) << g;
+            EXPECT_EQ(exp.exported[g].Scope().name, scope) << g;
+            EXPECT_EQ(Bodies(exp.exported[g]),
+                      (std::vector<std::string>{prefix + "0", prefix + "1"}));
+        }
+    }
+    (void)blp->Shutdown(kShort);
+}
+
+// A slot a leaf record used holds nothing of it once drained.
+TEST(BatchLogRecordProcessorTest, SdkRecordInASlotALeafRecordUsedExportsUnderTheProcessorsResource)
+{
+    mtfk::FakeLogExporter exp;
+    const ResourcePtr own = MakeResource("gateway");
+    const ResourcePtr leaf = MakeResource("leaf");
+    mts::BatchLogRecordProcessor blp{&exp, own, ManualDrainOpts()};
+    constexpr int kRing = 16;  // the ring's first capacity, so each slot is reused
+
+    for (int i = 0; i < kRing; ++i)
+    {
+        blp.OnEmit(mt::LogRecord{}, Scope("s"), leaf);
+    }
+    ASSERT_EQ(blp.ForceFlush(kTimeout), mt::Status::Completed);
+    exp.exported.clear();
+    EXPECT_EQ(leaf.use_count(), 1);
+
+    EmitN(blp, kRing);
+    ASSERT_EQ(blp.ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{1});
+    EXPECT_EQ(&exp.exported[0].ResourceRef(), own.get());
+    (void)blp.Shutdown(kShort);
+}
+
+// The SDK's records hold no reference to the Provider's Resource while they
+// are queued; a leaf's record holds one, and a group's records share one once
+// they are grouped.
+TEST(BatchLogRecordProcessorTest, OnlyLeafRecordsAndGroupsHoldAResourceReference)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 6;
+    mtfk::FakeLogExporter exp;
+    const ResourcePtr own = MakeResource("gateway");
+    const ResourcePtr leaf = MakeResource("leaf");
+    mts::BatchLogRecordProcessor blp{&exp, own, opts};
+    const auto own_before = own.use_count();
+
+    EmitN(blp, 2);
+    blp.OnEmit(mt::LogRecord{}, Scope("logger"), nullptr);
+    EXPECT_EQ(own.use_count(), own_before);
+    for (int i = 0; i < 3; ++i)
+    {
+        blp.OnEmit(mt::LogRecord{}, Scope("logger"), leaf);
+    }
+    EXPECT_EQ(leaf.use_count(), 1 + 3);
+    EmitN(blp, 2);  // refused: the queue is full
+    EXPECT_EQ(own.use_count(), own_before);
+
+    ASSERT_EQ(blp.ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{2});
+    EXPECT_EQ(own.use_count(), own_before + 1);
+    EXPECT_EQ(leaf.use_count(), 1 + 1);
+    (void)blp.Shutdown(kShort);
+}
+
+// The leaf table may evict a leaf whose records are still queued.
+TEST(BatchLogRecordProcessorTest, AQueuedRecordKeepsItsResourceAliveUntilItIsExported)
+{
+    mtfk::FakeLogExporter exp;
+    auto blp = MakeBlp(exp, ManualDrainOpts());
+    ResourcePtr leaf = MakeResource("leaf");
+    const std::weak_ptr<const mt::Resource> watch = leaf;
+
+    ASSERT_TRUE(blp->Enqueue(mt::LogRecord{}, Scope("s"), std::move(leaf)));
+    leaf.reset();
+    EXPECT_FALSE(watch.expired());
+    ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{1});
+    EXPECT_EQ(&exp.exported[0].ResourceRef(), watch.lock().get());
+
+    exp.exported.clear();
+    EXPECT_TRUE(watch.expired());
+    (void)blp->Shutdown(kShort);
+}
+
+// Enqueue says whether the incoming record was queued, and a record that was
+// not has let its Resource go by the time it returns.
+TEST(BatchLogRecordProcessorTest, EnqueueUnderDropNewestRefusesTheIncomingRecord)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 1;
+    mtfk::FakeLogExporter exp;
+    mtfk::FakeDiagnosticsSink sink;
+    auto blp = MakeBlp(exp, opts, &sink);
+    const ResourcePtr queued = MakeResource("queued");
+    const ResourcePtr refused = MakeResource("refused");
+
+    EXPECT_TRUE(blp->Enqueue(MakeLog("queued"), Scope("s"), queued));
+    EXPECT_FALSE(blp->Enqueue(MakeLog("refused"), Scope("s"), refused));
+
+    EXPECT_EQ(queued.use_count(), 2);
+    EXPECT_EQ(refused.use_count(), 1);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 1U);
+    ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{1});
+    EXPECT_EQ(Bodies(exp.exported[0]), (std::vector<std::string>{"queued"}));
+    (void)blp->Shutdown(kShort);
+}
+
+TEST(BatchLogRecordProcessorTest, EnqueueUnderDropOldestTakesTheIncomingRecord)
+{
+    mt::BatchOptions opts = ManualDrainOpts();
+    opts.max_queue_size = 1;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    mtfk::FakeLogExporter exp;
+    mtfk::FakeDiagnosticsSink sink;
+    auto blp = MakeBlp(exp, opts, &sink);
+    const ResourcePtr evicted = MakeResource("evicted");
+    const ResourcePtr queued = MakeResource("queued");
+
+    EXPECT_TRUE(blp->Enqueue(MakeLog("evicted"), Scope("s"), evicted));
+    EXPECT_TRUE(blp->Enqueue(MakeLog("queued"), Scope("s"), queued));
+
+    EXPECT_EQ(evicted.use_count(), 1);
+    EXPECT_EQ(queued.use_count(), 2);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 1U);
+    ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
+    ASSERT_EQ(exp.exported.size(), std::size_t{1});
+    EXPECT_EQ(Bodies(exp.exported[0]), (std::vector<std::string>{"queued"}));
+    (void)blp->Shutdown(kShort);
+}
+
+TEST(BatchLogRecordProcessorTest, EnqueueAfterShutdownRefusesAndReleasesTheResource)
+{
+    mtfk::FakeLogExporter exp;
+    mtfk::FakeDiagnosticsSink sink;
+    auto blp = MakeBlp(exp, ManualDrainOpts(), &sink);
+    ASSERT_EQ(blp->Shutdown(kTimeout), mt::Status::Completed);
+    const ResourcePtr leaf = MakeResource("leaf");
+
+    EXPECT_FALSE(blp->Enqueue(mt::LogRecord{}, Scope("s"), leaf));
+
+    EXPECT_EQ(leaf.use_count(), 1);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::PostShutdown), 1U);
+    EXPECT_EQ(DropCount(sink, mt::DropReason::QueueFull), 0U);
 }
 
 }  // namespace
