@@ -14,13 +14,21 @@
 
 #include "microtel/attribute.hpp"
 #include "microtel/error.hpp"
+#include "microtel/internal/batch.hpp"
+#include "microtel/internal/log_batch.hpp"
+#include "microtel/internal/log_exporter.hpp"
 #include "microtel/internal/sampler.hpp"
+#include "microtel/log_record.hpp"
+#include "microtel/provider.hpp"
 #include "microtel/resource.hpp"
 #include "microtel/sampler.hpp"
+#include "microtel/sdk_builder.hpp"
+#include "microtel/status.hpp"
 #include "microtel/trace.hpp"
 
 #include "mocks/mock_exporter.hpp"
 #include "mocks/mock_span_processor.hpp"
+#include "sdk/batch_log_record_processor.hpp"
 #include "sdk/diagnostics_counters.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
 #include "sdk/leaf_metrics_queue.hpp"
@@ -35,6 +43,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <new>
@@ -49,6 +58,18 @@ namespace
 // A replaced global operator new has nowhere else to read its switch from.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<bool> g_fail_allocations{false};
+
+// Allocations left to succeed before exactly one fails; negative when off.
+// For a call that makes several, to fail each in turn.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::atomic<int> g_allocations_before_failure{-1};
+
+bool ShouldFailAllocation() noexcept
+{
+    return g_fail_allocations.load(std::memory_order_acquire) ||
+           (g_allocations_before_failure.load(std::memory_order_acquire) >= 0 &&
+            g_allocations_before_failure.fetch_sub(1, std::memory_order_acq_rel) == 0);
+}
 
 struct ScopedAllocFailure
 {
@@ -78,7 +99,7 @@ struct ScopedAllocFailure
 // NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
 void* operator new(std::size_t size)
 {
-    if (g_fail_allocations.load(std::memory_order_acquire))
+    if (ShouldFailAllocation())
     {
         throw std::bad_alloc{};
     }
@@ -94,7 +115,7 @@ void* operator new(std::size_t size)
 
 void* operator new(std::size_t size, const std::nothrow_t& /*tag*/) noexcept
 {
-    if (g_fail_allocations.load(std::memory_order_acquire))
+    if (ShouldFailAllocation())
     {
         return nullptr;
     }
@@ -356,6 +377,171 @@ TEST(NoexceptAllocFailureTest, CompositeSamplerRetuneSurvivesAllocationFailure)
 
     EXPECT_TRUE(applied);
     EXPECT_FALSE(handle.Get()->Description().empty());
+}
+
+// The log processor. Its worker and its enqueue both allocate in noexcept
+// frames (docs/error-model.md §5.1), and a record lost to it is counted once,
+// as `queue_full`: there was no room for it.
+
+// Counts what it is given and allocates nothing, so that a failure injected
+// into a drain is the processor's.
+class CountingLogExporter final : public mti::ILogExporter
+{
+public:
+    std::atomic<std::uint64_t> records{0};
+
+    mti::ExportResult Export(mti::LogBatchHandle&& batch) noexcept override
+    {
+        const mti::LogBatchHandle taken = std::move(batch);
+        records += taken.Records().size();
+        return mti::ExportResult::Success;
+    }
+    [[nodiscard]] mt::Status ForceFlush(std::chrono::milliseconds /*timeout*/) noexcept override
+    {
+        return mt::Status::Completed;
+    }
+    [[nodiscard]] mt::Status Shutdown(std::chrono::milliseconds /*timeout*/) noexcept override
+    {
+        return mt::Status::Completed;
+    }
+};
+
+constexpr auto kFlushTimeout = std::chrono::seconds(5);
+
+mt::BatchOptions IdleWorkerOptions(std::uint32_t max_queue_size)
+{
+    mt::BatchOptions opts;
+    opts.schedule_delay = std::chrono::hours(1);
+    opts.max_queue_size = max_queue_size;
+    opts.drop_policy = mt::DropPolicy::DropOldest;
+    return opts;
+}
+
+std::uint64_t QueueFullCount(const mts::DiagnosticsCounters& counters)
+{
+    return counters.Snapshot().drop_counters.at(
+        static_cast<std::size_t>(mt::DropReason::QueueFull));
+}
+
+// The ring cannot grow: its first push allocates it, and a later one doubles it.
+TEST(NoexceptAllocFailureTest, LogEnqueueCountsTheRecordTheQueueCannotGrowFor)
+{
+    constexpr std::uint64_t kFirstCapacity = 16;
+    mts::DiagnosticsCounters counters;
+    CountingLogExporter exporter;
+    const auto leaf = std::make_shared<const mt::Resource>();
+    mts::BatchLogRecordProcessor processor{
+        &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
+    const mti::InstrumentationScope scope{.name = "s", .version = "1"};
+
+    const auto enqueue_failing = [&]
+    {
+        const ScopedAllocFailure fail;
+        return processor.Enqueue(mt::LogRecord{}, scope, leaf);
+    };
+    EXPECT_FALSE(enqueue_failing());
+    EXPECT_EQ(leaf.use_count(), 1);
+    EXPECT_EQ(QueueFullCount(counters), 1U);
+
+    for (std::uint64_t i = 0; i < kFirstCapacity; ++i)
+    {
+        ASSERT_TRUE(processor.Enqueue(mt::LogRecord{}, scope, leaf));
+    }
+    EXPECT_FALSE(enqueue_failing());
+    EXPECT_EQ(leaf.use_count(), 1 + static_cast<long>(kFirstCapacity));
+    EXPECT_EQ(QueueFullCount(counters), 2U);
+
+    // The queue is as it was, and still grows once there is memory.
+    EXPECT_TRUE(processor.Enqueue(mt::LogRecord{}, scope, nullptr));
+    EXPECT_EQ(processor.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(exporter.records, kFirstCapacity + 1);
+    EXPECT_EQ(leaf.use_count(), 1);
+}
+
+// The scope copy comes before the lock, so a record lost to it evicts nothing
+// from a full DropOldest queue: one record lost, one counted.
+TEST(NoexceptAllocFailureTest, LogEnqueueThatCannotCopyItsScopeEvictsNothing)
+{
+    mts::DiagnosticsCounters counters;
+    CountingLogExporter exporter;
+    const auto queued = std::make_shared<const mt::Resource>();
+    const auto refused = std::make_shared<const mt::Resource>();
+    mts::BatchLogRecordProcessor processor{
+        &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(1), &counters};
+    const mti::InstrumentationScope scope{.name = LongValue(), .version = "1"};
+    ASSERT_TRUE(processor.Enqueue(mt::LogRecord{}, scope, queued));
+
+    bool taken = true;
+    {
+        const ScopedAllocFailure fail;
+        taken = processor.Enqueue(mt::LogRecord{}, scope, refused);
+        processor.OnEmit(mt::LogRecord{}, scope);
+    }
+
+    EXPECT_FALSE(taken);
+    EXPECT_EQ(refused.use_count(), 1);
+    EXPECT_EQ(queued.use_count(), 2);
+    EXPECT_EQ(QueueFullCount(counters), 2U);
+    EXPECT_EQ(processor.ForceFlush(kFlushTimeout), mt::Status::Completed);
+    EXPECT_EQ(exporter.records, 1U);
+}
+
+// Every allocation of a drain fails in turn. The drain's records are then
+// exported or counted, never both and never neither, their Resources let go,
+// and the worker goes on to the next drain.
+TEST(NoexceptAllocFailureTest, LogWorkerSurvivesAnyAllocationFailureOfADrain)
+{
+    // Past the group index's scan limit, so its hash map allocates too.
+    constexpr std::size_t kLeaves = 12;
+    constexpr std::uint64_t kRecords = 2 * kLeaves;
+    constexpr int kMaxAllocations = 1000;
+    const mti::InstrumentationScope scope{.name = "s", .version = "1"};
+    int failures = 0;
+    bool drained = false;
+    // The worker's first allocation is WaitAndCollect's batch, in the base it
+    // shares with the span processor, which is not guarded: start past it.
+    for (int skip = 1; !drained && skip < kMaxAllocations; ++skip)
+    {
+        mts::DiagnosticsCounters counters;
+        CountingLogExporter exporter;
+        std::vector<std::shared_ptr<const mt::Resource>> leaves(kLeaves);
+        for (auto& leaf : leaves)
+        {
+            leaf = std::make_shared<const mt::Resource>();
+        }
+        mts::BatchLogRecordProcessor processor{
+            &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
+        const auto enqueue_all = [&]
+        {
+            for (std::uint64_t i = 0; i < kRecords; ++i)
+            {
+                ASSERT_TRUE(processor.Enqueue(mt::LogRecord{}, scope, leaves[i % kLeaves]));
+            }
+        };
+        enqueue_all();
+
+        g_allocations_before_failure.store(skip, std::memory_order_release);
+        const mt::Status flushed = processor.ForceFlush(kFlushTimeout);
+        // Not reached, and so still armed, once `skip` is past the last one.
+        drained = g_allocations_before_failure.exchange(-1) >= 0;
+
+        ASSERT_EQ(flushed, mt::Status::Completed) << skip;
+        ASSERT_EQ(QueueFullCount(counters), drained ? 0U : kRecords) << skip;
+        ASSERT_EQ(exporter.records, drained ? kRecords : 0U) << skip;
+        for (const auto& leaf : leaves)
+        {
+            ASSERT_EQ(leaf.use_count(), 1) << skip;
+        }
+        failures += drained ? 0 : 1;
+
+        const std::uint64_t before = exporter.records;
+        enqueue_all();
+        ASSERT_EQ(processor.ForceFlush(kFlushTimeout), mt::Status::Completed) << skip;
+        ASSERT_EQ(exporter.records, before + kRecords) << skip;
+    }
+    EXPECT_TRUE(drained);
+    // One vector per group at the least, so the loop did fail what it meant to.
+    EXPECT_GT(failures, static_cast<int>(kLeaves));
 }
 
 }  // namespace

@@ -9,6 +9,8 @@
 #include "sdk/group_index.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -37,7 +39,10 @@ struct LogGroup
 /// which @p index borrows their strings from.
 ///
 /// @param own the Resource of a record that carries none.
-/// @param index empty; the caller clears it before @p batch goes.
+/// @param index empty; the caller clears it before @p batch goes, even if this
+///        throws.
+/// @throws std::bad_alloc or std::length_error; records already moved out of
+///         @p batch are then lost.
 [[nodiscard]] std::vector<LogGroup> GroupRecords(std::vector<QueuedLog>& batch,
                                                  const std::shared_ptr<const Resource>& own,
                                                  GroupIndex& index)
@@ -104,6 +109,26 @@ bool BatchLogRecordProcessor::Enqueue(LogRecord&& record,
                                       const internal::InstrumentationScope& scope,
                                       std::shared_ptr<const Resource> resource) noexcept
 {
+    // The scope's copy and the ring's growth allocate, and an exception out of
+    // this noexcept frame would terminate the host. Either throws before the
+    // record is queued; it and its Resource go in the unwind. Neither follows
+    // an eviction (the copy comes first, and an evicted record leaves room in
+    // the ring), so one record is lost and one is counted.
+    try
+    {
+        return TryEnqueue(std::move(record), scope, std::move(resource));
+    }
+    catch (const std::exception&)
+    {
+        RecordDropped(DropReason::QueueFull);
+        return false;
+    }
+}
+
+bool BatchLogRecordProcessor::TryEnqueue(LogRecord&& record,
+                                         const internal::InstrumentationScope& scope,
+                                         std::shared_ptr<const Resource> resource)
+{
     // Built before the lock: the copy of the scope's strings is this caller's,
     // and under `m_mu` every other caller would wait for it. A refused record
     // is then destroyed here, off the lock too.
@@ -152,11 +177,11 @@ bool BatchLogRecordProcessor::AdmitLocked(std::optional<QueuedLog>& evicted) noe
     return true;
 }
 
-void BatchLogRecordProcessor::RecordDropped(DropReason reason) noexcept
+void BatchLogRecordProcessor::RecordDropped(DropReason reason, std::uint64_t n) noexcept
 {
     if (m_diag != nullptr)
     {
-        m_diag->RecordDrop(reason);
+        m_diag->RecordDrop(reason, n);
     }
 }
 
@@ -164,8 +189,20 @@ void BatchLogRecordProcessor::ExportBatch(std::vector<QueuedLog> batch) noexcept
 {
     // Worker thread only, so one index per worker, reused drain to drain.
     thread_local GroupIndex s_group_index;
-    std::vector<LogGroup> groups = GroupRecords(batch, m_resource, s_group_index);
-    // The index borrows the batch's scope strings, which the handles take.
+    std::vector<LogGroup> groups;
+    try
+    {
+        groups = GroupRecords(batch, m_resource, s_group_index);
+    }
+    catch (const std::exception&)
+    {
+        // Only the grouping allocates, so none of the drain has reached the
+        // exporter: all of it is lost, and the worker goes on to the next
+        // (docs/error-model.md §5.1).
+        RecordDropped(DropReason::QueueFull, batch.size());
+    }
+    // On either path: the index borrows the batch's scope strings, which the
+    // handles take and which go with the batch.
     s_group_index.Clear();
     for (auto& group : groups)
     {

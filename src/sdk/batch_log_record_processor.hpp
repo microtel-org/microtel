@@ -16,6 +16,7 @@
 #include "sdk/batch_processor_base.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -93,8 +94,9 @@ public:
     /// @param resource the record's own, or `nullptr` for the processor's.
     /// @return true if @p record was queued, even if `DropOldest` evicted
     ///         others for it; false if it was dropped, and counted, because
-    ///         the queue was full under `DropNewest` or the processor has
-    ///         been shut down.
+    ///         the queue was full under `DropNewest`, there was no memory to
+    ///         queue it (both `QueueFull`), or the processor has been shut
+    ///         down (`PostShutdown`).
     [[nodiscard]] bool Enqueue(LogRecord&& record,
                                const internal::InstrumentationScope& scope,
                                std::shared_ptr<const Resource> resource) noexcept;
@@ -103,6 +105,11 @@ public:
     // BatchProcessorBase.
 
 private:
+    /// @brief `Enqueue`, which counts the record if this throws.
+    /// @throws std::bad_alloc or std::length_error, the queue unchanged.
+    [[nodiscard]] bool TryEnqueue(LogRecord&& record,
+                                  const internal::InstrumentationScope& scope,
+                                  std::shared_ptr<const Resource> resource);
     /// @brief Whether a record may be queued now: not after `Shutdown`, and
     ///        on a full queue only under `DropOldest`, which evicts the oldest
     ///        to make room. Counts every record dropped. Called with `m_mu`
@@ -113,17 +120,19 @@ private:
     ///        need an allocation, for a case only `SetOptions` can cause.
     [[nodiscard]] bool AdmitLocked(std::optional<QueuedLog>& evicted) noexcept;
     /// @brief Group a drained batch by Resource and scope and hand each group
-    ///        to the exporter. Worker thread, no lock held (`BatchProcessorBase`).
+    ///        to the exporter. A drain there is no memory to group is
+    ///        dropped, and counted as `QueueFull`. Worker thread, no lock held
+    ///        (`BatchProcessorBase`).
     void ExportBatch(std::vector<QueuedLog> batch) noexcept;
     /// @brief A log record charges nothing: this processor has no byte budget.
     [[nodiscard]] static constexpr std::size_t BytesOf(const QueuedLog& /*item*/) noexcept
     {
         return 0;
     }
-    /// @brief Count one dropped record against `reason`. No-op without a
+    /// @brief Count `n` dropped records against `reason`. No-op without a
     ///        sink. Lock-free, so it is safe to call under `m_mu`
     ///        (`docs/threading-model.md` §4).
-    void RecordDropped(DropReason reason) noexcept;
+    void RecordDropped(DropReason reason, std::uint64_t n = 1) noexcept;
 
     internal::ILogExporter* m_exporter;
     std::shared_ptr<const Resource> m_resource;
