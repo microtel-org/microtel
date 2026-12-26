@@ -183,6 +183,7 @@ TEST(LeafReceiverBuilderTest, ZeroLimitsAreRejected)
                              mt::LeafReceiverOptions{.max_spans_per_payload = 0},
                              mt::LeafReceiverOptions{.max_metric_points_per_payload = 0},
                              mt::LeafReceiverOptions{.max_queued_leaf_metric_points = 0},
+                             mt::LeafReceiverOptions{.max_log_records_per_payload = 0},
                              mt::LeafReceiverOptions{.max_leaves = 0}})
     {
         const auto r = BuildWith(opts);

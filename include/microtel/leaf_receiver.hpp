@@ -53,7 +53,7 @@ enum class LeafSignal : std::uint8_t
 {
     Traces = 0,   ///< an OTLP ExportTraceServiceRequest
     Metrics = 1,  ///< an OTLP ExportMetricsServiceRequest
-    Logs = 2,     ///< an OTLP ExportLogsServiceRequest; not ingested yet
+    Logs = 2,     ///< an OTLP ExportLogsServiceRequest
 };
 
 /// @brief One leaf payload handed to the receiver.
@@ -79,10 +79,10 @@ struct IngestRequest
 /// @brief What `LeafReceiver::Ingest` did with one payload (§3.3).
 enum class IngestStatus : std::uint8_t
 {
-    Accepted = 0,  ///< every span or point entered the pipeline
-    /// decoded and valid, but some of its spans or points were dropped: by
-    /// the pipeline, or, for a leaf's metrics, the whole payload as a
-    /// duplicate or late one (`docs/leaf-metrics-logs-design.md` §4.3)
+    Accepted = 0,  ///< every span, point or record entered the pipeline
+    /// decoded and valid, but some of its spans, points or records were
+    /// dropped: by the pipeline, or, for a leaf's metrics or logs, the whole
+    /// payload as a duplicate, late or stale one (`docs/leaf-metrics-logs-design.md` §4.3)
     PartiallyAccepted = 1,
     Malformed = 2,    ///< not decodable, or failed validation (§3.4)
     TooLarge = 3,     ///< over a size limit (§3.7)
@@ -100,7 +100,8 @@ enum class IngestStatus : std::uint8_t
 /// Only the counts of the payload's own signal move. For an accepted trace
 /// payload the three span counts add up to the number of spans it decoded to;
 /// for an accepted metrics payload the two point counts add up to the number
-/// of data points it decoded to. For a rejected payload every count is zero.
+/// of data points it decoded to, and for an accepted logs payload the two
+/// record counts to its log records. For a rejected payload every count is zero.
 struct IngestResult
 {
     IngestStatus status = IngestStatus::Disabled;
@@ -114,8 +115,11 @@ struct IngestResult
     /// full node, every point of a duplicate or late leaf payload, or points
     /// the metrics pipeline had no room for
     std::uint32_t metric_points_dropped = 0;
-    std::uint32_t log_records_accepted = 0;  ///< always 0 until logs are ingested
-    std::uint32_t log_records_dropped = 0;   ///< always 0 until logs are ingested
+    std::uint32_t log_records_accepted = 0;  ///< entered the log processor
+    /// dropped: a full node's records whose body `LogRecord` cannot hold,
+    /// every record of a duplicate or stale leaf payload, or records the log
+    /// processor refused
+    std::uint32_t log_records_dropped = 0;
 };
 
 /// @brief Counters that describe the receiver, not the export pipeline.
@@ -143,13 +147,19 @@ struct LeafReceiverStats
     /// Metrics payloads whose points were offered to the metrics pipeline. A
     /// duplicate, late or stale one is counted below instead.
     std::uint64_t metric_payloads_accepted = 0;
-    std::uint64_t log_payloads_accepted = 0;  ///< always 0 until logs are ingested
+    /// Logs payloads whose records were handed to the log processor, ones that
+    /// only report dropped records included.
+    std::uint64_t log_payloads_accepted = 0;
     /// Sequence numbers a leaf skipped: payloads lost on the link
     /// (`docs/leaf-metrics-logs-design.md` §4.3, as for the counts below).
+    /// **It can go down:** a logs payload that arrives late, but within the
+    /// reorder window, is accepted and no longer lost. Do not subtract two
+    /// snapshots as unsigned values.
     std::uint64_t payloads_lost = 0;
     /// Payloads whose sequence number was already accepted.
     std::uint64_t payloads_duplicate = 0;
-    /// Metrics payloads older than one already accepted, and payloads of a
+    /// Metrics payloads older than one already accepted, logs payloads more
+    /// than 64 sequence numbers older, and metrics and logs payloads of a
     /// leaf's previous boot that arrived after it rebooted.
     std::uint64_t payloads_stale = 0;
     /// Leaf reboots seen: boot epochs after a leaf's first.
@@ -225,6 +235,9 @@ struct LeafReceiverOptions
     /// every leaf (ICP 0050 Decision 7). A payload that does not fit is
     /// dropped whole, counted `queue_full` in points.
     std::uint32_t max_queued_leaf_metric_points = 8192;
+    /// Logs payloads decoding to more records than this are rejected as
+    /// `TooLarge` (ICP 0050 Decision 7).
+    std::uint32_t max_log_records_per_payload = 512;
     /// Bound on the leaf table; the least recently seen entry is evicted (§4.5).
     std::uint32_t max_leaves = 1024;
     /// Bound on one leaf's resolved Resource, keys plus values (§4.5), for

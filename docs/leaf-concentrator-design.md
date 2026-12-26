@@ -1510,6 +1510,14 @@ Why this order:
   (a resolver that returns it has the key ignored), since it could never take
   effect.
 
+**A concentrator behind another one.** One payload has one leaf id, so every
+Resource in it gets that id. A concentrator's joined request ([§3.6.1](#361-many-leaves-in-one-export-request))
+carries many leaves' Resources: a second concentrator that takes it, from a
+sender configured `unix`, writes the sender's id over each leaf's own
+`leaf_id_attribute`, or, with no transport id, the first Resource's over all of
+them. Set the second one's `leaf_id_attribute` to `""` to keep the leaves' ids;
+its transport must then supply an id for the sender.
+
 **The concentrator's own Resource is not merged in.** Its `host.name`,
 `service.name` and detector output describe the gateway, not the device, and
 merging them would misattribute every leaf span to the gateway. Operators who

@@ -443,16 +443,24 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 |---|---|---|
 | decoder | `IOtlpMetricsDecoder` (new internal interface), upb, in `src/wire/encoder/` | `IOtlpLogsDecoder` (new), same |
 | envelope | `IngestRequest::signal`, the payload's `microtel.leaf.signal`, and the decoded request type must all agree; any disagreement is `Malformed` | same |
-| validation (whole payload, as §3.4) | proto 2, one ResourceMetrics; from a leaf: Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a non-zero `dropped_logs` |
+| validation (whole payload, as §3.4) | proto 2, one ResourceMetrics; from a leaf: Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a positive `dropped_logs`; from a leaf: one ResourceLogs, and every body a string; the notes below say what else a full node may send |
 | sequence and boot | §4.3 | §4.3 |
 | Resource | §4.4, unchanged; every `microtel.leaf.*` key stripped | same |
-| time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§4.3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt |
-| limits | point attributes are never truncated or dropped, which would merge two series: an attribute `AttributeValue` cannot hold makes the payload `Malformed`; `max_metric_points_per_payload` bounds the payload | the Provider's log limits (`LogAttributeLimit`); `max_log_records_per_payload` |
+| time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§4.3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt. A full node's times are its own (ICP 0036), and only an unset observed time becomes the receipt time |
+| limits | point attributes are never truncated or dropped, which would merge two series: an attribute `AttributeValue` cannot hold makes the payload `Malformed`; `max_metric_points_per_payload` bounds the payload | the Provider's log limit, 128 attributes per record (`LogAttributeLimit`); there is no body limit; `max_log_records_per_payload` |
 | into | the leaf metrics queue (§4.2), drained by a composite producer on the reader's next collection; never re-aggregated, no temporality applied | the `BatchLogRecordProcessor` queue, with the leaf's Resource (below) |
 | when the signal is not configured on the Provider | `IngestStatus::Disabled` | `IngestStatus::Disabled` |
 
 - **From a sender configured `unix`** (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included. `Summary` points are dropped and counted, and so are histogram and exponential-histogram points with no `sum`, which `HistogramPoint` cannot hold; the rest of the payload is forwarded. A leaf always sends a histogram's `sum`, so from a leaf a point without one makes the payload `Malformed`.
-- **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test.
+- **Logs from a full node** (settled with #570, PR 6b):
+  - **Any number of ResourceLogs**, all without a leaf header: a concentrator joins its leaves' batches into one request ([ICP 0036](icps/0036-custom-export-transport.md) puts it on the wire as a full node's). A payload that mixes headers, or has a leaf's ResourceLogs beside another, is `Malformed`.
+  - **Every record has a time or an observed time**, or the payload is `Malformed`. No field of a Span or a Metric can fill either, so this is what tells a request of another signal apart when nothing is declared. OTLP itself allows such a record; the SDK always stamps the observed time.
+  - **A body `LogRecord` cannot hold** (a `kvlist_value`, or an array that is nested, mixed or of bytes) drops its record, counted in `IngestResult::log_records_dropped`, as a `Summary` point is. The record still has to pass every other rule.
+  - **What is lost on the way:** `flags` above the low eight bits; `flags` and `span_id` of a record with no `trace_id`; a `bytes_value` body becomes a hex string; a body of `false` is exported as no body, which is what the encoder takes it for; `schema_url` and the scope's attributes. A record with a `trace_id` and no `span_id` is exported with an all-zero one.
+- **An empty AnyValue body is no body**, as an absent one is, since OTLP calls it "empty". A full node's record is kept without one; a leaf always sends a string, so from a leaf either is `Malformed`.
+- **`truncated_bodies`** is checked and stripped with the other reserved keys, and not counted: the records are delivered.
+- **A payload hands nothing on, and uses no sequence number, when memory runs out** (`OutOfMemory`): everything that allocates comes before the sequence decision, so it may be handed in again.
+- **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test. Logs need their own: a record costs upb about 200 bytes however small it is, and a leaf's smallest is six, so the cap adds 256 bytes for each record the payload may hold to the shared 16 × `max_payload_bytes` + 16 KiB ([measurements](bench-results/concentrator-logs.md)).
 
 **Leaf logs carry their own Resource.** Today `ILogRecordProcessor::OnEmit(LogRecord&&, const InstrumentationScope&)` takes no Resource, `LogRecord` has no Resource field, and `BatchLogRecordProcessor` stamps every batch with the Provider's one Resource. Leaf spans have no such problem, because a span carries its Resource. So:
 
@@ -532,9 +540,10 @@ Only one previous boot is remembered. A payload from two boots back looks like a
 |---|---|---|
 | `seq > highest` | accepted; the gap `seq − highest − 1` is added to `payloads_lost` | same |
 | `seq == highest` | duplicate: dropped, `payloads_duplicate` | same |
-| `highest − W ≤ seq < highest` | late: dropped, `payloads_stale` (its cumulative values are older than what was already accepted) | accepted unless its bit in the window is set (then a duplicate); `payloads_lost` decreases by one |
+| `highest − W ≤ seq < highest` | late: dropped, `payloads_stale` (its cumulative values are older than what was already accepted) | accepted unless its bit in the window is set (then a duplicate); `payloads_lost` decreases by one, if the payload was counted in it: the gap below a leaf's first payload seen never was |
+| `seq < highest − W`, with a `boot_id` (without one it is a reboot) | late, as above | dropped, `payloads_stale`: it cannot be told from a duplicate |
 
-Late payloads never re-anchor anything.
+Late payloads never re-anchor anything. An accepted late logs payload is corrected with the leaf's boot-relative anchor as it stands, and adds no sample to it. A refused payload changes no state at all: its Resource is not cached, and only the counters above move.
 
 **The start time** (ICP 0050 Decision 2) is computed from the first accepted metrics payload of each epoch, and cached until the epoch ends. The payload carries the attach time `A` and the encode time `E` on the leaf's clock, so `Δ = E − A` is the time since attach:
 

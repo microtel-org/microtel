@@ -6,11 +6,14 @@
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/clock.hpp"
 #include "microtel/internal/diagnostics_sink.hpp"
+#include "microtel/internal/log_record_processor.hpp"
+#include "microtel/internal/otlp_logs_decoder.hpp"
 #include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
 #include "microtel/internal/sampler.hpp"
 #include "microtel/leaf_receiver.hpp"
+#include "microtel/log_record.hpp"
 #include "microtel/provider.hpp"
 #include "microtel/sdk_builder.hpp"
 
@@ -19,6 +22,7 @@
 #include "sdk/leaf_resource.hpp"
 #include "sdk/leaf_table.hpp"
 #include "sdk/leaf_time.hpp"
+#include "sdk/log_limits.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -34,6 +38,7 @@
 namespace microtel::sdk
 {
 
+class BatchLogRecordProcessor;
 class BatchSpanProcessor;
 
 /// @brief What the receiver borrows from its Provider.
@@ -70,6 +75,20 @@ struct LeafReceiverDeps
     /// Borrowed. Where accepted metrics payloads go (design §4.2); must
     /// outlive the receiver, or be kept alive by `owner`.
     ILeafMetricsSink* metrics_sink = nullptr;
+    /// Owned. The logs decoder (design §4.1); null, or a null
+    /// `log_processor`, means no logs pipeline: logs payloads are then
+    /// `IngestStatus::Disabled`.
+    std::unique_ptr<internal::IOtlpLogsDecoder> logs_decoder = nullptr;
+    /// Keeps `log_processor` alive as `owner` does the rest (the
+    /// `LogPipeline`). Apart from `owner`, so that neither replaces the other.
+    std::shared_ptr<const void> log_owner = nullptr;
+    /// Borrowed. Where accepted log records go, each with its leaf's Resource.
+    internal::ILogRecordProcessor* log_processor = nullptr;
+    /// Borrowed alias of `log_processor` when it is a
+    /// `BatchLogRecordProcessor`, as `batch_processor` is of `processor`.
+    BatchLogRecordProcessor* batch_log_processor = nullptr;
+    /// The Provider's log limits, applied to every decoded record.
+    LogLimitOptions log_limits{};
 };
 
 /// @brief The concentrator's `LeafReceiver` (`docs/leaf-concentrator-design.md`
@@ -89,6 +108,13 @@ struct LeafReceiverDeps
 /// stale payload is dropped and counted, and an accepted one has its times
 /// corrected, its start taken from the per-boot cache, and is offered to the
 /// metrics sink.
+///
+/// A logs payload takes the metrics payload's path, except that a late one is
+/// accepted once within the reorder window, and that its leaf's Resource is
+/// cached only once the payload is accepted. Its records get the Provider's
+/// log limits and go to the log processor. Nothing after the sequence decision
+/// allocates here, so an `OutOfMemory` payload has not used its sequence
+/// number and may be handed in again.
 ///
 /// @threadsafety Thread-safe. `Ingest` and `Stats` may run concurrently from
 ///               any threads. The only lock is the leaf table's (§3.5).
@@ -126,8 +152,12 @@ private:
     {
         std::atomic<std::uint64_t> trace_payloads_accepted{0};
         std::atomic<std::uint64_t> metric_payloads_accepted{0};
+        std::atomic<std::uint64_t> log_payloads_accepted{0};
         std::atomic<std::uint64_t> payloads_rejected{0};
         std::atomic<std::uint64_t> payloads_lost{0};
+        /// Late logs payloads taken off `payloads_lost`. Apart from it: two
+        /// threads may count one leaf's loss and recovery in either order.
+        std::atomic<std::uint64_t> payloads_recovered{0};
         std::atomic<std::uint64_t> payloads_duplicate{0};
         std::atomic<std::uint64_t> payloads_stale{0};
         std::atomic<std::uint64_t> leaf_restarts{0};
@@ -156,6 +186,17 @@ private:
     [[nodiscard]] bool AdmitMetrics(const IngestRequest& request,
                                     Payload& payload,
                                     IngestResult& result);
+    /// Decode and check a logs payload (design §4.1); on failure @p result
+    /// says why.
+    [[nodiscard]] bool AdmitLogs(const IngestRequest& request,
+                                 Payload& payload,
+                                 IngestResult& result);
+    /// Read the header of every ResourceLogs into @p payload; false when one is
+    /// invalid, or a leaf's is not the payload's only one.
+    [[nodiscard]] static bool CheckLogs(Payload& payload);
+    /// Hand an admitted payload on, by its signal.
+    /// @return false when it was dropped whole.
+    [[nodiscard]] bool Dispatch(LeafSignal signal, Payload& payload, IngestResult& result);
     /// Reject @p failure from a decoder.
     [[nodiscard]] IngestResult RejectDecode(internal::DecodeFailure failure) noexcept;
     /// Leaf identity (§4.1), the unknown-leaf rule (§4.4) and the time-mode
@@ -177,6 +218,12 @@ private:
     /// table or resolved; the first's was looked up by `Identify`.
     [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(const Payload& payload,
                                                               std::size_t index);
+    /// The Resource of the payload's ResourceSpans @p index, resolved; touches
+    /// neither the leaf table nor a counter.
+    [[nodiscard]] ResolvedLeafResource Resolve(const Payload& payload, std::size_t index) const;
+    /// Count the attributes a Resource lost to its budget and, when @p kept
+    /// says the table took it, warn.
+    void ReportResourceDrops(const Payload& payload, std::uint64_t dropped, bool kept) noexcept;
     /// How one ResourceSpans' or ResourceMetrics' timestamps become Unix
     /// times (§5), given the boot-relative @p anchor the leaf table returned
     /// (none for a previous boot's payload, corrected as concentrator-stamped);
@@ -201,15 +248,40 @@ private:
     /// @return false when the payload was dropped whole as a duplicate, late
     ///         or stale one.
     [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
-    /// The leaf's boot and sequence state for a metrics payload from a leaf,
-    /// counted; false when the payload is to be dropped.
-    [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);
+    /// An admitted leaf's logs payload: Resource, sequence, times, hand-off.
+    /// @return false when the payload was dropped whole as a duplicate or
+    ///         stale one, having changed nothing but that count.
+    [[nodiscard]] bool EnqueueLeafLogs(Payload& payload, IngestResult& result);
+    /// An admitted full node's logs payload, of any number of ResourceLogs.
+    void EnqueueNodeLogs(Payload& payload, IngestResult& result);
+    /// What an accepted ResourceLogs lost on the way.
+    void CountLogs(const internal::DecodedResourceLogs& rl) noexcept;
+    /// Limits and hand-off for every record of @p rl; moves them out.
+    void EnqueueRecords(internal::DecodedResourceLogs& rl,
+                        const std::shared_ptr<const Resource>& resource,
+                        IngestResult& result) const noexcept;
+    /// Limits and hand-off for one record; moves it out.
+    /// @return whether the log processor took it, as far as it says.
+    [[nodiscard]] bool EnqueueRecord(
+        LogRecord& record,
+        const internal::InstrumentationScope& scope,
+        const std::shared_ptr<const Resource>& resource) const noexcept;
+    /// The leaf's boot and sequence state for a metrics or logs payload from a
+    /// leaf, counted; false when the payload is to be dropped.
+    /// @param start the metrics start it would fix; none for logs.
+    /// @param offer its Resource, cached if it is accepted; null for none.
+    [[nodiscard]] bool Sequence(LeafSignal signal,
+                                const Payload& payload,
+                                std::optional<std::int64_t> start,
+                                const ResourceOffer* offer,
+                                BootUpdate& boot);
     /// The metrics start the payload would fix for its boot (ICP 0050
     /// Decision 2), by its time mode.
     [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const;
     /// Whether a sync-relative payload's clock passes §5.3's trust test.
     [[nodiscard]] bool SyncTrusted(const Payload& payload, const LeafWireInfo& info) const noexcept;
-    /// Count what @p decision says about the leaf: a reboot, lost payloads.
+    /// Count what @p decision says about the leaf: a reboot, payloads lost or
+    /// recovered.
     void CountBoot(const BootDecision& decision) noexcept;
     /// Limits, sampling and enqueue for every span of one ResourceSpans.
     void EnqueueResourceSpans(const std::shared_ptr<const Resource>& resource,
