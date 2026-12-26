@@ -528,6 +528,10 @@ The reorder window is `W = 64` payloads, a constant.
 
 **A reboot is a property of the leaf, not of one signal.** It increments the epoch and resets every signal's sequence state and the cached start. It is counted once in `leaf_restarts`. A trace payload carrying a new `boot_id` is a reboot too. The payload that triggered it is then handled as the first of the new epoch.
 
+**Without a `boot_id`, two delivery faults read as a reboot.** A leaf that sends one has neither:
+- **A repeated `seq = 1` from a leaf that also has no clock.** There is no `encode_time` to tell the copy from a new boot's first payload, so a retransmitted one is accepted again, and a logs payload's records are exported twice.
+- **A payload more than 60 s of uptime behind the newest one,** of either signal. The uptime trigger comes before the window, so this holds even when its `seq` is inside it. The leaf's metrics state is reset with the rest: its sequence and its cached start.
+
 **A delayed payload from the previous boot is stale, not a reboot.** A payload of any signal whose `boot_id` equals `prev_boot_id` arrived after the leaf had already moved to its new boot. It does not trigger a reboot back, and it changes no state:
 - **metrics and logs** are dropped and counted in `payloads_stale`. Metrics are older cumulative values; logs can no longer be checked against the previous boot's window, which was reset, so dropping them keeps "accepted once";
 - **traces** are forwarded as before, since they carry no sequence state.
@@ -543,7 +547,7 @@ Only one previous boot is remembered. A payload from two boots back looks like a
 | `highest − W ≤ seq < highest` | late: dropped, `payloads_stale` (its cumulative values are older than what was already accepted) | accepted unless its bit in the window is set (then a duplicate); `payloads_lost` decreases by one, if the payload was counted in it: the gap below a leaf's first payload seen never was |
 | `seq < highest − W`, with a `boot_id` (without one it is a reboot) | late, as above | dropped, `payloads_stale`: it cannot be told from a duplicate |
 
-Late payloads never re-anchor anything. An accepted late logs payload is corrected with the leaf's boot-relative anchor as it stands, and adds no sample to it. A refused payload changes no state at all: its Resource is not cached, and only the counters above move.
+Late payloads never re-anchor anything. An accepted late logs payload is corrected with the leaf's boot-relative anchor as it stands, and adds no sample to it. A refused payload changes none of the state above, and its Resource is not cached. It is still a sighting of the leaf: it restarts the leaf's idle timeout, and counts in `leaf_id_conflicts` if it declares another id.
 
 **The start time** (ICP 0050 Decision 2) is computed from the first accepted metrics payload of each epoch, and cached until the epoch ends. The payload carries the attach time `A` and the encode time `E` on the leaf's clock, so `Δ = E − A` is the time since attach:
 

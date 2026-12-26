@@ -9,6 +9,7 @@
 
 **Clarified 2026-12-26** (#569; approved by the user on 2026-12-26): Decision 3 says that `seq` counts only encodes that produce a payload, and that a logs encode with nothing to report produces none.
 **Amended 2026-12-26** (#570; approved by the user on 2026-12-26): Decision 7 gains `LeafReceiverStats::leaf_truncated_bodies`.
+**Clarified 2026-12-26** (#570, at review; no change of behaviour): Decision 3's "never a reboot" within the window is about the sequence rule. The uptime rule is checked first.
 
 The design, [`leaf-metrics-logs-design.md`](../leaf-metrics-logs-design.md) §4, has the detail.
 
@@ -58,7 +59,7 @@ Leaf metrics are sent cumulative since boot, with a start time the concentrator 
      - Without a `boot_id`: a second, non-duplicate `seq = 1` in the same boot.
      - Without a `boot_id`: a `seq` more than `W` below the highest.
      - Without a `boot_id`: an uptime more than 60 s below the highest seen.
-   - **Within the window:** `seq ≤ highest` is a duplicate or a late payload, never a reboot.
+   - **Within the window:** `seq ≤ highest` is a duplicate or a late payload, never a reboot. *(Clarified 2026-12-26: never by its `seq` alone. The triggers above are checked first, so without a `boot_id` a payload whose uptime is more than 60 s below the highest is a reboot inside the window too, as is a second, non-duplicate `seq = 1`.)*
      - Late metrics payloads are dropped, because their cumulative values are older.
      - Late logs payloads are accepted once, tracked in a `uint64_t` bitmask per (leaf, logs): fixed O(1) state.
      - Neither re-anchors anything.
