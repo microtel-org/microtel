@@ -380,6 +380,49 @@ TEST(LeafTableTest, TheAnchorStartsAfreshOnEveryRebootAndTakesOnlyAcceptedSample
     EXPECT_EQ(reboot.anchor, 7) << "the new boot's own first sample, none of the old boot's";
 }
 
+// An offered Resource is cached as Insert would, but only with its payload.
+TEST(LeafTableTest, AnOfferedResourceIsCachedOnlyWhenThePayloadIsAccepted)
+{
+    mts::LeafTable table{4};
+    const mts::ResourceOffer first{.declared_hash = 1, .resource = NewResource()};
+    const mts::ResourceOffer second{.declared_hash = 2, .resource = NewResource()};
+    const auto accepted =
+        table.ObserveBoot("a", MetricsSeq(1), std::nullopt, std::nullopt, At(0), nullptr, &first);
+    EXPECT_EQ(accepted.resource, first.resource);
+    EXPECT_EQ(
+        table.ObserveBoot("a", MetricsSeq(2), std::nullopt, std::nullopt, At(0), nullptr, &second)
+            .resource,
+        second.resource)
+        << "a changed declaration replaces it";
+    const auto repeat =
+        table.ObserveBoot("a", MetricsSeq(2), std::nullopt, std::nullopt, At(0), nullptr, &first);
+    EXPECT_EQ(repeat.decision.verdict, mts::BootVerdict::Duplicate);
+    EXPECT_EQ(repeat.resource, nullptr);
+    EXPECT_EQ(table.Find("a", 2, At(0)), second.resource) << "the cached one stays";
+
+    const mts::ResourceOffer same{.declared_hash = 2, .resource = NewResource()};
+    EXPECT_EQ(
+        table.ObserveBoot("a", MetricsSeq(3), std::nullopt, std::nullopt, At(0), nullptr, &same)
+            .resource,
+        second.resource)
+        << "the first of one declaration is kept";
+}
+
+TEST(LeafTableTest, CacheKeepsAResourceOnlyForALeafStillInTheTable)
+{
+    mts::LeafTable table{1};
+    const mts::ResourceOffer first{.declared_hash = 1, .resource = NewResource()};
+    EXPECT_EQ(table.Cache("a", first, At(0)), first.resource);
+    EXPECT_EQ(table.Size(), 0U) << "no entry is made, so none is evicted";
+
+    (void)table.Insert("a", 1, first.resource, At(0));
+    const mts::ResourceOffer again{.declared_hash = 1, .resource = NewResource()};
+    EXPECT_EQ(table.Cache("a", again, At(0)), first.resource) << "as Insert: the first is kept";
+    const mts::ResourceOffer changed{.declared_hash = 2, .resource = NewResource()};
+    EXPECT_EQ(table.Cache("a", changed, At(0)), changed.resource);
+    EXPECT_EQ(table.Find("a", 2, At(0)), changed.resource);
+}
+
 TEST(LeafTableTest, IdleEntriesAreEvictedOnInsertOnly)
 {
     mts::LeafTable table{8, std::chrono::seconds{60}};

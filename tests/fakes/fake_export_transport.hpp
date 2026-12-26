@@ -26,6 +26,8 @@ namespace microtel::testing
 ///   ignores its deadline, the one `Cancel` exists for.
 /// - `send_delay`, per signal: `Send` takes that long before answering, or
 ///   returns `NonRetryable` as soon as `Cancel` is called.
+/// - `Hold` / `Release`: every `Send` recorded in between waits for the
+///   `Release` (or `Cancel`), so a test decides what queues behind it.
 /// - `throw_std` / `throw_non_std`: `Send` throws instead of answering.
 ///
 /// Thread-safe: a Provider with metrics and logs on calls `Send` from up to
@@ -75,6 +77,7 @@ public:
             m_cv.wait(lock, [this] { return m_cancel_calls > 0; });
             return SendResult{.outcome = SendOutcome::NonRetryable, .message = "cancelled"};
         }
+        m_cv.wait(lock, [this] { return !m_held || m_cancel_calls > 0; });
         const std::chrono::milliseconds delay =
             send_delay.at(static_cast<std::size_t>(request.signal));
         if (delay > std::chrono::milliseconds{0} &&
@@ -95,6 +98,21 @@ public:
     {
         const std::scoped_lock lock{m_mu};
         ++m_cancel_calls;
+        m_cv.notify_all();
+    }
+
+    /// @brief Make every `Send` wait, once recorded, until `Release`.
+    void Hold()
+    {
+        const std::scoped_lock lock{m_mu};
+        m_held = true;
+    }
+
+    /// @brief Let the held `Send` calls, and later ones, answer.
+    void Release()
+    {
+        const std::scoped_lock lock{m_mu};
+        m_held = false;
         m_cv.notify_all();
     }
 
@@ -142,6 +160,7 @@ private:
     mutable std::condition_variable m_cv;
     std::vector<Recorded> m_sent;
     int m_cancel_calls = 0;
+    bool m_held = false;
 };
 
 }  // namespace microtel::testing

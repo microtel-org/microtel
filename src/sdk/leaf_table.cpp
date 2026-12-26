@@ -161,7 +161,12 @@ std::shared_ptr<const Resource> LeafTable::Insert(std::string_view id,
                                                   std::vector<EvictedLeaf>* evicted)
 {
     const std::scoped_lock lock{m_mu};
-    Entry& entry = TouchOrInsert(id, now, evicted);
+    return Adopt(TouchOrInsert(id, now, evicted), declared_hash, std::move(resource));
+}
+
+const std::shared_ptr<const Resource>& LeafTable::Adopt(
+    Entry& entry, std::uint64_t declared_hash, std::shared_ptr<const Resource> resource) noexcept
+{
     if (entry.resource == nullptr || entry.declared_hash != declared_hash)
     {
         entry.declared_hash = declared_hash;
@@ -170,25 +175,43 @@ std::shared_ptr<const Resource> LeafTable::Insert(std::string_view id,
     return entry.resource;
 }
 
+std::shared_ptr<const Resource> LeafTable::Cache(std::string_view id,
+                                                 const ResourceOffer& offer,
+                                                 TimePoint now) noexcept
+{
+    const std::scoped_lock lock{m_mu};
+    Entry* const entry = Touch(id, now);
+    return entry == nullptr ? offer.resource : Adopt(*entry, offer.declared_hash, offer.resource);
+}
+
 BootUpdate LeafTable::ObserveBoot(std::string_view id,
                                   const BootObservation& observation,
                                   std::optional<std::int64_t> start_candidate,
                                   const std::optional<AnchorSample>& sample,
                                   TimePoint now,
-                                  std::vector<EvictedLeaf>* evicted)
+                                  std::vector<EvictedLeaf>* evicted,
+                                  const ResourceOffer* offer)
 {
     const std::scoped_lock lock{m_mu};
     Entry& entry = TouchOrInsert(id, now, evicted);
     BootUpdate update{.decision = entry.boot.Observe(observation, start_candidate),
                       .incarnation = entry.incarnation,
-                      .anchor = std::nullopt};
-    if (sample.has_value() && update.decision.verdict == BootVerdict::Accept)
+                      .anchor = std::nullopt,
+                      .resource = nullptr};
+    if (update.decision.verdict != BootVerdict::Accept)
     {
-        // Keyed on the epoch, so a reboot starts a fresh anchor (§5.4).
+        return update;
+    }
+    if (offer != nullptr)
+    {
+        update.resource = Adopt(entry, offer->declared_hash, offer->resource);
+    }
+    // Keyed on the epoch, so a reboot starts a fresh anchor (§5.4).
+    const auto epoch = static_cast<std::int64_t>(update.decision.epoch);
+    if (sample.has_value())
+    {
         update.anchor = entry.anchor.Update(
-            BootSample{.boot_id = static_cast<std::int64_t>(update.decision.epoch),
-                       .offset = sample->offset,
-                       .at = sample->at},
+            BootSample{.boot_id = epoch, .offset = sample->offset, .at = sample->at},
             sample->window);
     }
     return update;

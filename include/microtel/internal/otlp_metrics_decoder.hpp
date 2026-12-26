@@ -23,7 +23,8 @@ namespace microtel::internal
 struct MetricsDecodeLimits
 {
     /// Most data points the whole request may carry, across every metric of
-    /// every ResourceMetrics, `Summary` points included.
+    /// every ResourceMetrics, `Summary` points included. Also the most
+    /// ResourceMetrics it may hold, with points or without.
     std::uint32_t max_points = 0;
     /// Most nested submessages the wire decoder follows. 0 means the wire
     /// decoder's own default, which is far deeper than any legal OTLP path.
@@ -37,7 +38,8 @@ struct MetricsDecodeLimits
 struct DecodedScopeMetrics
 {
     InstrumentationScope scope;
-    /// Every metric but the `Summary` ones, in payload order.
+    /// Every metric but the `Summary` ones and those with no point, in payload
+    /// order.
     std::vector<MetricRecord> metrics;
 };
 
@@ -47,6 +49,7 @@ struct DecodedResourceMetrics
     /// The Resource attributes exactly as the payload carried them, reserved
     /// `microtel.leaf.*` keys included.
     std::vector<KeyValue> resource;
+    /// The scopes with at least one metric to hold.
     std::vector<DecodedScopeMetrics> scopes;
     /// `Summary` metrics, which `MetricData` has no alternative for: they are
     /// not decoded, only counted, so the caller can refuse them from a leaf
