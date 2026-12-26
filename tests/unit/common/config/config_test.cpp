@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -270,6 +271,36 @@ TEST(ParseTomlStringTest, SyntaxError_ReturnsFileParseFailure)
     const auto result = mc::ParseTomlString(toml);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().kind, mt::ConfigError::Kind::FileParseFailure);
+}
+
+// Issue #511: each input broke an assumption inside toml++ v3.4.0, which is
+// undefined behaviour with NDEBUG and an abort without it. All are plain syntax
+// errors.
+TEST(ParseTomlStringTest, InputBreakingTomlppPreconditions_ReturnsFileParseFailure)
+{
+    constexpr std::array<std::string_view, 6> kInputs{
+        "[;exporter]",        // table header key starts with neither a key character nor a quote
+        "[[[a]]]",            // same, after an array-of-tables bracket
+        "a = [}",             // array element starts with a value terminator
+        "a = 2000-01-01 1#",  // date-time rescan stops on a value terminator
+        "a = 2000-01-01T:",   // time does not start with a digit
+        "\xEF\xB3\xAF onfig = 1",  // U+FCEF: in the BOM's lookup bucket, but not whitespace
+    };
+    for (const std::string_view input : kInputs)
+    {
+        SCOPED_TRACE(input);
+        const auto result = mc::ParseTomlString(input);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().kind, mt::ConfigError::Kind::FileParseFailure);
+    }
+}
+
+// Issue #511: the whitespace lookup also runs on well-formed documents.
+TEST(ParseTomlStringTest, CharacterInBomLookupBucket_IsNotWhitespace)
+{
+    const auto result = mc::ParseTomlString("[service]\nname = \"\"\"\\\n  \xEF\xB3\xAF\"\"\"\n");
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(result->service_name, "\xEF\xB3\xAF");
 }
 
 TEST(ParseTomlStringTest, UnknownKey_InErrorMode_ReturnsUnknownKey)

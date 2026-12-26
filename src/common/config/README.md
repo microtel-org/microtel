@@ -58,7 +58,9 @@ Track E — Configuration.
 - toml++ (`tomlplusplus::tomlplusplus`, header-only, fetched with
   `FetchContent`). It is linked `PRIVATE` and wrapped in
   `$<BUILD_INTERFACE:>`, so `libmicrotel_config.a` carries no toml symbol and
-  toml++ never reaches the install export set.
+  toml++ never reaches the install export set. Include it only through
+  [`tomlplusplus.hpp`](tomlplusplus.hpp), which works around undefined
+  behaviour in v3.4.0 (issue #511).
 - `microtel::Error` and `microtel::ConfigError` from
   [`include/microtel/error.hpp`](../../../include/microtel/error.hpp).
 

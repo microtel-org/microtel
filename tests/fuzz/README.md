@@ -64,15 +64,18 @@ Each harness has two committed input directories:
 - `crashes/<harness>/` holds confirmed crashing inputs. Once the bug is
   fixed, the input stays as a regression check. `crashes/http1_response_fuzz/`
   holds the two inputs that found its close-delimited body bug before the
-  harness landed; every other `crashes/` directory is empty (apart from
-  `.gitkeep`).
+  harness landed, and `crashes/toml_fuzz/` the two that found undefined
+  behaviour in toml++ v3.4.0 (#511); every other `crashes/` directory is empty
+  (apart from `.gitkeep`).
 
 ## CI
 
 Fuzzing itself is not a per-PR gate, because it is slow and its
 findings are non-deterministic. [`fuzz.yml`](../../.github/workflows/fuzz.yml)
-runs every harness weekly (default 120 s each, adjustable on a manual
-dispatch) and uploads any crashing input as an artifact. Findings open
+runs every harness weekly (default 120 s each, up to 1800 s on a manual
+dispatch) and uploads any crashing input as an artifact. A crash does not stop
+the harnesses after it; the job fails at the end and names each one that
+crashed. Findings open
 issues; they don't block PRs.
 
 Replaying `crashes/` is a hard gate on every PR. The gate is
