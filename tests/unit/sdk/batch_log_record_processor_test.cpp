@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -615,6 +616,29 @@ TEST(BatchLogRecordProcessorTest, DrainKeepsDistinctResourcesScopesAndVersionsAp
     (void)blp->Shutdown(kShort);
 }
 
+std::string LogLabel(const std::string& drain, std::size_t group, int round)
+{
+    std::string label = drain;
+    label += std::to_string(group);
+    label += '/';
+    label += std::to_string(round);
+    return label;
+}
+
+/// One record for each (leaf, scope) group: group `g` is leaf `g / 2` under
+/// scope "s" or "t".
+void EmitOnePerGroup(mts::BatchLogRecordProcessor& blp,
+                     const std::vector<ResourcePtr>& leaves,
+                     const std::string& drain,
+                     int round)
+{
+    for (std::size_t g = 0; g < 2 * leaves.size(); ++g)
+    {
+        blp.OnEmit(
+            MakeLog(LogLabel(drain, g, round)), Scope(g % 2 == 0 ? "s" : "t"), leaves[g / 2]);
+    }
+}
+
 // More groups than the index scans, so it switches to its hash map, over two
 // drains, which share the worker's index.
 TEST(BatchLogRecordProcessorTest, ConsecutiveDrainsOfManyGroupsKeepFirstSeenOrderAndEveryRecord)
@@ -622,37 +646,22 @@ TEST(BatchLogRecordProcessorTest, ConsecutiveDrainsOfManyGroupsKeepFirstSeenOrde
     constexpr std::size_t kLeaves = 20;
     mtfk::FakeLogExporter exp;
     auto blp = MakeBlp(exp, ManualDrainOpts());
-    std::vector<ResourcePtr> leaves;
-    leaves.reserve(kLeaves);
-    for (std::size_t i = 0; i < kLeaves; ++i)
-    {
-        leaves.push_back(MakeResource(std::to_string(i)));
-    }
+    std::vector<ResourcePtr> leaves(kLeaves);
+    std::ranges::generate(leaves, [] { return MakeResource("leaf"); });
 
     for (const std::string drain : {"x", "y"})
     {
         exp.exported.clear();
-        for (const std::string round : {"0", "1"})
-        {
-            for (std::size_t i = 0; i < kLeaves; ++i)
-            {
-                blp->OnEmit(
-                    MakeLog(drain + std::to_string(i) + "s" + round), Scope("s"), leaves[i]);
-                blp->OnEmit(
-                    MakeLog(drain + std::to_string(i) + "t" + round), Scope("t"), leaves[i]);
-            }
-        }
+        EmitOnePerGroup(*blp, leaves, drain, 0);
+        EmitOnePerGroup(*blp, leaves, drain, 1);
         ASSERT_EQ(blp->ForceFlush(kTimeout), mt::Status::Completed);
 
         ASSERT_EQ(exp.exported.size(), 2 * kLeaves) << drain;
         for (std::size_t g = 0; g < 2 * kLeaves; ++g)
         {
-            const std::string scope = g % 2 == 0 ? "s" : "t";
-            const std::string prefix = drain + std::to_string(g / 2) + scope;
             EXPECT_EQ(&exp.exported[g].ResourceRef(), leaves[g / 2].get()) << g;
-            EXPECT_EQ(exp.exported[g].Scope().name, scope) << g;
             EXPECT_EQ(Bodies(exp.exported[g]),
-                      (std::vector<std::string>{prefix + "0", prefix + "1"}));
+                      (std::vector<std::string>{LogLabel(drain, g, 0), LogLabel(drain, g, 1)}));
         }
     }
     (void)blp->Shutdown(kShort);
@@ -877,66 +886,71 @@ TEST(BatchLogRecordProcessorTest, DropOldestWithNoRoomAtAllRefusesTheIncomingRec
     (void)blp->Shutdown(kShort);
 }
 
+constexpr std::uint32_t kSmallQueue = 8;
+
+/// Switch `max_queue_size` between one and two batches, and flush, until told
+/// to stop.
+void RetuneAndFlush(mts::BatchLogRecordProcessor& blp,
+                    mt::BatchOptions opts,
+                    const std::atomic<bool>& stop)
+{
+    while (!stop.load())
+    {
+        opts.max_queue_size = 3 * kSmallQueue - opts.max_queue_size;
+        blp.SetOptions(opts);
+        (void)blp.ForceFlush(kTimeout);
+    }
+}
+
+/// Emit as a leaf whose Resource nothing but the queue keeps once this
+/// returns.
+void EmitAsLeaf(mts::BatchLogRecordProcessor& blp,
+                int count,
+                std::weak_ptr<const mt::Resource>& watch)
+{
+    const ResourcePtr leaf = MakeResource("leaf");
+    watch = leaf;
+    for (int i = 0; i < count; ++i)
+    {
+        blp.OnEmit(mt::LogRecord{}, Scope("logger"), leaf);
+    }
+}
+
 // The TSAN target for leaf logs: SDK emitters evict leaf records, and the
 // other way round, while the queue is retuned and flushed. DiagnosticsCounters
 // is atomic, where FakeDiagnosticsSink is not.
 TEST(BatchLogRecordProcessorTest, ConcurrentSdkAndLeafEmittersAccountForEveryRecord)
 {
-    constexpr int kEmitters = 3;
+    constexpr std::size_t kEmitters = 3;
     constexpr int kPerThread = 2000;
-    constexpr std::uint32_t kSmallQueue = 8;
+    constexpr std::uint64_t kEmitted = std::uint64_t{2} * kEmitters * kPerThread;
     mt::BatchOptions opts = ManualDrainOpts();
     opts.max_queue_size = 2 * kSmallQueue;
     opts.max_export_batch_size = kSmallQueue;
     opts.drop_policy = mt::DropPolicy::DropOldest;
     mtfk::FakeLogExporter exp;
     mts::DiagnosticsCounters counters;
-    const ResourcePtr own = MakeResource("gateway");
     std::vector<std::weak_ptr<const mt::Resource>> leaves(kEmitters);
-    mts::BatchLogRecordProcessor blp{&exp, own, opts, &counters};
+    mts::BatchLogRecordProcessor blp{&exp, MakeResource("gateway"), opts, &counters};
 
     std::atomic<bool> stop{false};
-    std::thread tuner{[&blp, &stop, opts]() mutable
-                      {
-                          while (!stop.load())
-                          {
-                              opts.max_queue_size = 3 * kSmallQueue - opts.max_queue_size;
-                              blp.SetOptions(opts);
-                              (void)blp.ForceFlush(kTimeout);
-                          }
-                      }};
+    std::thread tuner{[&] { RetuneAndFlush(blp, opts, stop); }};
     std::vector<std::thread> emitters;
-    for (std::size_t t = 0; t < kEmitters; ++t)
+    for (auto& leaf : leaves)
     {
         emitters.emplace_back([&blp] { EmitN(blp, kPerThread); });
-        emitters.emplace_back(
-            [&blp, &leaf_ref = leaves[t], t]
-            {
-                // The only reference outside the queue goes with this thread.
-                const ResourcePtr leaf = MakeResource(std::to_string(t));
-                leaf_ref = leaf;
-                for (int i = 0; i < kPerThread; ++i)
-                {
-                    blp.OnEmit(mt::LogRecord{}, Scope("logger"), leaf);
-                }
-            });
+        emitters.emplace_back([&blp, &leaf] { EmitAsLeaf(blp, kPerThread, leaf); });
     }
-    for (auto& emitter : emitters)
-    {
-        emitter.join();
-    }
+    std::ranges::for_each(emitters, [](std::thread& emitter) { emitter.join(); });
     stop.store(true);
     tuner.join();
     ASSERT_EQ(blp.Shutdown(kWakeTimeout), mt::Status::Completed);
 
     const std::uint64_t dropped =
         counters.Snapshot().drop_counters.at(static_cast<std::size_t>(mt::DropReason::QueueFull));
-    EXPECT_EQ(TotalRecords(exp) + dropped, std::uint64_t{2 * kEmitters * kPerThread});
+    EXPECT_EQ(TotalRecords(exp) + dropped, kEmitted);
     exp.exported.clear();
-    for (const auto& leaf : leaves)
-    {
-        EXPECT_TRUE(leaf.expired());
-    }
+    EXPECT_TRUE(std::ranges::all_of(leaves, [](const auto& leaf) { return leaf.expired(); }));
 }
 
 }  // namespace

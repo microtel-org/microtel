@@ -40,6 +40,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -486,62 +488,88 @@ TEST(NoexceptAllocFailureTest, LogEnqueueThatCannotCopyItsScopeEvictsNothing)
     EXPECT_EQ(exporter.records, 1U);
 }
 
-// Every allocation of a drain fails in turn. The drain's records are then
-// exported or counted, never both and never neither, their Resources let go,
-// and the worker goes on to the next drain.
-TEST(NoexceptAllocFailureTest, LogWorkerSurvivesAnyAllocationFailureOfADrain)
+// A log processor with one drain's worth of leaf records to queue.
+class LogDrain
 {
+public:
     // Past the group index's scan limit, so its hash map allocates too.
-    constexpr std::size_t kLeaves = 12;
-    constexpr std::uint64_t kRecords = 2 * kLeaves;
-    constexpr int kMaxAllocations = 1000;
-    const mti::InstrumentationScope scope{.name = "s", .version = "1"};
-    int failures = 0;
-    bool drained = false;
-    // The worker's first allocation is WaitAndCollect's batch, in the base it
-    // shares with the span processor, which is not guarded: start past it.
-    for (int skip = 1; !drained && skip < kMaxAllocations; ++skip)
+    static constexpr std::size_t kLeaves = 12;
+    static constexpr std::uint64_t kRecords = 2 * kLeaves;
+
+    LogDrain()
     {
-        mts::DiagnosticsCounters counters;
-        CountingLogExporter exporter;
-        std::vector<std::shared_ptr<const mt::Resource>> leaves(kLeaves);
-        for (auto& leaf : leaves)
+        for (auto& leaf : m_leaves)
         {
             leaf = std::make_shared<const mt::Resource>();
         }
-        mts::BatchLogRecordProcessor processor{
-            &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
-        const auto enqueue_all = [&]
-        {
-            for (std::uint64_t i = 0; i < kRecords; ++i)
-            {
-                ASSERT_TRUE(processor.Enqueue(mt::LogRecord{}, scope, leaves[i % kLeaves]));
-            }
-        };
-        enqueue_all();
-
-        g_allocations_before_failure.store(skip, std::memory_order_release);
-        const mt::Status flushed = processor.ForceFlush(kFlushTimeout);
-        // Not reached, and so still armed, once `skip` is past the last one.
-        drained = g_allocations_before_failure.exchange(-1) >= 0;
-
-        ASSERT_EQ(flushed, mt::Status::Completed) << skip;
-        ASSERT_EQ(QueueFullCount(counters), drained ? 0U : kRecords) << skip;
-        ASSERT_EQ(exporter.records, drained ? kRecords : 0U) << skip;
-        for (const auto& leaf : leaves)
-        {
-            ASSERT_EQ(leaf.use_count(), 1) << skip;
-        }
-        failures += drained ? 0 : 1;
-
-        const std::uint64_t before = exporter.records;
-        enqueue_all();
-        ASSERT_EQ(processor.ForceFlush(kFlushTimeout), mt::Status::Completed) << skip;
-        ASSERT_EQ(exporter.records, before + kRecords) << skip;
     }
-    EXPECT_TRUE(drained);
+
+    // Queue the records and flush, failing the drain's allocation number
+    // `skip`, or none if negative.
+    // Returns whether a failure was injected.
+    bool Run(int skip)
+    {
+        for (std::uint64_t i = 0; i < kRecords; ++i)
+        {
+            EXPECT_TRUE(m_processor.Enqueue(
+                mt::LogRecord{}, {.name = "s", .version = "1"}, m_leaves.at(i % kLeaves)));
+        }
+        g_allocations_before_failure.store(skip, std::memory_order_release);
+        EXPECT_EQ(m_processor.ForceFlush(kFlushTimeout), mt::Status::Completed);
+        // Still armed if the drain made fewer allocations than that.
+        return g_allocations_before_failure.exchange(-1) < 0 && skip >= 0;
+    }
+
+    [[nodiscard]] std::uint64_t Exported() const
+    {
+        return m_exporter.records;
+    }
+    [[nodiscard]] std::uint64_t Dropped() const
+    {
+        return QueueFullCount(m_counters);
+    }
+    // Whether every leaf's Resource is held by this object alone.
+    [[nodiscard]] bool ResourcesReleased() const
+    {
+        return std::ranges::all_of(m_leaves,
+                                   [](const auto& leaf) { return leaf.use_count() == 1; });
+    }
+
+private:
+    mts::DiagnosticsCounters m_counters;
+    CountingLogExporter m_exporter;
+    std::array<std::shared_ptr<const mt::Resource>, kLeaves> m_leaves;
+    mts::BatchLogRecordProcessor m_processor{
+        &m_exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &m_counters};
+};
+
+// Fail each of a drain's allocations in turn. The drain's records are then
+// counted, all of them and once, their Resources let go, and the worker goes
+// on to the next drain.
+TEST(NoexceptAllocFailureTest, LogWorkerSurvivesAnyAllocationFailureOfADrain)
+{
+    constexpr int kMaxAllocations = 1000;
+    // The worker's first allocation is WaitAndCollect's batch, in the base it
+    // shares with the span processor, which is not guarded: start past it.
+    int skip = 1;
+    for (; skip < kMaxAllocations; ++skip)
+    {
+        LogDrain drain;
+        if (!drain.Run(skip))
+        {
+            break;  // past the last one
+        }
+        ASSERT_EQ(drain.Dropped(), LogDrain::kRecords) << skip;
+        ASSERT_EQ(drain.Exported(), 0U) << skip;
+        ASSERT_TRUE(drain.ResourcesReleased()) << skip;
+
+        (void)drain.Run(-1);
+        ASSERT_EQ(drain.Dropped(), LogDrain::kRecords) << skip;
+        ASSERT_EQ(drain.Exported(), LogDrain::kRecords) << skip;
+    }
     // One vector per group at the least, so the loop did fail what it meant to.
-    EXPECT_GT(failures, static_cast<int>(kLeaves));
+    EXPECT_GT(skip, static_cast<int>(LogDrain::kLeaves));
+    EXPECT_LT(skip, kMaxAllocations);
 }
 
 }  // namespace

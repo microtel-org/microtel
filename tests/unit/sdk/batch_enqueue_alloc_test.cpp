@@ -179,6 +179,25 @@ double AllocationsPerSpanEnd(const mti::InstrumentationScope& scope)
     return static_cast<double>(allocations) / static_cast<double>(kRecords);
 }
 
+/// Emit @p records as the SDK does, or as a leaf's if @p resource is set.
+void EmitAll(mt::sdk::BatchLogRecordProcessor& blp,
+             std::vector<mt::LogRecord>& records,
+             const mti::InstrumentationScope& scope,
+             const std::shared_ptr<const mt::Resource>& resource)
+{
+    for (auto& record : records)
+    {
+        if (resource != nullptr)
+        {
+            blp.OnEmit(std::move(record), scope, resource);
+        }
+        else
+        {
+            blp.OnEmit(std::move(record), scope);
+        }
+    }
+}
+
 /// Allocations per `OnEmit` on a log processor, for records of scope
 /// @p scope, in a steady state: an SDK record's, or a leaf record's if
 /// @p resource is set.
@@ -195,17 +214,7 @@ double AllocationsPerLogEmit(const mti::InstrumentationScope& scope,
         std::vector<mt::LogRecord> records(kRecords);
 
         const std::size_t before = AllocationCount();
-        for (auto& record : records)
-        {
-            if (resource != nullptr)
-            {
-                blp.OnEmit(std::move(record), scope, resource);
-            }
-            else
-            {
-                blp.OnEmit(std::move(record), scope);
-            }
-        }
+        EmitAll(blp, records, scope, resource);
         allocations = AllocationCount() - before;
 
         EXPECT_EQ(blp.ForceFlush(std::chrono::seconds(5)), mt::Status::Completed);
