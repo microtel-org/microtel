@@ -1252,8 +1252,10 @@ A processor drain of leaf logs is one `LogBatchHandle` per leaf and scope, so
 `ExportLogsServiceRequest` has the one field `repeated ResourceLogs
 resource_logs = 1`), up to `max_export_batch_size` records and, on an
 application `ExportTransport`, its `max_request_bytes`. It sends the requests
-exactly as the metric exporter does, through the same code (`SendJoined`), so a
-stream's records stay in order. Its queue is budgeted in records,
+one after another through the metric exporter's code (`SendJoined`), so a
+stream's records stay in order, but each request has its own `export_deadline`
+and retries: lost log records do not come back with the next collection, so a
+failed request must not cost the rest of the drain. Its queue is budgeted in records,
 256 × `max_export_batch_size`, for the reason the trace queue is budgeted in
 spans: a bound of 256 handles is less than one 512-record drain from 512
 leaves. The processor hands its batches over one `Export` at a time, so a drain

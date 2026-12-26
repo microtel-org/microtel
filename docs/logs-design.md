@@ -140,12 +140,14 @@ trace and metric exporters.
 `max_request_bytes` ([ICP 0056](icps/0056-log-requests-join-under-max-request-bytes.md));
 over HTTP and gRPC there is no byte cap. A processor drain is one batch per
 `(Resource, InstrumentationScope)`, so with leaf logs it can be hundreds of
-small ones. A drain that needs more than one request sends them as the metric
-exporter does ([`leaf-concentrator-design.md`](leaf-concentrator-design.md)
-§3.6.1): one after another in queue order, each resolved before the next,
-under one `export_deadline` that each delivered request restarts. A batch
-whose encoding failed is never joined, since it would vanish from the request
-and be counted as delivered with it.
+small ones. A drain that needs more than one request sends them one after
+another in queue order, each resolved before the next. Each has its own
+`export_deadline` and retries, unlike the metric exporter's
+([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1), so a
+request that fails costs its own batches and not the backlog behind it. Once
+`Shutdown` has stopped waiting, nothing more is sent. A batch whose encoding
+failed is never joined, since it would vanish from the request and be counted
+as delivered with it.
 
 **Its queue is bounded in records**, 256 × `max_export_batch_size` of them, as
 the trace exporter's is in spans (issue #345). A batch larger than the whole
