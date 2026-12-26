@@ -751,10 +751,10 @@ struct ExporterPack
 [[nodiscard]] ExporterPack BuildExporters(
     wire::OtlpEncoder* encoder,
     [[maybe_unused]] const std::shared_ptr<const Resource>& resource,
-                                          internal::ITransport* transport,
-                                          internal::IAuthProvider* auth,
-                                          const config::Config& cfg,
-                                          internal::IDiagnosticsSink* diag)
+    internal::ITransport* transport,
+    internal::IAuthProvider* auth,
+    const config::Config& cfg,
+    internal::IDiagnosticsSink* diag)
 {
     auto codec = BuildWireCodec(transport,
                                 cfg,
@@ -832,10 +832,10 @@ struct ExporterPack
 [[nodiscard]] ExporterPack BuildCustomExporters(
     wire::OtlpEncoder* encoder,
     [[maybe_unused]] const std::shared_ptr<const Resource>& resource,
-                                                wire::ExportTransportChannel* channel,
-                                                const ExportTransportOptions& opts,
-                                                const config::Config& cfg,
-                                                internal::IDiagnosticsSink* diag)
+    wire::ExportTransportChannel* channel,
+    const ExportTransportOptions& opts,
+    const config::Config& cfg,
+    internal::IDiagnosticsSink* diag)
 {
     const auto cancel = [channel] { channel->CancelInFlight(); };
     ExporterPack pack;
@@ -1365,13 +1365,17 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
     {
         export_channel =
             std::make_unique<wire::ExportTransportChannel>(std::move(export_transport));
-        exporters = BuildCustomExporters(
-            encoder.get(), resource, export_channel.get(), *export_transport_opts, cfg, diagnostics.get());
+        exporters = BuildCustomExporters(encoder.get(),
+                                         resource,
+                                         export_channel.get(),
+                                         *export_transport_opts,
+                                         cfg,
+                                         diagnostics.get());
     }
     else
     {
-        exporters =
-            BuildExporters(encoder.get(), resource, transport.get(), auth.get(), cfg, diagnostics.get());
+        exporters = BuildExporters(
+            encoder.get(), resource, transport.get(), auth.get(), cfg, diagnostics.get());
     }
 
     // --- Step 10: processor -------------------------------------------------

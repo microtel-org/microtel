@@ -133,10 +133,10 @@ public:
     /// @param clock non-owning steady clock for the retry budget, or `nullptr`
     ///        for `std::chrono::steady_clock`. Borrowed, as `diag` is.
     explicit OtlpLeafLogExporter(internal::ILogEncoder* encoder,
-                             internal::IWireCodec* codec,
-                             OtlpLeafLogExporterConfig config = {},
-                             internal::IDiagnosticsSink* diag = nullptr,
-                             internal::ISteadyClock* clock = nullptr) noexcept;
+                                 internal::IWireCodec* codec,
+                                 OtlpLeafLogExporterConfig config = {},
+                                 internal::IDiagnosticsSink* diag = nullptr,
+                                 internal::ISteadyClock* clock = nullptr) noexcept;
 
     ~OtlpLeafLogExporter() noexcept override;
 

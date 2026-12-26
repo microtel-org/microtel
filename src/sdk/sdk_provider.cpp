@@ -13,8 +13,8 @@
 
 #include "common/config/config_validator.hpp"
 #include "common/deadline.hpp"
-#include "common/lifecycle.hpp"
 #include "common/internal_log.hpp"
+#include "common/lifecycle.hpp"
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/batch_span_processor.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR

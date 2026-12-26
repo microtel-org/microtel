@@ -21,10 +21,10 @@ constexpr std::string_view kFailureStage = "leaf log export failed at wire codec
 constexpr std::string_view kNotSentStage = "leaf log export: not sent, Shutdown had timed out";
 
 OtlpLeafLogExporter::OtlpLeafLogExporter(internal::ILogEncoder* encoder,
-                                 internal::IWireCodec* codec,
-                                 OtlpLeafLogExporterConfig config,
-                                 internal::IDiagnosticsSink* diag,
-                                 internal::ISteadyClock* clock) noexcept
+                                         internal::IWireCodec* codec,
+                                         OtlpLeafLogExporterConfig config,
+                                         internal::IDiagnosticsSink* diag,
+                                         internal::ISteadyClock* clock) noexcept
     : Base(config.retry_policy, diag, clock),
       m_encoder(encoder),
       m_codec(codec),
@@ -39,7 +39,7 @@ OtlpLeafLogExporter::~OtlpLeafLogExporter() noexcept
 }
 
 void OtlpLeafLogExporter::ProcessBatches(std::vector<internal::LogBatchHandle>& batches,
-                                     std::vector<bool>& delivered)
+                                         std::vector<bool>& delivered)
 {
     std::vector<std::size_t> records;
     records.reserve(batches.size());
