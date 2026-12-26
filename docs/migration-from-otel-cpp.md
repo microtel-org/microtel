@@ -71,6 +71,8 @@ first export.
 **A worked example:** [`examples/otel-demo-currency`](../examples/otel-demo-currency/)
 moves the OpenTelemetry Demo's C++ service to the shim, with the full patch and a
 field-by-field comparison of what the two builds export.
+[`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results for
+other open-source applications and what each needed.
 
 ## Dependency-graph diff
 
