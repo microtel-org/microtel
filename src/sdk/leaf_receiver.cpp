@@ -383,27 +383,29 @@ bool SdkLeafReceiver::AdmitMetrics(const IngestRequest& request,
     }
     payload.metrics = std::move(*decoded);
 
-    // Whole payload or nothing (§4.1): one ResourceMetrics, its envelope, and
+    // Whole payload or nothing (§4.1): each ResourceMetrics' envelope, and
     // every metric valid for its sender — a leaf's by the leaf's rules, an
     // undeclared full node's (checked against its config by Identify) by
-    // OTLP's.
-    if (payload.metrics.size() != 1)
+    // OTLP's. A leaf sends exactly one; a full node one per meter scope, or
+    // per leaf it forwards (#640).
+    const bool only = payload.metrics.size() == 1;
+    for (const auto& rm : payload.metrics)
+    {
+        const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rm.resource));
+        const auto mode = CheckWireInfo(info, LeafSignal::Metrics);
+        const bool valid = info.declared ? only && LeafMetricsValid(rm) : NodeMetricsValid(rm);
+        if (!mode.has_value() || !valid)
+        {
+            break;
+        }
+        payload.modes.push_back(*mode);
+        payload.resources.push_back(&rm.resource);
+    }
+    if (payload.metrics.empty() || payload.modes.size() != payload.metrics.size())
     {
         result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
         return false;
     }
-    const auto& rm = payload.metrics.front();
-    const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rm.resource));
-    const auto mode = CheckWireInfo(info, LeafSignal::Metrics);
-    const bool valid =
-        mode.has_value() && (info.declared ? LeafMetricsValid(rm) : NodeMetricsValid(rm));
-    if (!valid)
-    {
-        result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
-        return false;
-    }
-    payload.modes.push_back(*mode);
-    payload.resources.push_back(&rm.resource);
     return true;
 }
 
@@ -731,9 +733,14 @@ std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& pay
 
 bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
 {
-    auto& rm = payload.metrics.front();
+    // A leaf's payload has one ResourceMetrics. A full node's may have more,
+    // but no header: they share the first's info, mode and correction.
     const LeafWireInfo& info = payload.infos.front();
-    const auto points = static_cast<std::uint32_t>(DecodedPoints(rm));
+    std::uint32_t points = 0;
+    for (const auto& rm : payload.metrics)
+    {
+        points += static_cast<std::uint32_t>(DecodedPoints(rm));
+    }
     BootUpdate boot;
     if (info.declared && !SequenceMetrics(payload, boot))
     {
@@ -745,8 +752,6 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     m_counters.metric_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_measurements),
                                              std::memory_order_relaxed);
-    m_counters.resource_attributes_dropped.fetch_add(rm.dropped_resource_attributes,
-                                                     std::memory_order_relaxed);
 
     bool fell_back = false;
     const TimeCorrection correction =
@@ -756,32 +761,56 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         m_counters.time_fallbacks.fetch_add(1, std::memory_order_relaxed);
     }
     // A leaf's start comes from the per-boot cache; a full node's is its own.
-    ApplyMetricTimes(rm, correction, info.declared ? boot.decision.metric_start : std::nullopt);
-
-    // A full node's Summary points, and its histogram points with no sum,
-    // have no MetricData: dropped and counted (§4.1).
-    result.metric_points_dropped =
-        static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
+    const auto start = info.declared ? boot.decision.metric_start : std::nullopt;
+    std::vector<LeafScopeMetrics> scopes;
+    for (std::size_t i = 0; i < payload.metrics.size(); ++i)
+    {
+        auto& rm = payload.metrics[i];
+        m_counters.resource_attributes_dropped.fetch_add(rm.dropped_resource_attributes,
+                                                         std::memory_order_relaxed);
+        // A full node's Summary points, and its histogram points with no sum,
+        // have no MetricData: dropped and counted (§4.1).
+        result.metric_points_dropped +=
+            static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
+        ApplyMetricTimes(rm, correction, start);
+        TakeScopes(payload, i, scopes);
+    }
     if (points == 0)
     {
         // Nothing to hold: no empty leaf snapshot, and no full-node entry the
         // queue's point cap could not see (§4.2).
         return true;
     }
-    DropEmptyMetrics(rm);
-    auto resource = ResourceFor(payload, 0);
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
         .leaf_id = std::move(payload.leaf_id),
         .full_node = !info.declared,
         .boot_epoch = boot.decision.epoch,
         .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
         .incarnation = boot.incarnation,
-        .resource = std::move(resource),
-        .scopes = std::move(rm.scopes),
+        .scopes = std::move(scopes),
         .points = points,
     });
     (taken ? result.metric_points_accepted : result.metric_points_dropped) += points;
     return true;
+}
+
+void SdkLeafReceiver::TakeScopes(Payload& payload,
+                                 std::size_t index,
+                                 std::vector<LeafScopeMetrics>& scopes)
+{
+    auto& rm = payload.metrics.at(index);
+    DropEmptyMetrics(rm);
+    if (rm.scopes.empty())
+    {
+        return;
+    }
+    const auto resource = ResourceFor(payload, index);
+    for (auto& scope : rm.scopes)
+    {
+        scopes.push_back(LeafScopeMetrics{.resource = resource,
+                                          .scope = std::move(scope.scope),
+                                          .metrics = std::move(scope.metrics)});
+    }
 }
 
 bool SdkLeafReceiver::SequenceMetrics(const Payload& payload, BootUpdate& boot)

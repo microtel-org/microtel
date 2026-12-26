@@ -443,7 +443,7 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 |---|---|---|
 | decoder | `IOtlpMetricsDecoder` (new internal interface), upb, in `src/wire/encoder/` | `IOtlpLogsDecoder` (new), same |
 | envelope | `IngestRequest::signal`, the payload's `microtel.leaf.signal`, and the decoded request type must all agree; any disagreement is `Malformed` | same |
-| validation (whole payload, as §3.4) | proto 2, one ResourceMetrics; from a leaf: Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a non-zero `dropped_logs` |
+| validation (whole payload, as §3.4) | at least one ResourceMetrics, each checked before any is accepted; from a leaf: proto 2, exactly one ResourceMetrics, Sum, Gauge and Histogram only, cumulative, `start <= time`, histogram bucket count = bounds + 1 | proto 2; severity 0–24; `trace_id` empty or 16 bytes, `span_id` empty or 8; at least one record or a non-zero `dropped_logs` |
 | sequence and boot | §4.3 | §4.3 |
 | Resource | §4.4, unchanged; every `microtel.leaf.*` key stripped | same |
 | time | `time_unix_nano` by the leaf's mode; `start_time_unix_nano` from the per-boot cache (§4.3) | `time_unix_nano` by the leaf's mode; `observed_time_unix_nano` = receipt |
@@ -451,6 +451,8 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
 | into | the leaf metrics queue (§4.2), drained by a composite producer on the reader's next collection; never re-aggregated, no temporality applied | the `BatchLogRecordProcessor` queue, with the leaf's Resource (below) |
 | when the signal is not configured on the Provider | `IngestStatus::Disabled` | `IngestStatus::Disabled` |
 
+- **A full node may send several ResourceMetrics.** Its exporter joins a drain into one request with one ResourceMetrics per batch: per meter scope or, from a chained concentrator, per leaf (ICP 0054). None may carry a `microtel.leaf.*` key: an empty payload, or one with a leaf's ResourceMetrics among several, is `Malformed`. `max_metric_points_per_payload` counts across all of them. They stay one payload, which the queue (§4.2) takes whole or not at all.
+- **To keep a chained concentrator's leaves apart**, set `leaf_id_attribute = ""` on the receiving side: by default one id is written over every ResourceMetrics, and series of two leaves can merge ([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §4.1).
 - **From a sender configured `unix`** (a full node, ICP 0036), any valid point type is forwarded, exponential histograms included. `Summary` points are dropped and counted, and so are histogram and exponential-histogram points with no `sum`, which `HistogramPoint` cannot hold; the rest of the payload is forwarded. A leaf always sends a histogram's `sum`, so from a leaf a point without one makes the payload `Malformed`.
 - **The decode-arena factor** (§3.7) is re-measured per schema against the new golden vectors and fuzz corpora, and pinned by each decoder's test.
 

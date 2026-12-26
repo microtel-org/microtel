@@ -189,6 +189,21 @@ mti::DecodedResourceMetrics LeafPayload(const Header& h, std::int64_t value = 1)
     return Metrics(Reserved(h),
                    {CumulativeSum({Point(value, encoded - (kEncode - kAttach), encoded)})});
 }
+
+/// One ResourceMetrics of a full node's payload: one delta point of @p value
+/// under @p scope.
+mti::DecodedResourceMetrics NodeMetrics(std::string scope,
+                                        std::int64_t value,
+                                        std::vector<mt::KeyValue> resource = {
+                                            {.key = "service.name", .value = std::string{"node"}}})
+{
+    auto metric = CumulativeSum({Point(value, kArrival - kSecond, kArrival)});
+    std::get<mti::SumData>(metric.data).temporality = mti::AggregationTemporality::Delta;
+    auto rm = Metrics(std::move(resource), {std::move(metric)});
+    rm.scopes.front().scope.name = std::move(scope);
+    return rm;
+}
+
 // One byte is enough: the mock decoders never read the payload.
 constexpr std::byte kOneByte[1] = {std::byte{0}};
 
@@ -276,6 +291,14 @@ public:
         metrics_decoder->result_to_return = std::move(v);
     }
 
+    /// Ingest a payload holding every ResourceMetrics of @p payload.
+    mt::IngestResult SendSeveral(mts::SdkLeafReceiver& rx,
+                                 std::vector<mti::DecodedResourceMetrics> payload) const
+    {
+        metrics_decoder->result_to_return = std::move(payload);
+        return rx.Ingest(MetricsRequest());
+    }
+
     /// Ingest @p payload as a metrics payload received at @p received.
     mt::IngestResult Send(mts::SdkLeafReceiver& rx,
                           mti::DecodedResourceMetrics payload,
@@ -351,12 +374,13 @@ TEST_F(LeafReceiverMetricsTest, AnAcceptedPayloadReachesTheSinkWithTheLeafsResou
     EXPECT_FALSE(batch.full_node);
     EXPECT_EQ(batch.seq, 1U);
     EXPECT_EQ(batch.points, 1U);
-    ASSERT_NE(batch.resource, nullptr);
-    for (const auto& kv : batch.resource->Attributes())
+    const auto& resource = batch.scopes.at(0).resource;
+    ASSERT_NE(resource, nullptr);
+    for (const auto& kv : resource->Attributes())
     {
         EXPECT_FALSE(kv.key.starts_with("microtel.leaf.")) << kv.key;
     }
-    const auto& attrs = batch.resource->Attributes();
+    const auto& attrs = resource->Attributes();
     EXPECT_NE(std::ranges::find(attrs, "device.id", &mt::KeyValue::key), attrs.end());
     EXPECT_EQ(std::get<std::int64_t>(FirstNumberPoint(batch).value), 42);
 
@@ -453,16 +477,20 @@ TEST_F(LeafReceiverMetricsTest, ATracePayloadDeclaringASignalIsMalformed)
     EXPECT_TRUE(processor.received_spans.empty());
 }
 
-TEST_F(LeafReceiverMetricsTest, AMetricsPayloadWithOtherThanOneResourceMetricsIsMalformed)
+TEST_F(LeafReceiverMetricsTest, NoResourceMetricsOrALeafsAmongSeveralIsMalformed)
 {
+    // Unix, so that the undeclared ones alone would be accepted.
+    options.default_time_mode = mt::LeafTimeMode::Unix;
     auto rx = Make();
-    metrics_decoder->result_to_return = std::vector<mti::DecodedResourceMetrics>{};
-    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::Malformed);
-    std::vector<mti::DecodedResourceMetrics> two;
-    two.push_back(LeafPayload({}));
-    two.push_back(LeafPayload({}));
-    metrics_decoder->result_to_return = std::move(two);
-    EXPECT_EQ(rx->Ingest(MetricsRequest()).status, mt::IngestStatus::Malformed);
+    const auto leaf = LeafPayload({});
+    const auto node = NodeMetrics("net", 1);
+    EXPECT_EQ(SendSeveral(*rx, {}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(SendSeveral(*rx, {leaf, leaf}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(SendSeveral(*rx, {leaf, node}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(SendSeveral(*rx, {node, leaf}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadMalformed), 4U);
+    EXPECT_EQ(rx->Stats().payloads_rejected, 4U);
+    EXPECT_TRUE(metrics_sink.offered.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -593,6 +621,98 @@ TEST_F(LeafReceiverMetricsTest, AFullNodesPayloadIsForwardedAsSentAndItsSummaryC
     EXPECT_EQ(LastStart(), kArrival - kSecond) << "a full node's timestamps are used unchanged";
     EXPECT_EQ(LastTime(), kArrival);
     EXPECT_EQ(rx->Stats().leaves_tracked, 1U);
+}
+
+// #640: a full node's exporter joins its meter scopes into one request, one
+// ResourceMetrics each. They are one payload: one offer, counted once.
+TEST_F(LeafReceiverMetricsTest, AFullNodesResourceMetricsAreOneOffer)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    auto net = NodeMetrics("net", 1);
+    net.summary_metrics = 1;
+    net.summary_points = 2;
+    net.dropped_resource_attributes = 1;
+    auto disk = NodeMetrics("disk", 2);
+    disk.points_without_sum = 3;
+    disk.dropped_resource_attributes = 1;
+    // Only what is dropped: it leaves no scope behind.
+    mti::DecodedResourceMetrics emptied;
+    emptied.summary_metrics = 1;
+    emptied.summary_points = 4;
+
+    const auto r = SendSeveral(*rx, {net, emptied, disk});
+
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 2U);
+    EXPECT_EQ(r.metric_points_dropped, 9U);
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& batch = metrics_sink.offered.front();
+    EXPECT_TRUE(batch.full_node);
+    EXPECT_EQ(batch.points, 2U);
+    ASSERT_EQ(batch.scopes.size(), 2U);
+    EXPECT_EQ(batch.scopes[0].scope.name, "net");
+    EXPECT_EQ(batch.scopes[1].scope.name, "disk");
+    EXPECT_EQ(batch.scopes[0].resource, batch.scopes[1].resource)
+        << "the same declared Resource is resolved once";
+    for (const auto& scope : batch.scopes)
+    {
+        const auto& point = std::get<mti::SumData>(scope.metrics.at(0).data).points.at(0);
+        EXPECT_EQ(NsOf(point.start_time), kArrival - kSecond) << scope.scope.name;
+        EXPECT_EQ(NsOf(point.time), kArrival) << scope.scope.name;
+    }
+    const auto stats = rx->Stats();
+    EXPECT_EQ(stats.metric_payloads_accepted, 1U);
+    EXPECT_EQ(stats.leaves_tracked, 1U);
+    EXPECT_EQ(stats.resource_attributes_dropped, 2U);
+    EXPECT_EQ(stats.payloads_lost + stats.payloads_duplicate + stats.payloads_stale, 0U)
+        << "a full node has no sequence state";
+}
+
+TEST_F(LeafReceiverMetricsTest, OneInvalidResourceMetricsRefusesTheWholePayload)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    const auto good = NodeMetrics("net", 1);
+    const auto bad = Metrics({}, {HistogramMetric(Histogram(3, 2))});
+    EXPECT_EQ(SendSeveral(*rx, {good, bad}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(SendSeveral(*rx, {bad, good}).status, mt::IngestStatus::Malformed);
+    EXPECT_EQ(Drops(sink, mt::DropReason::LeafPayloadMalformed), 2U);
+    EXPECT_TRUE(metrics_sink.offered.empty());
+}
+
+// A chained concentrator's leaves arrive as one sender's: the transport id is
+// written over each declared one, as for spans, and one conflict is counted.
+TEST_F(LeafReceiverMetricsTest, OneTransportIdIsWrittenOverEveryResourceMetrics)
+{
+    options.default_time_mode = mt::LeafTimeMode::Unix;
+    auto rx = Make();
+    const auto from = [](std::string id, std::string host, std::int64_t value)
+    {
+        return NodeMetrics("leaf-lib",
+                           value,
+                           {{.key = "device.id", .value = std::move(id)},
+                            {.key = "host.name", .value = std::move(host)}});
+    };
+    const auto r = SendSeveral(*rx, {from("a", "h1", 1), from("b", "h2", 2)});
+
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    ASSERT_EQ(metrics_sink.offered.size(), 1U);
+    const auto& scopes = metrics_sink.offered.front().scopes;
+    ASSERT_EQ(scopes.size(), 2U);
+    std::vector<std::string> hosts;
+    for (const auto& scope : scopes)
+    {
+        const auto& attrs = scope.resource->Attributes();
+        const auto id = std::ranges::find(attrs, "device.id", &mt::KeyValue::key);
+        ASSERT_NE(id, attrs.end());
+        EXPECT_EQ(std::get<std::string>(id->value), kLeaf);
+        const auto host = std::ranges::find(attrs, "host.name", &mt::KeyValue::key);
+        ASSERT_NE(host, attrs.end());
+        hosts.push_back(std::get<std::string>(host->value));
+    }
+    EXPECT_EQ(hosts, (std::vector<std::string>{"h1", "h2"})) << "each keeps its own Resource";
+    EXPECT_EQ(rx->Stats().leaf_id_conflicts, 1U);
 }
 
 // Decision of 2026-12-01 (design §4.1): a full node's histogram point with no

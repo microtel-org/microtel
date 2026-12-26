@@ -616,6 +616,20 @@ TEST(OtlpMetricsDecoderTest, PointsBeyondTheLimitAreTooLarge)
               mti::DecodeFailure::TooLarge);
 }
 
+TEST(OtlpMetricsDecoderTest, ThePointLimitSpansEveryResourceMetrics)
+{
+    // Two requests' bytes joined are one request with both ResourceMetrics.
+    auto bytes = Encode({Counter("a", {IntPoint(1), IntPoint(2)})});
+    const auto second = Encode({Counter("b", {IntPoint(3)})});
+    bytes.insert(bytes.end(), second.begin(), second.end());
+    const auto decoded =
+        Decode(bytes, {.max_points = 3, .max_depth = 16, .max_arena_bytes = 1U << 20U});
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->size(), 2U);
+    EXPECT_EQ(FailureOf(bytes, {.max_points = 2, .max_depth = 16, .max_arena_bytes = 1U << 20U}),
+              mti::DecodeFailure::TooLarge);
+}
+
 TEST(OtlpMetricsDecoderTest, SummaryPointsCountAgainstTheLimit)
 {
     const auto bytes = Build(

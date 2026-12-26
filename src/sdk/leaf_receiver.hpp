@@ -196,11 +196,15 @@ private:
     /// sample. @return the anchor, unset when there is none to use.
     [[nodiscard]] std::optional<std::int64_t> ObserveTraceBoot(const Payload& payload,
                                                                std::size_t index);
-    /// Sequence, time correction and hand-off of an admitted metrics payload;
-    /// a batch with no point is not offered. Moves the leaf id out.
+    /// Sequence, time correction and hand-off of an admitted metrics payload,
+    /// all of it in one offer, so the sink takes it whole or not at all; a
+    /// batch with no point is not offered. Moves the leaf id out.
     /// @return false when the payload was dropped whole as a duplicate, late
     ///         or stale one.
     [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
+    /// Move what ResourceMetrics @p index has points for to @p scopes, under
+    /// its resolved Resource.
+    void TakeScopes(Payload& payload, std::size_t index, std::vector<LeafScopeMetrics>& scopes);
     /// The leaf's boot and sequence state for a metrics payload from a leaf,
     /// counted; false when the payload is to be dropped.
     [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);

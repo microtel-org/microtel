@@ -24,7 +24,8 @@
 //
 // A structured input picks, independently, the request type (a trace or a
 // metrics request), every reserved key (`microtel.leaf.signal` included:
-// absent or any of 0-3), the points or spans, and their shapes. The names it
+// absent or any of 0-3), the points or spans, and their shapes, and, for a
+// metrics request, up to two more ResourceMetrics. The names it
 // gives metrics and spans can never decode as the other type, so a
 // structured request that carries anything decodes only as its own type.
 //
@@ -46,12 +47,14 @@
 //      time` on every point and no metric without one; the queue, smaller
 //      than a payload may be, counts whatever it refused as `queue_full`,
 //      within the dropped count.
-//   6. Each decode arena stayed within its cap, and the cap was
+//   6. An accepted metrics payload holds at least one ResourceMetrics, and
+//      only one if any has a leaf header (#640).
+//   7. Each decode arena stayed within its cap, and the cap was
 //      16 x max_payload_bytes + 16 KiB.
 //
 // Seeds under corpus/leaf_metrics_ingest_fuzz/ are the leaf's golden metrics
-// and trace vectors under each IngestRequest::signal, structured inputs, and
-// truncations of each.
+// and trace vectors under each IngestRequest::signal, structured inputs,
+// payloads of several ResourceMetrics, and truncations of each.
 //
 // Repro:
 //   ./build-fuzz/tests/fuzz/leaf_metrics_ingest_fuzz <crash_file>
@@ -72,6 +75,7 @@
 #include "sdk/leaf_metrics.hpp"
 #include "sdk/leaf_metrics_queue.hpp"
 #include "sdk/leaf_receiver.hpp"
+#include "sdk/leaf_resource.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
@@ -123,6 +127,7 @@ constexpr std::array<std::string_view, 3> kMetricNames{"m0", "m1", "m2"};
 constexpr std::array<std::string_view, 3> kSpanNames{"op", "go", "work"};
 constexpr std::size_t kMaxItems = 6;
 constexpr std::size_t kMaxBounds = 4;
+constexpr std::size_t kMaxMoreResourceMetrics = 2;
 
 void Require(bool condition)
 {
@@ -213,7 +218,8 @@ struct Built
     /// The span or point count, so an empty request (whose type no decode can
     /// tell) is known.
     std::size_t items = 0;
-    /// The declared `microtel.leaf.signal`, if the header carries one.
+    /// The declared `microtel.leaf.signal`, if a header carries one; the last,
+    /// for a request of several ResourceMetrics.
     std::optional<std::int64_t> declared_signal;
 };
 
@@ -245,8 +251,9 @@ std::vector<mt::KeyValue> FuzzedResource(ByteReader& fdp, Built& built)
     }
     constexpr std::int64_t kTime = 1'000'000'000'000;
     Put(attrs, "microtel.leaf.proto", MaybeInt(fdp, 0, 3));
-    built.declared_signal = MaybeInt(fdp, 0, 3);
-    Put(attrs, "microtel.leaf.signal", built.declared_signal);
+    const auto signal = MaybeInt(fdp, 0, 3);
+    built.declared_signal = signal.has_value() ? signal : built.declared_signal;
+    Put(attrs, "microtel.leaf.signal", signal);
     Put(attrs, "microtel.leaf.seq", MaybeInt(fdp, -1, 100));
     Put(attrs, "microtel.leaf.time_mode", MaybeInt(fdp, 0, 3));
     Put(attrs, "microtel.leaf.encode_time", MaybeInt(fdp, 0, kTime));
@@ -313,9 +320,12 @@ std::vector<std::byte> ToBytes(const mti::EncodedPayload& p)
     return {p.Bytes().begin(), p.Bytes().end()};
 }
 
-Built BuildMetrics(ByteReader& fdp,
-                   const std::shared_ptr<const mt::Resource>& resource,
-                   Built built)
+/// Add one ResourceMetrics to @p built's request: joined by concatenation, as
+/// the exporter joins them. @return false when it has no metric: the encoder
+/// then writes nothing, its Resource included.
+bool AddResourceMetrics(ByteReader& fdp,
+                        const std::shared_ptr<const mt::Resource>& resource,
+                        Built& built)
 {
     std::vector<mti::MetricRecord> metrics;
     const auto n = fdp.InRange<std::size_t>(0, kMetricNames.size());
@@ -329,9 +339,32 @@ Built BuildMetrics(ByteReader& fdp,
                                             .data = FuzzedData(fdp, points)});
     }
     mtw::OtlpEncoder encoder;
-    built.bytes = ToBytes(encoder.Encode(mti::MetricBatchHandle{
+    const auto bytes = ToBytes(encoder.Encode(mti::MetricBatchHandle{
         std::move(metrics), resource, mti::InstrumentationScope{.name = "leaf"}}));
+    built.bytes.insert(built.bytes.end(), bytes.begin(), bytes.end());
+    return !bytes.empty();
+}
+
+Built BuildMetrics(ByteReader& fdp,
+                   const std::shared_ptr<const mt::Resource>& resource,
+                   Built built)
+{
     built.metrics_request = true;
+    if (!AddResourceMetrics(fdp, resource, built))
+    {
+        built.declared_signal.reset();
+    }
+    // Read last, so an input that ends here is the one ResourceMetrics.
+    const auto more = fdp.InRange<std::size_t>(0, kMaxMoreResourceMetrics);
+    for (std::size_t i = 0; i < more; ++i)
+    {
+        const auto declared = built.declared_signal;
+        const auto next = std::make_shared<const mt::Resource>(FuzzedResource(fdp, built));
+        if (!AddResourceMetrics(fdp, next, built))
+        {
+            built.declared_signal = declared;
+        }
+    }
     return built;
 }
 
@@ -390,7 +423,8 @@ void CheckRejected(const mt::IngestResult& r, const mtm::FakeDiagnosticsSink& si
     Require((r.status == mt::IngestStatus::UnknownLeaf) == (unknown == 1));
 }
 
-/// Points, Summary's and sum-less ones included, an independent decode finds.
+/// Points, Summary's and sum-less ones included, an independent decode finds
+/// in an accepted payload; its ResourceMetrics are checked too.
 std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
 {
     const mtw::OtlpMetricsDecoder decoder;
@@ -402,9 +436,11 @@ std::optional<std::uint64_t> DecodedPoints(std::span<const std::byte> payload)
     {
         return std::nullopt;
     }
+    Require(!decoded->empty());
     std::uint64_t n = 0;
     for (const auto& rm : *decoded)
     {
+        Require(decoded->size() == 1 || !mts::ReadWireInfo(rm.resource).declared);
         n += rm.summary_points + rm.points_without_sum + mts::DecodedPoints(rm);
     }
     return n;
