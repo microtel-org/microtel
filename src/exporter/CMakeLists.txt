@@ -5,8 +5,10 @@
 
 add_library(microtel_exporter STATIC
     joined_requests.cpp
+    leaf_log_router.cpp
     otlp_exporter.cpp
     otlp_metric_exporter.cpp
+    otlp_leaf_log_exporter.cpp
     otlp_log_exporter.cpp
     retry_engine.cpp
     retry_policy.cpp)

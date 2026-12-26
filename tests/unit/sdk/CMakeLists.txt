@@ -304,6 +304,9 @@ target_include_directories(export_transport_builder_test
         ${PROJECT_SOURCE_DIR}/tests)
 target_compile_options(export_transport_builder_test PRIVATE
     -Wno-missing-field-initializers)
+if(MICROTEL_WITH_CONCENTRATOR)
+    target_compile_definitions(export_transport_builder_test PRIVATE MICROTEL_WITH_CONCENTRATOR=1)
+endif()
 
 # The trace, metric and log workers share one OtlpEncoder; run under TSan.
 microtel_add_test(

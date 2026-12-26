@@ -19,7 +19,7 @@ namespace microtel::exporter
 {
 
 /// @brief How one signal's drain is joined into requests: what the metric and
-///        log exporters give `SendJoined`.
+///        leaf log exporters give `SendJoined`.
 struct JoinedRequestPolicy
 {
     /// @brief Most items (data points, log records) in one request. A batch is
@@ -33,7 +33,7 @@ struct JoinedRequestPolicy
     std::chrono::milliseconds export_deadline{0};
     /// @brief Give every request its own `export_deadline`, so that one that
     ///        fails, however long that takes, does not cost the rest of the
-    ///        drain (logs, ICP 0056). When false, the requests share one,
+    ///        drain (leaf logs, ICP 0056). When false, the requests share one,
     ///        restarted by each request delivered (metrics, ICP 0054).
     bool deadline_per_request = false;
     /// @brief The signal's `wire::Concatenate*Requests`.

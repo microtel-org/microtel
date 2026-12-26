@@ -95,6 +95,24 @@ internal::TimePointSteady ExportTransportChannel::Now() const noexcept
     return m_clock != nullptr ? m_clock->Now() : std::chrono::steady_clock::now();
 }
 
+ExportTransportChannel::Turn::Turn(ExportTransportChannel& channel, ExportSignal signal) noexcept
+    : m_channel(channel), m_signal(static_cast<std::size_t>(signal))
+{
+    std::unique_lock lock{m_channel.m_mu};
+    TurnQueue& queue = m_channel.m_turns.at(m_signal);
+    const std::uint64_t mine = queue.next++;
+    m_channel.m_turn_cv.wait(lock, [&queue, mine] { return queue.serving == mine; });
+}
+
+ExportTransportChannel::Turn::~Turn() noexcept
+{
+    {
+        const std::scoped_lock lock{m_channel.m_mu};
+        ++m_channel.m_turns.at(m_signal).serving;
+    }
+    m_channel.m_turn_cv.notify_all();
+}
+
 bool ExportTransportChannel::Enter(internal::TimePointSteady now) noexcept
 {
     const std::scoped_lock lock{m_mu};
@@ -116,6 +134,7 @@ internal::WireResult ExportTransportChannel::Send(ExportSignal signal,
                                                   std::span<const std::byte> bytes,
                                                   std::chrono::milliseconds per_export)
 {
+    const Turn turn{*this, signal};
     const internal::TimePointSteady now = Now();
     if (!Enter(now))
     {

@@ -8,6 +8,7 @@
 
 #include "microtel/error.hpp"
 #include "microtel/export_transport.hpp"
+#include "microtel/leaf_receiver.hpp"
 #include "microtel/log_record.hpp"
 #include "microtel/log_sink.hpp"
 #include "microtel/logger.hpp"
@@ -323,19 +324,16 @@ std::vector<std::vector<std::byte>> AttemptsOfOneRetriedRequest(
     return attempts;
 }
 
-/// The metric and log exporters join what one drain holds into one request
-/// (#568, ICP 0056): the two scopes leave as one request, or as two when the
-/// worker took the first before the second was queued. Either way the failed
-/// first attempt is retried byte for byte, and before anything else is sent.
-void ExpectTheFirstRequestRetriedAtOnceByteForByte(
-    const std::vector<std::vector<std::byte>>& attempts)
+/// @p attempts is one request per scope, and the first request, which failed,
+/// is retried. The two scopes reach the exporter in two `Export` calls, so its
+/// worker may send both before the retry or retry the first before it sees the
+/// second: the order is not asserted, only that the retry repeats the first
+/// attempt byte for byte and the other request differs.
+void ExpectTheFirstRequestRetriedByteForByte(const std::vector<std::vector<std::byte>>& attempts)
 {
-    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
-    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
-    if (attempts.size() == 3U)
-    {
-        EXPECT_NE(attempts[2], attempts[0]);
-    }
+    ASSERT_EQ(attempts.size(), 3U) << "two requests and the retry of the first";
+    EXPECT_EQ(std::ranges::count(attempts, attempts[0]), 2)
+        << "the first attempt and its byte-identical retry; the other request differs";
 }
 
 }  // namespace
@@ -349,7 +347,17 @@ TEST(ExportTransportBuilderTest, Retry_MetricRequestIsByteIdentical)
             p.GetMeter("m")->CreateCounter<std::int64_t>("a")->Add(7, {});
             p.GetMeter("m2")->CreateCounter<double>("b")->Add(1.5, {});
         });
-    ExpectTheFirstRequestRetriedAtOnceByteForByte(attempts);
+    // The metric exporter joins what one drain holds into one request
+    // (#568): the two scopes leave as one request, or as two when the worker
+    // took the first before the second was queued. Either way the failed
+    // first attempt is retried byte for byte, and before anything else is
+    // sent.
+    ASSERT_TRUE(attempts.size() == 2U || attempts.size() == 3U) << attempts.size();
+    EXPECT_EQ(attempts[1], attempts[0]) << "the retry, at once and byte for byte";
+    if (attempts.size() == 3U)
+    {
+        EXPECT_NE(attempts[2], attempts[0]);
+    }
 }
 
 TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)
@@ -360,7 +368,7 @@ TEST(ExportTransportBuilderTest, Retry_LogRequestIsByteIdentical)
                                                           p.GetLogger("l")->Emit(mt::LogRecord{});
                                                           p.GetLogger("l2")->Emit(mt::LogRecord{});
                                                       });
-    ExpectTheFirstRequestRetriedAtOnceByteForByte(attempts);
+    ExpectTheFirstRequestRetriedByteForByte(attempts);
 }
 
 // ---------------------------------------------------------------------------
@@ -407,51 +415,53 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
         << "the metrics codec has the cap too";
 }
 
-// ICP 0056: and joined log requests, of one processor drain.
-TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningLogBatchesToo)
+#ifdef MICROTEL_WITH_CONCENTRATOR
+
+// ICP 0056: only a leaf's log batches are joined. The Provider's own are told
+// apart by its Resource and sent as without a leaf receiver: a request each,
+// and no cap, so no Warn.
+TEST(ExportTransportBuilderTest, WithALeafReceiver_TheProvidersOwnLogBatchesAreNotJoined)
 {
     const LogCapture capture;
     Owned t;
     t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
-    const auto provider = BuildWith(
-        std::move(t.owner), mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1});
-    ASSERT_NE(provider, nullptr);
+    auto result = mt::SdkBuilder()
+                      .WithServiceName("full-node")
+                      .WithExportTransport(
+                          std::move(t.owner),
+                          mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1})
+                      .WithLeafReceiver(mt::LeafReceiverOptions{})
+                      .Build();
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    const auto provider = *result;
 
     for (const char* const scope : {"l1", "l2", "l3"})
     {
         provider->GetLogger(scope)->Emit(mt::LogRecord{});
     }
     ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
-
-    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 3U)
-        << "each batch alone: joining any two crosses the cap";
-    EXPECT_EQ(capture.WarnsContaining("logs request exceeds max_request_bytes"), 1U)
-        << "the logs codec has the cap too";
+    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 3U);
+    EXPECT_EQ(capture.WarnsContaining("max_request_bytes"), 0U);
+    EXPECT_EQ(provider->Shutdown(5s), mt::Status::Completed);
 }
 
-// One drain of a batch per scope, more of them than the exporter's former
-// bound of 256 batches, while the transport is slow: nothing is dropped, and
-// they leave as a few requests.
-TEST(ExportTransportBuilderTest, ALogDrainOfManyBatchesIsJoinedAndNotDropped)
+TEST(ExportTransportBuilderTest, ALeafReceiverAddsOneWorkerForLeafLogs)
 {
-    constexpr std::size_t kScopes = 512;
-    Owned t;
-    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
-    const auto provider = BuildWith(
-        std::move(t.owner), mt::ExportTransportOptions{.logs = true, .max_request_bytes = 0});
-    ASSERT_NE(provider, nullptr);
-
-    for (std::size_t i = 0; i < kScopes; ++i)
+    const auto threads_with = [](bool leaf_receiver)
     {
-        provider->GetLogger("scope" + std::to_string(i))->Emit(mt::LogRecord{});
-    }
-    ASSERT_EQ(provider->ForceFlush(10s), mt::Status::Completed);
-
-    const auto health = provider->GetExporterHealth();
-    EXPECT_EQ(health.drop_counters[static_cast<std::size_t>(mt::DropReason::QueueFull)], 0U);
-    EXPECT_EQ(health.batches_sent, kScopes);
-    EXPECT_LE(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 8U);
+        const auto before = mtt::ThreadIds();
+        mt::SdkBuilder builder;
+        builder.WithExportTransport(std::make_unique<mtt::MockExportTransport>(),
+                                    mt::ExportTransportOptions{.logs = true});
+        builder.WithLeafReceiver(mt::LeafReceiverOptions{.enabled = leaf_receiver});
+        const auto provider = builder.Build();
+        EXPECT_TRUE(provider.has_value());
+        return mtt::ThreadsStartedSince(before);
+    };
+    EXPECT_EQ(threads_with(true), threads_with(false) + 1U);
 }
+
+#endif
 
 TEST(ExportTransportBuilderTest, MaxRequestBytesZero_JoinsBySpanCountOnly)
 {

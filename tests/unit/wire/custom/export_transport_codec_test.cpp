@@ -19,6 +19,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
@@ -98,6 +100,28 @@ public:
 
 private:
     std::vector<std::string> m_warns;
+};
+
+/// Records the most `Send` calls it ever saw at once.
+class OverlapTransport final : public mt::ExportTransport
+{
+public:
+    std::atomic<int> sends{0};
+    std::atomic<int> max_overlap{0};
+
+    [[nodiscard]] mt::SendResult Send(const mt::ExportRequest& /*request*/) override
+    {
+        const int now = ++m_inside;
+        max_overlap = std::max(max_overlap.load(), now);
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+        --m_inside;
+        ++sends;
+        return mt::SendResult{.outcome = mt::SendOutcome::Success};
+    }
+    void Cancel() noexcept override {}
+
+private:
+    std::atomic<int> m_inside{0};
 };
 
 }  // namespace
@@ -384,6 +408,30 @@ TEST(ExportTransportCodecTest, ConnectionState_FollowsSendOutcomes)
     EXPECT_EQ(rig.channel->State(), mt::ConnectionState::Connected);
     rig.channel->MarkClosed();
     EXPECT_EQ(rig.channel->State(), mt::ConnectionState::Closed);
+}
+
+// Two workers send logs when there is a leaf receiver (ICP 0056).
+// ExportTransport promises its implementer one Send per signal at a time.
+TEST(ExportTransportChannelTest, SendsOfOneSignalTakeTurns)
+{
+    constexpr int kSendsPerThread = 50;
+    auto owner = std::make_unique<OverlapTransport>();
+    const OverlapTransport* const transport = owner.get();
+    mtw::ExportTransportChannel channel{std::move(owner)};
+    const auto send_many = [&channel](mt::ExportSignal signal)
+    {
+        mtw::ExportTransportCodec codec{&channel, signal};
+        for (int i = 0; i < kSendsPerThread; ++i)
+        {
+            EXPECT_TRUE(codec.Send(PayloadOf(4), kPerExport).success);
+        }
+    };
+    std::thread first{send_many, mt::ExportSignal::Logs};
+    std::thread second{send_many, mt::ExportSignal::Logs};
+    first.join();
+    second.join();
+    EXPECT_EQ(transport->sends.load(), 2 * kSendsPerThread);
+    EXPECT_EQ(transport->max_overlap.load(), 1);
 }
 
 // ---------------------------------------------------------------------------

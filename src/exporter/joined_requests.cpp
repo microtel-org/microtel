@@ -8,9 +8,9 @@
 #include "microtel/internal/wire_result.hpp"
 
 #include "common/deadline.hpp"
+#include "common/lifecycle.hpp"
 #include "exporter/retry_engine.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <span>
@@ -37,14 +37,6 @@ struct RequestRange
     internal::WireResult result;
     result.retryable = true;
     return result;
-}
-
-/// @brief The time left until @p deadline, never negative.
-[[nodiscard]] std::chrono::milliseconds Remaining(SteadyClock::time_point deadline) noexcept
-{
-    const auto left =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - SteadyClock::now());
-    return std::max(left, std::chrono::milliseconds{0});
 }
 
 /// @brief Split one drain into requests by items and, when set, encoded size.
@@ -131,7 +123,7 @@ void SendJoined(internal::IWireCodec& codec,
     for (const RequestRange& request : requests)
     {
         const auto left =
-            policy.deadline_per_request ? policy.export_deadline : Remaining(deadline);
+            policy.deadline_per_request ? policy.export_deadline : common::Remaining(deadline);
         if (drain.stopped() || left <= std::chrono::milliseconds::zero())
         {
             retry.Abandon(NotSent(), policy.not_sent_stage, request.count);

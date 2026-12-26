@@ -144,10 +144,10 @@ struct ExportTransportOptions
     /// no-op logger and no logs pipeline is built.
     bool logs = false;
     /// Cap, in encoded uncompressed OTLP bytes, on joining trace batches, metric
-    /// batches (ICP 0054) and log batches (ICP 0056) into one request; each
-    /// signal's requests are its own. 0 means no cap. Coalescing only: one
-    /// batch that alone
-    /// exceeds it is still sent whole, with a rate-limited `Warn`. Keep it at
+    /// batches (ICP 0054) and, from a leaf receiver, leaves' log batches
+    /// (ICP 0056) into one request; each signal's requests are its own. The
+    /// Provider's own log batches are not joined. 0 means no cap. Coalescing
+    /// only: one batch that alone exceeds it is still sent whole, with a rate-limited `Warn`. Keep it at
     /// or below the receiver's own limit (a concentrator's
     /// `max_payload_bytes`, 64 KiB by default) and, to avoid fragmenting, the
     /// link's frame size: for UDP, under 65,507 bytes.

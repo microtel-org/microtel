@@ -31,7 +31,9 @@
 #include "common/config/toml_loader.hpp"
 #include "common/internal_log.hpp"
 #include "common/saturating.hpp"
+#include "exporter/leaf_log_router.hpp"
 #include "exporter/otlp_exporter.hpp"
+#include "exporter/otlp_leaf_log_exporter.hpp"
 #include "exporter/otlp_log_exporter.hpp"
 #include "exporter/otlp_metric_exporter.hpp"
 #include "exporter/transport_shutdown.hpp"
@@ -708,22 +710,32 @@ struct ExporterPack
     return ex_cfg;
 }
 
-/// @brief The log exporter's configuration for either transport.
+/// @brief The configuration of the Provider's own log exporter.
+[[nodiscard]] exporter::OtlpLogExporterConfig LogExporterConfig(
+    const config::Config& cfg, std::function<void()> on_shutdown_timeout)
+{
+    return exporter::OtlpLogExporterConfig{
+        .export_deadline = cfg.timeouts.per_export,
+        .retry_policy = SharedRetryPolicy(cfg),
+        .on_shutdown_timeout = std::move(on_shutdown_timeout),
+    };
+}
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+/// @brief The leaf log exporter's configuration for either transport.
 ///
 /// Sized from the log processor's batch options as the trace exporter is from
 /// the span processor's: a request carries at most one full batch's worth of
-/// records, and the queue holds a fixed number of them however many Resources
-/// a drain is split over (ICP 0056). Fixed at build time, like the trace
-/// exporter's. Leaf logs need no room of their own: they come through the
-/// same processor queue.
+/// records, and the queue holds a fixed number of them however many leaves a
+/// drain is split over (ICP 0056). Fixed at build time.
 ///
-/// @param on_shutdown_timeout `OtlpLogExporterConfig`'s hook; empty for none.
-[[nodiscard]] exporter::OtlpLogExporterConfig LogExporterConfig(
+/// @param on_shutdown_timeout the config's hook; empty for none.
+[[nodiscard]] exporter::OtlpLeafLogExporterConfig LeafLogExporterConfig(
     const config::Config& cfg, std::function<void()> on_shutdown_timeout)
 {
     const std::size_t queued_records =
         exporter::QueuedRecordBudget(cfg.batch.max_export_batch_size);
-    return exporter::OtlpLogExporterConfig{
+    return exporter::OtlpLeafLogExporterConfig{
         .max_queue_size = queued_records,
         .max_queued_records = queued_records,
         .max_records_per_request = cfg.batch.max_export_batch_size,
@@ -733,8 +745,12 @@ struct ExporterPack
         .on_shutdown_timeout = std::move(on_shutdown_timeout),
     };
 }
+#endif
 
-[[nodiscard]] ExporterPack BuildExporters(wire::OtlpEncoder* encoder,
+/// @param resource the Provider's; tells its own log batches from the leaves'.
+[[nodiscard]] ExporterPack BuildExporters(
+    wire::OtlpEncoder* encoder,
+    [[maybe_unused]] const std::shared_ptr<const Resource>& resource,
                                           internal::ITransport* transport,
                                           internal::IAuthProvider* auth,
                                           const config::Config& cfg,
@@ -772,6 +788,26 @@ struct ExporterPack
     trace_exp->RegisterTransportWorker(*close);
     metric_exp->RegisterTransportWorker(*close);
     log_exp->RegisterTransportWorker(*close);
+    std::unique_ptr<internal::ILogExporter> log_exporter = std::move(log_exp);
+#ifdef MICROTEL_WITH_CONCENTRATOR
+    if (cfg.concentrator.enabled)
+    {
+        auto leaf_codec = BuildWireCodec(transport,
+                                         cfg,
+                                         ToHeaderFields(cfg.headers),
+                                         auth,
+                                         diag,
+                                         SignalPath(cfg, ExportSignal::Logs));
+        auto leaf_exp = std::make_unique<exporter::OtlpLeafLogExporter>(
+            encoder, leaf_codec.get(), LeafLogExporterConfig(cfg, {}), diag);
+        leaf_exp->RegisterTransportWorker(*close);
+        log_exporter = std::make_unique<exporter::LeafLogRouter>(
+            resource,
+            std::move(log_exporter),
+            exporter::LeafLogRouter::LeafPipeline{.codec = std::move(leaf_codec),
+                                                  .exporter = std::move(leaf_exp)});
+    }
+#endif
     return ExporterPack{
         .transport_shutdown = std::move(close),
         .codec = std::move(codec),
@@ -780,7 +816,7 @@ struct ExporterPack
         .group_exporter = trace_exp.get(),
         .exporter = std::move(trace_exp),
         .metric_exporter = std::move(metric_exp),
-        .log_exporter = std::move(log_exp),
+        .log_exporter = std::move(log_exporter),
     };
 }
 
@@ -792,7 +828,10 @@ struct ExporterPack
 /// whichever exporter's wait expires first wakes it.
 ///
 /// @param channel borrowed; must outlive every codec and exporter returned.
-[[nodiscard]] ExporterPack BuildCustomExporters(wire::OtlpEncoder* encoder,
+/// @param resource the Provider's; tells its own log batches from the leaves'.
+[[nodiscard]] ExporterPack BuildCustomExporters(
+    wire::OtlpEncoder* encoder,
+    [[maybe_unused]] const std::shared_ptr<const Resource>& resource,
                                                 wire::ExportTransportChannel* channel,
                                                 const ExportTransportOptions& opts,
                                                 const config::Config& cfg,
@@ -823,13 +862,26 @@ struct ExporterPack
     }
     if (opts.logs)
     {
-        // Log requests are joined under the same cap too (ICP 0056).
-        pack.log_codec = std::make_unique<wire::ExportTransportCodec>(
-            channel, ExportSignal::Logs, opts.max_request_bytes);
-        exporter::OtlpLogExporterConfig log_cfg = LogExporterConfig(cfg, cancel);
-        log_cfg.max_request_bytes = opts.max_request_bytes;
+        pack.log_codec = std::make_unique<wire::ExportTransportCodec>(channel, ExportSignal::Logs);
         pack.log_exporter = std::make_unique<exporter::OtlpLogExporter>(
-            encoder, pack.log_codec.get(), log_cfg, diag);
+            encoder, pack.log_codec.get(), LogExporterConfig(cfg, cancel), diag);
+#ifdef MICROTEL_WITH_CONCENTRATOR
+        if (cfg.concentrator.enabled)
+        {
+            // Leaf log requests are joined under the same cap too (ICP 0056).
+            auto leaf_codec = std::make_unique<wire::ExportTransportCodec>(
+                channel, ExportSignal::Logs, opts.max_request_bytes);
+            exporter::OtlpLeafLogExporterConfig leaf_cfg = LeafLogExporterConfig(cfg, cancel);
+            leaf_cfg.max_request_bytes = opts.max_request_bytes;
+            auto leaf_exp = std::make_unique<exporter::OtlpLeafLogExporter>(
+                encoder, leaf_codec.get(), leaf_cfg, diag);
+            pack.log_exporter = std::make_unique<exporter::LeafLogRouter>(
+                resource,
+                std::move(pack.log_exporter),
+                exporter::LeafLogRouter::LeafPipeline{.codec = std::move(leaf_codec),
+                                                      .exporter = std::move(leaf_exp)});
+        }
+#endif
     }
     return pack;
 }
@@ -1314,12 +1366,12 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         export_channel =
             std::make_unique<wire::ExportTransportChannel>(std::move(export_transport));
         exporters = BuildCustomExporters(
-            encoder.get(), export_channel.get(), *export_transport_opts, cfg, diagnostics.get());
+            encoder.get(), resource, export_channel.get(), *export_transport_opts, cfg, diagnostics.get());
     }
     else
     {
         exporters =
-            BuildExporters(encoder.get(), transport.get(), auth.get(), cfg, diagnostics.get());
+            BuildExporters(encoder.get(), resource, transport.get(), auth.get(), cfg, diagnostics.get());
     }
 
     // --- Step 10: processor -------------------------------------------------
