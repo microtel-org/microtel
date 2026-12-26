@@ -43,8 +43,8 @@ namespace microtel::sdk
 [[nodiscard]] std::uint64_t DecodedRecords(const internal::DecodedResourceLogs& rl) noexcept;
 
 /// @brief Whether a leaf may send @p rl: every record has a string body, as
-///        the leaf API writes one (design §3.1). Refuses what a request of
-///        another signal usually decodes to.
+///        the leaf API writes one (design §3.1), and none was skipped. Refuses
+///        what a request of another signal usually decodes to.
 [[nodiscard]] bool LeafLogsValid(const internal::DecodedResourceLogs& rl) noexcept;
 
 /// @brief Whether a full node may send @p rl: every record, one with a body

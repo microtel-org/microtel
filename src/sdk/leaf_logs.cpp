@@ -42,7 +42,7 @@ std::uint64_t DecodedRecords(const internal::DecodedResourceLogs& rl) noexcept
 
 bool LeafLogsValid(const internal::DecodedResourceLogs& rl) noexcept
 {
-    return rl.non_string_bodies == 0;
+    return rl.non_string_bodies == 0 && rl.unrepresentable_bodies == 0;
 }
 
 bool NodeLogsValid(const internal::DecodedResourceLogs& rl) noexcept

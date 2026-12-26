@@ -595,11 +595,14 @@ TEST_F(LeafReceiverLogsTest, NoResourceLogsAndAMixOfLeafAndNodeAreMalformed)
 TEST_F(LeafReceiverLogsTest, ALeafRecordWithoutAStringBodyRefusesThePayload)
 {
     auto rx = Make();
-    auto payload = LeafPayload({});
-    payload.non_string_bodies = 1;
-    ExpectMalformed(*rx, payload);
-    payload.unrepresentable_bodies = 1;
-    ExpectMalformed(*rx, std::move(payload));
+    auto not_a_string = LeafPayload({});
+    not_a_string.non_string_bodies = 1;
+    ExpectMalformed(*rx, std::move(not_a_string));
+    // Refused on its own count too: a skipped record must never leave the rest
+    // of a leaf's payload accepted.
+    auto skipped = LeafPayload({});
+    skipped.unrepresentable_bodies = 1;
+    ExpectMalformed(*rx, std::move(skipped));
 }
 
 TEST_F(LeafReceiverLogsTest, AnUnknownLeafIsRefusedBeforeTheDecode)
