@@ -41,6 +41,7 @@
 #define TAG_EVENT_ATTRIBUTES TAG(3u, WT_LEN)
 #define TAG_POINT_ATTRIBUTES TAG(7u, WT_LEN)
 #define TAG_HISTOGRAM_POINT_ATTRIBUTES TAG(9u, WT_LEN)
+#define TAG_LOG_ATTRIBUTES TAG(6u, WT_LEN)
 /* KeyValue, AnyValue */
 #define TAG_KV_KEY TAG(1u, WT_LEN)
 #define TAG_KV_VALUE TAG(2u, WT_LEN)
@@ -64,10 +65,11 @@ typedef struct attr_walk
 
 /* The next attribute of a list: the trace batch's Resource, or the
  * attributes of `owner`, a span or an event; or `owner` itself, a metrics
- * batch's Resource or a point's attributes. Four arguments, so all pass in
- * registers on a 32-bit Arm and no frame on the encode path holds a list
- * descriptor. A signal's lists are read only when that signal is compiled in,
- * so a trace-only build compiles the trace lists alone. */
+ * or logs batch's Resource or a point's or record's attributes. Four
+ * arguments, so all pass in registers on a 32-bit Arm and no frame on the
+ * encode path holds a list descriptor. A signal's lists are read only when
+ * that signal is compiled in, so a trace-only build compiles the trace lists
+ * alone. */
 static int next_attr(attr_kind kind,
                      const microtel_leaf_internal_batch* b,
                      const void* owner,
@@ -87,6 +89,18 @@ static int next_attr(attr_kind kind,
     {
         return microtel_leaf_internal_next_point_attr(
             (const microtel_leaf_internal_point*)owner, &w->cursor, &w->kv);
+    }
+#endif
+#if MICROTEL_LEAF_LOGS
+    if (kind == ATTRS_LOGS_RESOURCE)
+    {
+        return microtel_leaf_internal_next_logs_resource_attr(
+            (const microtel_leaf_internal_logs_batch*)owner, &w->cursor, &w->kv);
+    }
+    if (kind == ATTRS_LOG)
+    {
+        return microtel_leaf_internal_next_log_attr(
+            (const microtel_leaf_internal_log*)owner, &w->cursor, &w->kv);
     }
 #endif
 #if MICROTEL_LEAF_TRACES
@@ -270,15 +284,20 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
                                             const void* owner)
 {
     /* Each list's repeated KeyValue field, by attr_kind. */
-    static const uint8_t tags[] = {TAG_RESOURCE_ATTRIBUTES,
-                                   TAG_SPAN_ATTRIBUTES,
-                                   TAG_EVENT_ATTRIBUTES,
+    static const uint8_t tags[] = {
+        [ATTRS_RESOURCE] = TAG_RESOURCE_ATTRIBUTES,
+        [ATTRS_SPAN] = TAG_SPAN_ATTRIBUTES,
+        [ATTRS_EVENT] = TAG_EVENT_ATTRIBUTES,
 #if MICROTEL_LEAF_METRICS
-                                   TAG_RESOURCE_ATTRIBUTES,
-                                   TAG_POINT_ATTRIBUTES,
+        [ATTRS_METRICS_RESOURCE] = TAG_RESOURCE_ATTRIBUTES,
+        [ATTRS_POINT] = TAG_POINT_ATTRIBUTES,
 #endif
 #if MICROTEL_LEAF_METRIC_HISTOGRAM
-                                   TAG_HISTOGRAM_POINT_ATTRIBUTES
+        [ATTRS_HISTOGRAM_POINT] = TAG_HISTOGRAM_POINT_ATTRIBUTES,
+#endif
+#if MICROTEL_LEAF_LOGS
+        [ATTRS_LOGS_RESOURCE] = TAG_RESOURCE_ATTRIBUTES,
+        [ATTRS_LOG] = TAG_LOG_ATTRIBUTES,
 #endif
     };
     attr_walk w;
@@ -289,3 +308,25 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
         emit_kv(out, tags[kind], &w.kv);
     }
 }
+
+#if MICROTEL_LEAF_TRACES + MICROTEL_LEAF_METRICS + MICROTEL_LEAF_LOGS > 1
+/* The one copy of the request writer a leaf with several signals shares. */
+microtel_leaf_status_t microtel_leaf_internal_wire_request(
+    const wire_signal* signal,
+    const void* batch,
+    const microtel_leaf_internal_scope* scope,
+    const microtel_leaf_internal_sink* sink,
+    size_t* written)
+{
+    /* The trace lists read `b`, the others `owner`. */
+    WIRE_REQUEST_BODY(signal->resource,
+                      (const microtel_leaf_internal_batch*)batch,
+                      batch,
+                      signal->items_size,
+                      signal->emit_items,
+                      batch,
+                      *scope,
+                      sink,
+                      written);
+}
+#endif

@@ -47,7 +47,8 @@ extern "C"
  * list whose signal or kind is compiled out is never walked. The trace lists
  * read the trace batch; the metrics lists read only their `owner`, the
  * metrics batch (its Resource) or a point, a NumberDataPoint's or a
- * HistogramDataPoint's (the same list in another field). */
+ * HistogramDataPoint's (the same list in another field); the logs lists
+ * likewise, the logs batch or a record. */
 typedef enum attr_kind
 {
     ATTRS_RESOURCE,
@@ -55,7 +56,9 @@ typedef enum attr_kind
     ATTRS_EVENT,
     ATTRS_METRICS_RESOURCE,
     ATTRS_POINT,
-    ATTRS_HISTOGRAM_POINT
+    ATTRS_HISTOGRAM_POINT,
+    ATTRS_LOGS_RESOURCE,
+    ATTRS_LOG
 } attr_kind;
 
 /* Where the bytes go. Buffer mode has been sized to fit before the first
@@ -109,18 +112,6 @@ size_t microtel_leaf_internal_wire_attrs_size(attr_kind kind,
                                               const microtel_leaf_internal_batch* b,
                                               const void* owner);
 
-/* The InstrumentationScope body: name and version, each absent when empty. */
-static inline size_t scope_size(const microtel_leaf_internal_batch* b)
-{
-    return opt_len_field(b->scope_name_len) + opt_len_field(b->scope_version_len);
-}
-
-/* The same, for a metrics batch. */
-static inline size_t metrics_scope_size(const microtel_leaf_internal_metrics_batch* b)
-{
-    return opt_len_field(b->scope_name_len) + opt_len_field(b->scope_version_len);
-}
-
 /* ------------------------------------------------------------------------ */
 /* Writing                                                                  */
 /* ------------------------------------------------------------------------ */
@@ -172,19 +163,94 @@ void microtel_leaf_internal_wire_emit_attrs(wire_out* out,
                                             const microtel_leaf_internal_batch* b,
                                             const void* owner);
 
-/* The InstrumentationScope body, as sized by scope_size. */
-static inline void emit_scope(wire_out* out, const microtel_leaf_internal_batch* b)
-{
-    put_opt_len_field(out, TAG_SCOPE_NAME, b->scope_name, b->scope_name_len);
-    put_opt_len_field(out, TAG_SCOPE_VERSION, b->scope_version, b->scope_version_len);
-}
+/* ------------------------------------------------------------------------ */
+/* The request                                                              */
+/* ------------------------------------------------------------------------ */
 
-/* The same, for a metrics batch, as sized by metrics_scope_size. */
-static inline void emit_metrics_scope(wire_out* out, const microtel_leaf_internal_metrics_batch* b)
+/* Every signal's request has one shape, with the same field numbers:
+ * Request { Resource<Signal>s { Resource, Scope<Signal>s {
+ * InstrumentationScope, items } } }. */
+#define TAG_REQUEST_RESOURCE_ITEMS TAG(1u, WT_LEN)
+#define TAG_RI_RESOURCE TAG(1u, WT_LEN)
+#define TAG_RI_SCOPE_ITEMS TAG(2u, WT_LEN)
+#define TAG_SI_SCOPE TAG(1u, WT_LEN)
+
+/* The body of a function that writes a request and returns its status, with
+ * the backend entry points' contract (leaf_internal.h). It sizes the whole
+ * request first, so a buffer that it does not fit is left as it is (ICP 0051
+ * Decision 4). `resource`, `b` and `owner` name the Resource's attribute list
+ * (microtel_leaf_internal_wire_attrs_size), `scope` is a
+ * microtel_leaf_internal_scope, not a pointer to one, and `items_size` and
+ * `emit_items` size and write the signal's items, as repeated fields.
+ *
+ * A macro, not a function, for the leaf with one signal: its entry point then
+ * calls its own functions directly and is as small as if written out. A leaf
+ * with several signals expands it once, in backend_wire.c
+ * (microtel_leaf_internal_wire_request), which costs an indirect call and
+ * saves a copy per signal. */
+#define WIRE_REQUEST_BODY(resource, b, owner, items_size, emit_items, batch, scope, sink, written) \
+    const size_t resource_len = microtel_leaf_internal_wire_attrs_size((resource), (b), (owner));  \
+    const size_t scope_len = opt_len_field((scope).name_len) + opt_len_field((scope).version_len); \
+    const size_t scope_items_len =                                                                 \
+        microtel_leaf_internal_wire_len_field(scope_len) + (items_size)(batch);                    \
+    const size_t resource_items_len = microtel_leaf_internal_wire_len_field(resource_len) +        \
+                                      microtel_leaf_internal_wire_len_field(scope_items_len);      \
+    const size_t total = microtel_leaf_internal_wire_len_field(resource_items_len);                \
+    wire_out out;                                                                                  \
+    *(written) = 0u;                                                                               \
+    if ((sink)->write == NULL && total > (sink)->cap)                                              \
+    {                                                                                              \
+        *(written) = total;                                                                        \
+        return MICROTEL_LEAF_ERR_BUFFER_SMALL;                                                     \
+    }                                                                                              \
+    out.next = (sink)->buf;                                                                        \
+    out.sink = (sink);                                                                             \
+    out.failed = 0;                                                                                \
+    microtel_leaf_internal_wire_put_varint_field(                                                  \
+        &out, TAG_REQUEST_RESOURCE_ITEMS, resource_items_len);                                     \
+    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RI_RESOURCE, resource_len);             \
+    microtel_leaf_internal_wire_emit_attrs(&out, (resource), (b), (owner));                        \
+    microtel_leaf_internal_wire_put_varint_field(&out, TAG_RI_SCOPE_ITEMS, scope_items_len);       \
+    microtel_leaf_internal_wire_put_varint_field(&out, TAG_SI_SCOPE, scope_len);                   \
+    put_opt_len_field(&out, TAG_SCOPE_NAME, (scope).name, (scope).name_len);                       \
+    put_opt_len_field(&out, TAG_SCOPE_VERSION, (scope).version, (scope).version_len);              \
+    (emit_items)(&out, (batch));                                                                   \
+    if (out.failed)                                                                                \
+    {                                                                                              \
+        return MICROTEL_LEAF_ERR_ENCODE;                                                           \
+    }                                                                                              \
+    *(written) = total;                                                                            \
+    return MICROTEL_LEAF_OK
+
+#if MICROTEL_LEAF_TRACES + MICROTEL_LEAF_METRICS + MICROTEL_LEAF_LOGS > 1
+
+/* What differs between the signals' requests; `batch` is the signal's own
+ * batch type. */
+typedef struct wire_signal
 {
-    put_opt_len_field(out, TAG_SCOPE_NAME, b->scope_name, b->scope_name_len);
-    put_opt_len_field(out, TAG_SCOPE_VERSION, b->scope_version, b->scope_version_len);
-}
+    attr_kind resource;
+    size_t (*items_size)(const void* batch);
+    void (*emit_items)(wire_out* out, const void* batch);
+} wire_signal;
+
+microtel_leaf_status_t microtel_leaf_internal_wire_request(
+    const wire_signal* signal,
+    const void* batch,
+    const microtel_leaf_internal_scope* scope,
+    const microtel_leaf_internal_sink* sink,
+    size_t* written);
+
+#define WIRE_REQUEST(kind, b, owner, size_fn, emit_fn, batch, sink, written)                       \
+    static const wire_signal signal = {                                                            \
+        .resource = (kind), .items_size = (size_fn), .emit_items = (emit_fn)};                     \
+    return microtel_leaf_internal_wire_request(&signal, (batch), &(batch)->scope, (sink), (written))
+
+#else
+
+#define WIRE_REQUEST(kind, b, owner, size_fn, emit_fn, batch, sink, written)                       \
+    WIRE_REQUEST_BODY(kind, b, owner, size_fn, emit_fn, batch, (batch)->scope, sink, written)
+
+#endif
 
 #ifdef __cplusplus
 }

@@ -8,11 +8,12 @@
  * the leaf it links, it calls every function those switches enable and
  * exits non-zero if one fails. The core is always called, with no random
  * source when traces are off; the trace API only with traces on; the metrics
- * API with metrics on, each record call with its kind on. With metrics on,
- * the attach must also refuse an instrument of each kind compiled out.
+ * API with metrics on, each record call with its kind on; the logs API with
+ * logs on, and log_emit_in_span with traces too. With metrics on, the attach
+ * must also refuse an instrument of each kind compiled out.
  *
- * LEAF_CONFIG_PROBE_CALL_TRACES, _METRICS, _COUNTER, _UPDOWN_COUNTER, _GAUGE
- * and _HISTOGRAM call that API whatever the switches, for the negative tests
+ * LEAF_CONFIG_PROBE_CALL_TRACES, _METRICS, _COUNTER, _UPDOWN_COUNTER, _GAUGE,
+ * _HISTOGRAM, _LOGS and _LOG_IN_SPAN call that API whatever the switches, for the negative tests
  * that a call to a disabled function does not compile.
  */
 
@@ -64,6 +65,17 @@
 #define PROBE_HISTOGRAM 0
 #endif
 #define PROBE_HISTOGRAM_VALUE 7
+#if MICROTEL_LEAF_LOGS || defined(LEAF_CONFIG_PROBE_CALL_LOGS)
+#define PROBE_LOGS 1
+#else
+#define PROBE_LOGS 0
+#endif
+#if (MICROTEL_LEAF_LOGS && MICROTEL_LEAF_TRACES) || defined(LEAF_CONFIG_PROBE_CALL_LOG_IN_SPAN)
+#define PROBE_LOG_IN_SPAN 1
+#else
+#define PROBE_LOG_IN_SPAN 0
+#endif
+#define PROBE_LOG_BYTES 512u
 
 static microtel_leaf_t g_leaf;
 static uint8_t g_records[PROBE_RECORD_BYTES];
@@ -85,7 +97,7 @@ static uint64_t probe_now(void* ctx)
     return *t;
 }
 
-#if PROBE_TRACES || PROBE_METRICS
+#if PROBE_TRACES || PROBE_METRICS || PROBE_LOGS
 static int probe_write(void* ctx, const uint8_t* bytes, size_t len)
 {
     (void)bytes;
@@ -285,6 +297,68 @@ static void call_metrics(void)
 }
 #endif
 
+#if PROBE_LOG_IN_SPAN
+/* log_emit_in_span, on a span of its own and on a handle that is none. */
+static void call_log_in_span(void)
+{
+    microtel_leaf_span_t span = 0;
+#if MICROTEL_LEAF_TRACES
+    check(microtel_leaf_span_start(
+              &g_leaf, &span, "logged", 6u, MICROTEL_LEAF_SPAN_KIND_INTERNAL, NULL) ==
+              MICROTEL_LEAF_OK,
+          "span_start for a log");
+#endif
+    check(microtel_leaf_log_emit_in_span(
+              &g_leaf, span, MICROTEL_LEAF_SEVERITY_WARN, "in", 2u, NULL, 0u) == MICROTEL_LEAF_OK,
+          "log_emit_in_span");
+    check(microtel_leaf_log_emit_in_span(
+              &g_leaf, 0u, MICROTEL_LEAF_SEVERITY_WARN, "in", 2u, NULL, 0u) ==
+              MICROTEL_LEAF_ERR_STATE,
+          "log_emit_in_span refuses an invalid span");
+}
+#endif
+
+#if PROBE_LOGS
+/* Every logs function, once. */
+static void call_logs(void)
+{
+    static uint8_t logs[PROBE_LOG_BYTES];
+    static uint8_t out[PROBE_OUT_BYTES];
+    microtel_leaf_logs_config_t config;
+    microtel_leaf_kv_t attr;
+    size_t written = 0;
+    size_t streamed = 0;
+    memset(&config, 0, sizeof(config));
+    config.struct_size = sizeof(config);
+    memset(&attr, 0, sizeof(attr));
+    attr.key = "k";
+    attr.key_len = 1u;
+    attr.type = MICROTEL_LEAF_VALUE_INT64;
+    attr.value.i = 1;
+    check(microtel_leaf_logs_encode(&g_leaf, out, sizeof(out), &written) == MICROTEL_LEAF_ERR_STATE,
+          "logs_encode before an attach");
+    check(microtel_leaf_logs_attach(&g_leaf, &config, logs, sizeof(logs)) == MICROTEL_LEAF_OK,
+          "logs_attach");
+    check(microtel_leaf_log_emit(&g_leaf, MICROTEL_LEAF_SEVERITY_INFO, "log", 3u, &attr, 1u) ==
+              MICROTEL_LEAF_OK,
+          "log_emit");
+#if PROBE_LOG_IN_SPAN
+    call_log_in_span();
+#endif
+    check(microtel_leaf_logs_encoded_size(&g_leaf) > 0u, "logs_encoded_size");
+    check(microtel_leaf_logs_encode(&g_leaf, out, sizeof(out), &written) == MICROTEL_LEAF_OK &&
+              written > 0u,
+          "logs_encode");
+    check(microtel_leaf_log_emit(&g_leaf, MICROTEL_LEAF_SEVERITY_INFO, "log", 3u, NULL, 0u) ==
+              MICROTEL_LEAF_OK,
+          "log_emit again");
+    check(microtel_leaf_logs_encode_to(&g_leaf, &probe_write, &streamed, &written) ==
+                  MICROTEL_LEAF_OK &&
+              streamed == written && written > 0u,
+          "logs_encode_to");
+}
+#endif
+
 int main(void)
 {
     static const char scope[] = "leaf-config-probe";
@@ -323,6 +397,12 @@ int main(void)
 #endif
 #if PROBE_METRICS
     call_metrics();
+#endif
+#if PROBE_LOGS
+    call_logs();
+#elif PROBE_LOG_IN_SPAN
+    /* Asked for alone, by the negative test that names the logs switch. */
+    call_log_in_span();
 #endif
     microtel_leaf_get_counters(&g_leaf, &counters, sizeof(counters));
     check(counters.dropped_spans == 0u, "get_counters");

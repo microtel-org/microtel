@@ -10,6 +10,7 @@
 
 #include "microtel/leaf.h"
 
+#include "leaf/vectors/leaf_logs_vectors.h"
 #include "leaf/vectors/leaf_metrics_vectors.h"
 #include "leaf/vectors/leaf_vectors.h"
 #include "leaf_dual.h"
@@ -18,8 +19,10 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "opentelemetry/proto/collector/logs/v1/logs_service.upb.h"
 #include "opentelemetry/proto/collector/metrics/v1/metrics_service.upb.h"
 #include "opentelemetry/proto/collector/trace/v1/trace_service.upb.h"
+#include "opentelemetry/proto/logs/v1/logs.upb.h"
 #include "opentelemetry/proto/metrics/v1/metrics.upb.h"
 #include "upb/mem/arena.h"
 #pragma GCC diagnostic pop
@@ -32,8 +35,9 @@
 #include <utility>
 #include <vector>
 
-#if !MICROTEL_LEAF_TRACES || !MICROTEL_LEAF_METRICS || !MICROTEL_LEAF_METRIC_HISTOGRAM
-#error "leaf_diff_program.cpp needs the dual archive's traces and metrics with every kind"
+#if !MICROTEL_LEAF_TRACES || !MICROTEL_LEAF_METRICS || !MICROTEL_LEAF_METRIC_HISTOGRAM ||          \
+    !MICROTEL_LEAF_LOGS
+#error "leaf_diff_program.cpp needs the dual archive's every signal and metric kind"
 #endif
 
 namespace microtel::leaf_diff
@@ -57,10 +61,15 @@ constexpr std::size_t kSpanIdBytes = 8;
 constexpr std::size_t kMaxEventAttrs = 6;
 constexpr unsigned kKinds = 6;        // 0 is invalid, 1..5 are OTLP kinds
 constexpr unsigned kStatusCodes = 4;  // 3 is invalid
-constexpr unsigned kOpCount = 13;
+constexpr unsigned kOpCount = 16;
 constexpr std::size_t kSeriesBase = 64;
 constexpr std::size_t kSeriesStep = 96;
 constexpr unsigned kMaxPointAttrs = 6;
+constexpr std::size_t kLogBase = 200;
+constexpr std::size_t kLogStep = 128;
+constexpr std::uint16_t kLogBodyStep = 5;  // a cap of 5 to 35 bytes, or the default
+constexpr std::size_t kMaxRawBody = 48;
+constexpr unsigned kSeverities = 26;  // 25 is invalid
 // counter, up-down counter, gauge i64, gauge f64, histogram
 constexpr unsigned kRecordKinds = 5;
 constexpr unsigned kBitsPerByte = 8;
@@ -296,28 +305,40 @@ struct Side
     microtel_leaf_t leaf{};
     std::vector<std::uint8_t> record;
     std::vector<std::uint8_t> series;
+    std::vector<std::uint8_t> logs;
     Clock clock;
     Random random;
 };
 
-// What an encode produced: an ExportTraceServiceRequest or an
-// ExportMetricsServiceRequest.
+// What an encode produced: an ExportTraceServiceRequest, an
+// ExportMetricsServiceRequest or an ExportLogsServiceRequest.
 enum class Payload : std::uint8_t
 {
     Traces,
-    Metrics
+    Metrics,
+    Logs
 };
 
 bool Decodes(const std::vector<std::uint8_t>& bytes, Payload payload)
 {
     upb_Arena* arena = upb_Arena_New();
     const char* data = reinterpret_cast<const char*>(bytes.data());
-    const bool ok =
-        payload == Payload::Traces
-            ? opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_parse(
-                  data, bytes.size(), arena) != nullptr
-            : opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_parse(
-                  data, bytes.size(), arena) != nullptr;
+    bool ok = false;
+    switch (payload)
+    {
+        case Payload::Traces:
+            ok = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequest_parse(
+                     data, bytes.size(), arena) != nullptr;
+            break;
+        case Payload::Metrics:
+            ok = opentelemetry_proto_collector_metrics_v1_ExportMetricsServiceRequest_parse(
+                     data, bytes.size(), arena) != nullptr;
+            break;
+        case Payload::Logs:
+            ok = opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_parse(
+                     data, bytes.size(), arena) != nullptr;
+            break;
+    }
     upb_Arena_Free(arena);
     return ok;
 }
@@ -349,14 +370,45 @@ int Collect(void* ctx, const std::uint8_t* bytes, std::size_t len)
     return 0;
 }
 
+microtel_leaf_status_t CallEncode(microtel_leaf_t* leaf,
+                                  std::uint8_t* out,
+                                  std::size_t cap,
+                                  std::size_t* written,
+                                  Payload payload)
+{
+    switch (payload)
+    {
+        case Payload::Traces:
+            return microtel_leaf_encode(leaf, out, cap, written);
+        case Payload::Metrics:
+            return microtel_leaf_metrics_encode(leaf, out, cap, written);
+        default:
+            return microtel_leaf_logs_encode(leaf, out, cap, written);
+    }
+}
+
+microtel_leaf_status_t CallEncodeTo(microtel_leaf_t* leaf,
+                                    Collector* c,
+                                    std::size_t* written,
+                                    Payload payload)
+{
+    switch (payload)
+    {
+        case Payload::Traces:
+            return microtel_leaf_encode_to(leaf, &Collect, c, written);
+        case Payload::Metrics:
+            return microtel_leaf_metrics_encode_to(leaf, &Collect, c, written);
+        default:
+            return microtel_leaf_logs_encode_to(leaf, &Collect, c, written);
+    }
+}
+
 EncodeResult EncodeBuffer(microtel_leaf_t* leaf, std::size_t cap, Payload payload)
 {
     EncodeResult r;
     r.bytes.assign(cap, 0);
     std::uint8_t* out = cap == 0 ? nullptr : r.bytes.data();
-    r.status = payload == Payload::Traces
-                   ? microtel_leaf_encode(leaf, out, cap, &r.written)
-                   : microtel_leaf_metrics_encode(leaf, out, cap, &r.written);
+    r.status = CallEncode(leaf, out, cap, &r.written, payload);
     r.bytes.resize(r.status == MICROTEL_LEAF_OK ? r.written : 0U);
     return r;
 }
@@ -366,9 +418,7 @@ EncodeResult EncodeStream(microtel_leaf_t* leaf, bool fail, Payload payload)
     Collector c;
     c.fail = fail;
     EncodeResult r;
-    r.status = payload == Payload::Traces
-                   ? microtel_leaf_encode_to(leaf, &Collect, &c, &r.written)
-                   : microtel_leaf_metrics_encode_to(leaf, &Collect, &c, &r.written);
+    r.status = CallEncodeTo(leaf, &c, &r.written, payload);
     r.bytes = std::move(c.bytes);
     r.calls = c.calls;
     return r;
@@ -424,6 +474,33 @@ std::size_t Points(const EncodeResult& r, std::size_t& histogram_points)
     return points;
 }
 
+// The records of a successful logs payload, or 0.
+std::size_t Records(const EncodeResult& r)
+{
+    if (r.status != MICROTEL_LEAF_OK)
+    {
+        return 0;
+    }
+    upb_Arena* arena = upb_Arena_New();
+    const auto* req = opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_parse(
+        reinterpret_cast<const char*>(r.bytes.data()), r.bytes.size(), arena);
+    std::size_t n = 0;
+    const auto* rls =
+        req == nullptr
+            ? nullptr
+            : opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_resource_logs(req, &n);
+    std::size_t sn = 0;
+    const auto* sls =
+        n == 0 ? nullptr : opentelemetry_proto_logs_v1_ResourceLogs_scope_logs(rls[0], &sn);
+    std::size_t records = 0;
+    if (sn > 0)
+    {
+        (void)opentelemetry_proto_logs_v1_ScopeLogs_log_records(sls[0], &records);
+    }
+    upb_Arena_Free(arena);
+    return records;
+}
+
 using EncodeResults = std::array<EncodeResult, kSides>;
 
 // Backend `i` against the reference, backend 0.
@@ -449,7 +526,9 @@ std::string CompareOne(const EncodeResult& ref, const EncodeResult& other, std::
     return {};
 }
 
-std::string Compare(const EncodeResults& results, Payload payload)
+// `decodable` is false when a log body in the payload may not be valid UTF-8,
+// which upb refuses to decode.
+std::string Compare(const EncodeResults& results, Payload payload, bool decodable = true)
 {
     for (std::size_t i = 1; i < kSides; ++i)
     {
@@ -459,7 +538,8 @@ std::string Compare(const EncodeResults& results, Payload payload)
             return diff;
         }
     }
-    if (results.at(0).status == MICROTEL_LEAF_OK && !Decodes(results.at(0).bytes, payload))
+    if (decodable && results.at(0).status == MICROTEL_LEAF_OK &&
+        !Decodes(results.at(0).bytes, payload))
     {
         return "payload does not decode";
     }
@@ -599,6 +679,27 @@ private:
                 &s.leaf, &mcfg, s.series.data() + 1, s.series.size() - 1);
         }
         Same("metrics_attach", st);
+        return st.at(0) == MICROTEL_LEAF_OK && m_out.mismatch.empty() && AttachLogs(c);
+    }
+
+    // Logs on every leaf: the log buffer, the body and attribute caps and the
+    // severity filter from the same bytes. At an odd offset too.
+    bool AttachLogs(const std::array<std::uint8_t, 4>& c)
+    {
+        microtel_leaf_logs_config_t lcfg{};
+        lcfg.struct_size = sizeof(lcfg);
+        lcfg.max_body_bytes = static_cast<std::uint16_t>((c.at(2) % 8U) * kLogBodyStep);
+        lcfg.max_attributes_per_log = static_cast<std::uint16_t>((c.at(2) >> 5U) % 4U);
+        lcfg.min_severity = (c.at(0) & 0x8U) != 0 ? MICROTEL_LEAF_SEVERITY_DEBUG : 0;
+        Statuses st{};
+        for (std::size_t i = 0; i < m_sides.size(); ++i)
+        {
+            Side& s = m_sides.at(i);
+            s.logs.assign(3 + kLogBase + ((c.at(1) >> 5U) * kLogStep), 0);
+            st.at(i) =
+                microtel_leaf_logs_attach(&s.leaf, &lcfg, s.logs.data() + 3, s.logs.size() - 3);
+        }
+        Same("logs_attach", st);
         return st.at(0) == MICROTEL_LEAF_OK && m_out.mismatch.empty();
     }
 
@@ -769,14 +870,68 @@ private:
                });
     }
 
+    // A log body: usually a string, sometimes bytes that need not be UTF-8.
+    std::string LogBody()
+    {
+        const std::uint8_t how = m_r.Byte();
+        if (how % 4U != 0)
+        {
+            return m_r.Str();
+        }
+        m_raw_bodies = true;
+        std::string body;
+        const std::size_t len = m_r.Byte() % kMaxRawBody;
+        for (std::size_t i = 0; i < len; ++i)
+        {
+            body.push_back(static_cast<char>(m_r.Byte()));
+        }
+        return body;
+    }
+
+    // One record of any severity, with up to five attributes that often repeat
+    // a key, in a span the program has seen (or none, or a stale one) or not.
+    void EmitLog()
+    {
+        const auto severity = static_cast<microtel_leaf_severity_t>(m_r.Byte() % kSeverities);
+        const bool in_span = m_r.Byte() % 2U != 0;
+        const microtel_leaf_span_t h = in_span ? Handle() : 0U;
+        const std::string body = LogBody();
+        const std::size_t n = m_r.Byte() % kMaxPointAttrs;
+        std::vector<OwnedKv> owned;
+        std::vector<microtel_leaf_kv_t> kvs;
+        owned.reserve(n);
+        kvs.reserve(n);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            owned.push_back(ReadKv(m_r));
+        }
+        for (const auto& o : owned)
+        {
+            kvs.push_back(o.View());
+        }
+        OnEach("log_emit",
+               [&](microtel_leaf_t* leaf)
+               {
+                   return in_span ? microtel_leaf_log_emit_in_span(
+                                        leaf, h, severity, body.data(), body.size(), kvs.data(), n)
+                                  : microtel_leaf_log_emit(
+                                        leaf, severity, body.data(), body.size(), kvs.data(), n);
+               });
+    }
+
     void Record(const EncodeResults& results, Payload payload)
     {
         ++m_out.encodes;
+        if (payload == Payload::Logs)
+        {
+            m_out.log_records += Records(results.at(0));
+        }
         if (payload == Payload::Metrics)
         {
             m_out.metrics_points += Points(results.at(0), m_out.histogram_points);
         }
-        const std::string diff = Compare(results, payload);
+        const std::string diff =
+            Compare(results, payload, payload != Payload::Logs || !m_raw_bodies);
         if (!diff.empty() && m_out.mismatch.empty())
         {
             m_out.mismatch = "encode #" + std::to_string(m_out.encodes) + ": " + diff;
@@ -800,9 +955,17 @@ private:
     void Encode(Payload payload)
     {
         const std::uint8_t how = m_r.Byte();
+        const std::size_t bound = microtel_leaf_logs_encoded_size(Leaf(0));
         const EncodeResults query = EncodeBuffers(0, payload);
         Record(query, payload);
         const EncodeResult& q = query.at(0);
+        // The logs bound holds, and is 0 exactly when there is nothing to send.
+        if (payload == Payload::Logs && m_out.mismatch.empty() &&
+            (bound < q.written || (bound == 0) != (q.written == 0)))
+        {
+            m_out.mismatch = "logs_encoded_size " + std::to_string(bound) + " for a payload of " +
+                             std::to_string(q.written);
+        }
         if (q.status != MICROTEL_LEAF_ERR_BUFFER_SMALL || how % 4U == 0)
         {
             return;
@@ -892,8 +1055,17 @@ private:
             case 11:
                 Encode(Payload::Metrics);
                 break;
-            default:
+            case 12:
                 EncodeTo(Payload::Metrics);
+                break;
+            case 13:
+                EmitLog();
+                break;
+            case 14:
+                Encode(Payload::Logs);
+                break;
+            default:
+                EncodeTo(Payload::Logs);
                 break;
         }
     }
@@ -902,6 +1074,7 @@ private:
     std::array<Side, kSides> m_sides;
     std::vector<OwnedKv> m_resource;
     std::vector<microtel_leaf_span_t> m_handles;
+    bool m_raw_bodies = false;  // a log body may not be valid UTF-8
     Outcome m_out;
 };
 
@@ -949,6 +1122,11 @@ Outcome CompareVector(std::size_t index)
 Outcome CompareMetricsVector(std::size_t index)
 {
     return CompareEncodes(&microtel_leaf_test_metrics_vector_encode, index, Payload::Metrics);
+}
+
+Outcome CompareLogsVector(std::size_t index)
+{
+    return CompareEncodes(&microtel_leaf_test_logs_vector_encode, index, Payload::Logs);
 }
 
 }  // namespace microtel::leaf_diff

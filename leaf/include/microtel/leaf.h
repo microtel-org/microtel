@@ -4,9 +4,9 @@
 
 /**
  * @file leaf.h
- * @brief microtel-leaf: build spans and metrics in caller-owned memory and
- *        encode them as OTLP ExportTraceServiceRequest and
- *        ExportMetricsServiceRequest payloads.
+ * @brief microtel-leaf: build spans, metrics and log records in caller-owned
+ *        memory and encode them as OTLP ExportTraceServiceRequest,
+ *        ExportMetricsServiceRequest and ExportLogsServiceRequest payloads.
  *
  * **Experimental in v1.2.** This C API may change in any 1.x minor release; it
  * becomes stable in v2.0. The design is `docs/leaf-concentrator-design.md` §1.
@@ -21,8 +21,8 @@
  * one leaf per execution context.
  *
  * Every string parameter is UTF-8 with an explicit length and is copied into
- * the record buffer (or, for metrics, the series buffer), so the caller's
- * pointer need only be valid for the call. The one exception is the metrics
+ * the record buffer (for metrics the series buffer, for logs the log buffer),
+ * so the caller's pointer need only be valid for the call. The one exception is the metrics
  * instrument table, which is borrowed (microtel_leaf_instrument_desc_t).
  * The leaf does not validate UTF-8; the concentrator rejects a payload that is
  * not valid UTF-8.
@@ -37,11 +37,12 @@
  * on every device produces the same ids everywhere.
  *
  * **Signals are chosen at compile time** (`microtel/leaf_config.h`, included
- * first): traces are on by default, metrics are off. With `MICROTEL_LEAF_TRACES=0`
- * the span and encode functions below are not declared, and a call to one
- * fails to compile with an error naming the switch; the same holds for
- * `MICROTEL_LEAF_METRICS` and each metric kind. Every type keeps its layout in
- * every build.
+ * first): traces are on by default, metrics and logs are off. With
+ * `MICROTEL_LEAF_TRACES=0` the span and encode functions below are not
+ * declared, and a call to one fails to compile with an error naming the switch;
+ * the same holds for `MICROTEL_LEAF_METRICS`, each metric kind and
+ * `MICROTEL_LEAF_LOGS`. Every type is declared, with the same layout, in every
+ * build.
  *
  * Valid C11 (`-std=c11 -pedantic-errors`) and valid C++.
  */
@@ -106,8 +107,8 @@ typedef enum microtel_leaf_status
     MICROTEL_LEAF_OK = 0,
     MICROTEL_LEAF_ERR_ARG = -1,          /**< NULL or out-of-range argument */
     MICROTEL_LEAF_ERR_STATE = -2,        /**< not initialised, freed, stale or ended handle */
-    MICROTEL_LEAF_ERR_NO_SPACE = -3,     /**< record buffer full; the item was dropped */
-    MICROTEL_LEAF_ERR_LIMIT = -4,        /**< per-span cap reached; the item was dropped */
+    MICROTEL_LEAF_ERR_NO_SPACE = -3,     /**< the signal's buffer is full; the item was dropped */
+    MICROTEL_LEAF_ERR_LIMIT = -4,        /**< a per-item cap was reached; the item was dropped */
     MICROTEL_LEAF_ERR_BUFFER_SMALL = -5, /**< output buffer too small; nothing consumed */
     MICROTEL_LEAF_ERR_ENCODE = -6,       /**< backend failure, or the write callback failed */
     MICROTEL_LEAF_ERR_CLOCK = -7         /**< clock_sync given an invalid time */
@@ -189,8 +190,8 @@ typedef struct microtel_leaf_config
     uint16_t max_attributes_per_event; /**< [4] */
 
     /** A value that differs on every boot: mixed into ids, and sent as the
-     *  boot identity: on trace payloads in boot-relative mode, on metrics
-     *  payloads whenever it is non-zero, in every time mode (ICP 0050
+     *  boot identity: on trace payloads in boot-relative mode, on metrics and
+     *  logs payloads whenever it is non-zero, in every time mode (ICP 0050
      *  Decision 4). 0 if unavailable. */
     uint32_t boot_id;
 
@@ -222,7 +223,8 @@ typedef enum microtel_leaf_status_code
 /**
  * @brief Leaf-side drop counters. Each signal's successful encode resets that
  *        signal's counters only, and a failed encode resets none: the trace
- *        encode the first three, the metrics encode `dropped_measurements`.
+ *        encode the first three, the metrics encode `dropped_measurements`,
+ *        the logs encode `dropped_logs` and `truncated_bodies`.
  *
  * Fields are only ever appended, so a caller built against an older header
  * still gets the fields it knows (microtel_leaf_get_counters copies at most
@@ -234,6 +236,8 @@ typedef struct microtel_leaf_counters
     uint32_t dropped_attributes;   /**< attributes refused for space or limits */
     uint32_t dropped_events;       /**< events refused for space or limits */
     uint32_t dropped_measurements; /**< metrics: new series refused, or a bad value */
+    uint32_t dropped_logs;         /**< logs: records refused for space or limits */
+    uint32_t truncated_bodies;     /**< logs: bodies cut to max_body_bytes */
 } microtel_leaf_counters_t;
 
 /** @brief Metric instrument kinds (docs/leaf-metrics-logs-design.md §2.1). */
@@ -286,6 +290,32 @@ typedef struct microtel_leaf_metrics_config
     size_t instrument_count;
     uint16_t max_attributes_per_point; /**< 0 selects [4] */
 } microtel_leaf_metrics_config_t;
+
+/** @brief Log severities, the OTel SeverityNumber values. 0 is UNSPECIFIED and
+ *         is allowed; a value above 24 is MICROTEL_LEAF_ERR_ARG. */
+typedef enum microtel_leaf_severity
+{
+    MICROTEL_LEAF_SEVERITY_UNSPECIFIED = 0,
+    MICROTEL_LEAF_SEVERITY_TRACE = 1,  /**< TRACE2..4 = 2..4 */
+    MICROTEL_LEAF_SEVERITY_DEBUG = 5,  /**< DEBUG2..4 = 6..8 */
+    MICROTEL_LEAF_SEVERITY_INFO = 9,   /**< INFO2..4  = 10..12 */
+    MICROTEL_LEAF_SEVERITY_WARN = 13,  /**< WARN2..4  = 14..16 */
+    MICROTEL_LEAF_SEVERITY_ERROR = 17, /**< ERROR2..4 = 18..20 */
+    MICROTEL_LEAF_SEVERITY_FATAL = 21  /**< FATAL2..4 = 22..24 */
+} microtel_leaf_severity_t;
+
+/**
+ * @brief Logs configuration. Zero-initialise it, then set `struct_size` to
+ *        `sizeof(microtel_leaf_logs_config_t)`.
+ */
+typedef struct microtel_leaf_logs_config
+{
+    /** `sizeof(microtel_leaf_logs_config_t)`. A later minor may append fields. */
+    uint32_t struct_size;
+    uint16_t max_body_bytes;         /**< 0 selects [128] */
+    uint16_t max_attributes_per_log; /**< 0 selects [4] */
+    uint8_t min_severity; /**< records below are discarded uncounted; 0 keeps all; at most 24 */
+} microtel_leaf_logs_config_t;
 
 /** @brief The compiled library's version, packed as MICROTEL_LEAF_VERSION. */
 uint32_t microtel_leaf_version(void);
@@ -420,6 +450,8 @@ microtel_leaf_status_t microtel_leaf_encode(microtel_leaf_t* leaf,
  *        backend calls `write` once with the whole payload; the wire backend
  *        calls it for each piece as it is encoded (every tag with its length
  *        or value, and every string), so the payload is never held whole.
+ *        `write` must not call the leaf it is given bytes from: a span, a
+ *        measurement or a log record made during the encode may be lost.
  */
 microtel_leaf_status_t microtel_leaf_encode_to(microtel_leaf_t* leaf,
                                                int (*write)(void* ctx,
@@ -614,6 +646,145 @@ size_t microtel_leaf_metrics_encoded_size(const microtel_leaf_t* leaf);
 /** @} */
 
 #endif /* MICROTEL_LEAF_METRICS */
+
+/*
+ * Logs (docs/leaf-metrics-logs-design.md §3). Records are appended to a
+ * caller-owned log buffer, which needs no alignment, and a successful encode
+ * empties it. A record is immutable once emitted; when one does not fit, the
+ * new record is dropped, not an older one.
+ *
+ * **What an emit does.** The body (after truncation) and the attributes' keys
+ * and string values are copied, so they may be on the caller's stack. The
+ * timestamp is the leaf clock at the call. A failed call drops the record;
+ * counted in `dropped_logs` are a record that does not fit
+ * (MICROTEL_LEAF_ERR_NO_SPACE) and one with too many attributes
+ * (MICROTEL_LEAF_ERR_LIMIT). Argument and state errors are not counted.
+ *
+ * **Severity filter.** A record whose severity is numerically below
+ * `min_severity`, MICROTEL_LEAF_SEVERITY_UNSPECIFIED included, is discarded:
+ * the call returns MICROTEL_LEAF_OK, counts nothing, and does not look at the
+ * body, the attributes or the span.
+ *
+ * **Body.** At most `max_body_bytes` bytes are kept. A longer body is cut on a
+ * UTF-8 character boundary, so valid UTF-8 stays valid, and counted in
+ * `truncated_bodies` when its record is stored. A body that is not valid UTF-8
+ * is not repaired. An empty body (NULL with length 0 included) is sent as an
+ * empty string.
+ *
+ * **Attributes.** A key given twice keeps its last value; the
+ * `max_attributes_per_log` cap applies to the distinct keys.
+ */
+#if MICROTEL_LEAF_LOGS
+
+/**
+ * @brief Attaches the logs signal to an initialised leaf, once.
+ *
+ * The buffer must hold a record with a body of `max_body_bytes`, so that a
+ * configuration that can never log fails here: a header of 20 bytes, 24 bytes
+ * for the record, 24 for its trace and span ids when traces are compiled in,
+ * and `max_body_bytes`. Attributes are not part of that minimum: each takes 24
+ * bytes, its key and its string value, and a record they make too large is
+ * dropped when it is emitted. On any error neither the leaf nor `log_buffer`
+ * is touched.
+ *
+ * @param config     copied
+ * @param log_buffer holds records until they are encoded; owned by the caller
+ *                   and borrowed until microtel_leaf_free; no alignment needed
+ * @return MICROTEL_LEAF_OK; MICROTEL_LEAF_ERR_ARG for a NULL argument, a small
+ *         `struct_size` or a `min_severity` above 24; MICROTEL_LEAF_ERR_STATE
+ *         when the leaf is not initialised or logs are already attached;
+ *         MICROTEL_LEAF_ERR_NO_SPACE when the buffer is smaller than that
+ *         minimum
+ */
+microtel_leaf_status_t microtel_leaf_logs_attach(microtel_leaf_t* leaf,
+                                                 const microtel_leaf_logs_config_t* config,
+                                                 void* log_buffer,
+                                                 size_t log_buffer_size);
+
+/** @brief Appends a log record with no trace correlation. */
+microtel_leaf_status_t microtel_leaf_log_emit(microtel_leaf_t* leaf,
+                                              microtel_leaf_severity_t severity,
+                                              const char* body,
+                                              size_t body_len,
+                                              const microtel_leaf_kv_t* attrs,
+                                              size_t attr_count);
+
+#if MICROTEL_LEAF_TRACES
+/**
+ * @brief Appends a log record with `span`'s trace and span ids, copied, so the
+ *        span may be encoded before the record is.
+ *
+ * `span` is open, or ended and not yet encoded. Any other handle returns
+ * MICROTEL_LEAF_ERR_STATE and stores nothing, uncounted: emit before the
+ * trace encode that releases the span, or use microtel_leaf_log_emit.
+ */
+microtel_leaf_status_t microtel_leaf_log_emit_in_span(microtel_leaf_t* leaf,
+                                                      microtel_leaf_span_t span,
+                                                      microtel_leaf_severity_t severity,
+                                                      const char* body,
+                                                      size_t body_len,
+                                                      const microtel_leaf_kv_t* attrs,
+                                                      size_t attr_count);
+#else
+#define microtel_leaf_log_emit_in_span(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_TRACES_to_1)
+#endif
+
+/**
+ * @brief Encodes every buffered record into one ExportLogsServiceRequest in
+ *        `out`, in emit order.
+ *
+ * **Nothing to report:** with no record, and none dropped since the last
+ * payload, it returns MICROTEL_LEAF_OK with `*written` 0, whatever `out_size`,
+ * and changes nothing. There is no payload then: do not send one. Drops alone
+ * are reported, in a payload with no record.
+ *
+ * Otherwise, on MICROTEL_LEAF_OK the log buffer is emptied, the sequence
+ * number advances, and `dropped_logs` and `truncated_bodies` reset. On any
+ * error nothing changes, and the next encode carries the same records and
+ * sequence number; on MICROTEL_LEAF_ERR_BUFFER_SMALL `*written` is the size
+ * needed.
+ *
+ * @return as microtel_leaf_metrics_encode, and MICROTEL_LEAF_ERR_STATE when
+ *         logs are not attached
+ */
+microtel_leaf_status_t microtel_leaf_logs_encode(microtel_leaf_t* leaf,
+                                                 uint8_t* out,
+                                                 size_t out_size,
+                                                 size_t* written);
+
+/** @brief Streaming form of microtel_leaf_logs_encode; with nothing to report
+ *         `write` is never called and `*written` is 0. `write` returns 0 on
+ *         success; any other value aborts the encode with
+ *         MICROTEL_LEAF_ERR_ENCODE. It must not call this leaf: a record
+ *         emitted from it, to report a link error for instance, would be
+ *         erased with the buffer when the encode succeeds. */
+microtel_leaf_status_t microtel_leaf_logs_encode_to(microtel_leaf_t* leaf,
+                                                    int (*write)(void* ctx,
+                                                                 const uint8_t* bytes,
+                                                                 size_t len),
+                                                    void* write_ctx,
+                                                    size_t* written);
+
+/** @brief Upper bound on the next logs encode's size. 0 when there is nothing
+ *         to report, so that a caller can check before it opens a transport
+ *         frame; and, as for the other signals, on error or when logs are not
+ *         attached. */
+size_t microtel_leaf_logs_encoded_size(const microtel_leaf_t* leaf);
+
+#else /* !MICROTEL_LEAF_LOGS */
+
+/** @name Logs functions with logs compiled out
+ *  As for traces: each call is an undeclared identifier naming the switch.
+ *  @{ */
+#define microtel_leaf_logs_attach(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+#define microtel_leaf_log_emit(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+#define microtel_leaf_log_emit_in_span(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+#define microtel_leaf_logs_encode(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+#define microtel_leaf_logs_encode_to(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+#define microtel_leaf_logs_encoded_size(...) (microtel_leaf_disabled__set_MICROTEL_LEAF_LOGS_to_1)
+/** @} */
+
+#endif /* MICROTEL_LEAF_LOGS */
 
 #ifdef __cplusplus
 }

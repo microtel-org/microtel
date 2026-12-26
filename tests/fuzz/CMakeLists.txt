@@ -114,6 +114,7 @@ if(TARGET microtel_leaf_dual_fuzz)
         SOURCES ${MICROTEL_LEAF_DIFF_SOURCES}
                 ${PROJECT_SOURCE_DIR}/tests/leaf/vectors/leaf_vectors.c
                 ${PROJECT_SOURCE_DIR}/tests/leaf/vectors/leaf_metrics_vectors.c
+                ${PROJECT_SOURCE_DIR}/tests/leaf/vectors/leaf_logs_vectors.c
         LIBS    microtel_leaf_dual_fuzz microtel_upb_gen)
 
     # The interpreter decodes each payload with upb: gen/ and the upb runtime
