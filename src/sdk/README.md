@@ -228,6 +228,10 @@ no-op span here are what have to honour it.
   if that has not happened yet, then joins.
 - **`OnEnd` is `noexcept`**. It drops the record on a full queue and never
   throws.
+- **Both batch processors group a drain by `(Resource, scope)`** through
+  [`group_index.hpp`](group_index.hpp), the Resource compared by pointer. A
+  leaf's record carries its own; an SDK record's is null, meaning the
+  Provider's, so that `Logger::Emit` touches no reference count.
 - **Sampler hot path must not allocate** in the default case (LOCKED —
   `memory-model.md` §8.1, ICP 0003 §3.2). The chain combinators keep that
   promise by fixing everything at construction: the child vector is sized
