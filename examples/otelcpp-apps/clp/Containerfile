@@ -1,0 +1,41 @@
+# Copyright (c) 2026 The microtel Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds clp-s from a clp checkout, patched with clp.patch or not. The steps are
+# those of clp's docs/src/dev-docs/components-core, in its own build image.
+FROM ghcr.io/y-scope/clp/clp-core-dependencies-x86-ubuntu-jammy@sha256:0d03c925c127855f744973f973bb23dea3d8f77337814a46484bc96203744a15 AS builder
+
+ARG JOBS=2
+ENV CLP_CPP_MAX_PARALLELISM_PER_BUILD_TASK=${JOBS}
+WORKDIR /clp
+
+# The dependencies first, so that both builds share this layer.
+COPY taskfile.yaml ./
+COPY taskfiles taskfiles
+COPY tools tools
+COPY components/core/tools components/core/tools
+RUN task --concurrency 1 deps:core
+
+RUN apt-get update && apt-get install --no-install-recommends -y libnghttp2-dev
+
+COPY components/core components/core
+ARG MICROTEL_CMAKE_ARGS=
+# Set for the build with the shim, which has no opentelemetry-cpp or protobuf to find.
+# microtel needs GCC 13, and this image has 11.4. The binary then carries its own
+# libstdc++, as Ubuntu 22.04's is too old for it.
+ARG SHIM=
+RUN if [ -n "$SHIM" ]; then \
+        rm -rf build/deps/cpp/opentelemetry-cpp* build/deps/cpp/Protobuf* && \
+        apt-get install --no-install-recommends -y gpg-agent software-properties-common && \
+        add-apt-repository -y ppa:ubuntu-toolchain-r/test && \
+        apt-get install --no-install-recommends -y g++-13 && \
+        export CC=gcc-13 CXX=g++-13 LDFLAGS="-static-libstdc++ -static-libgcc"; \
+    fi && \
+    cmake -S components/core -B build/core -DCLP_BUILD_TESTING=OFF ${MICROTEL_CMAKE_ARGS} && \
+    cmake --build build/core --target clp-s --parallel "$JOBS"
+
+FROM docker.io/library/ubuntu:jammy
+RUN apt-get update && \
+    apt-get install --no-install-recommends -y libcurl4 libmariadb3 libnghttp2-14 libssl3 && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=builder /clp/build/core/clp-s /usr/local/bin/clp-s

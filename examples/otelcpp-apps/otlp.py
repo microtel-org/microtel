@@ -101,9 +101,11 @@ def value(any_value):
 
 
 def attributes(attrs):
-    found = {attr["key"]: value(attr["value"]) for attr in attrs}
-    if len(found) != len(attrs):
-        raise ValueError(f"duplicate attribute in {attrs}")
+    """Key -> value. A key that was sent twice has both values, in their order."""
+    found = {}
+    for attr in attrs:
+        val = value(attr["value"])
+        found[attr["key"]] = f"{found[attr['key']]}, {val}" if attr["key"] in found else val
     return found
 
 

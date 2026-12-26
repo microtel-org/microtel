@@ -48,6 +48,27 @@ podman run --rm --security-opt label=disable -v "$PWD:/microtel-src:ro" localhos
     bash -c 'make -j2 unit-test && ut/unit-test'
 ```
 
+## clp-s
+
+`clp-s`, the search tool of [CLP](https://github.com/y-scope/clp), compresses
+structured logs and searches the archive. Each search is a process that lives for
+less than a second and exports one span, while it shuts telemetry down. The first
+capture makes the archive that both builds search. The build with the shim installs
+GCC 13, because CLP's build image has GCC 11.4 and microtel needs 13.
+
+```bash
+git clone --recurse-submodules https://github.com/y-scope/clp.git build/apps/clp
+git -C build/apps/clp checkout 4365bddba526e785a6739a620cfb03bb8ce99ebb
+podman build -f examples/otelcpp-apps/clp/Containerfile -t localhost/clp-s:original build/apps/clp
+git -C build/apps/clp apply "$PWD/examples/otelcpp-apps/clp/clp.patch"
+podman build "${shim[@]}" --build-arg SHIM=1 \
+    -f examples/otelcpp-apps/clp/Containerfile -t localhost/clp-s:microtel build/apps/clp
+
+examples/otelcpp-apps/clp/capture.sh localhost/clp-s:original build/apps/clp-archive build/apps/clp-original
+examples/otelcpp-apps/clp/capture.sh localhost/clp-s:microtel build/apps/clp-archive build/apps/clp-microtel
+examples/otelcpp-apps/clp/compare.py build/apps/clp-original build/apps/clp-microtel
+```
+
 ## Licences
 
 Each patch changes files that belong to its application, under the
