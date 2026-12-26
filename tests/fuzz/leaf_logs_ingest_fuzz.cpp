@@ -102,7 +102,7 @@ constexpr unsigned kStructuredBit = 0x04U;
 // Small enough that the fuzzer reaches the size limits.
 constexpr std::uint32_t kMaxPayloadBytes = 4096;
 constexpr std::uint32_t kMaxItemsPerPayload = 16;
-constexpr std::uint32_t kMaxAttributes = 4;
+constexpr std::size_t kMaxAttributes = 4;
 // The trace and metrics decode arena cap for kMaxPayloadBytes.
 constexpr std::size_t kSharedArenaCap =
     (std::size_t{16} * kMaxPayloadBytes) + (std::size_t{16} * 1024U);
@@ -404,7 +404,7 @@ std::unique_ptr<mts::SdkLeafReceiver> MakeReceiver(unsigned selector, Rig& rig)
             .log_owner = nullptr,
             .log_processor = &rig.logs,
             .batch_log_processor = nullptr,
-            .log_limits = {.max_attributes = kMaxAttributes},
+            .log_limits = {.max_attributes = static_cast<std::uint32_t>(kMaxAttributes)},
         });
 }
 
