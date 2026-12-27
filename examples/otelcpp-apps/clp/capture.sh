@@ -19,25 +19,31 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 image=$1
 mkdir -p "$2"
 archives=$(realpath "$2")
-begin_capture clp-capture "$3"
+names=(everything exact wildcard-or numbers null-exists any-column time-range outside-time
+    no-such-column not-in-dictionary missing-archive otel-variables refused unanswered)
+begin_capture clp-capture "$3" compress.log searches.txt silent.log \
+    "${names[@]/%/.txt}" "${names[@]/%/.log}"
 
 clp_s()
 {
-    podman run --rm --network "$network" --memory 1g -v "$archives:/archives:z" \
+    podman run --rm --network "$network" --memory 1g -v "$archives:/archives:$archive_mode" \
         -v "$here/logs.jsonl:/logs.jsonl:ro,z" "${options[@]}" "$image" clp-s "$@" </dev/null
 }
 
 options=()
+archive_mode=z
 if [[ -z $(ls -A "$archives") ]]; then
     clp_s c --timestamp-key timestamp /archives /logs.jsonl >"$out/compress.log" 2>&1 ||
         fail "clp-s could not make the archive; see $out/compress.log"
 fi
+archive_mode=ro,z
 
 # search <name> <expected exit status> <path in the container> <query> [clp-s option...]
 search()
 {
     local name=$1 expected=$2 path=$3 query=$4 status=0 begin=$EPOCHREALTIME
     shift 4
+    [[ " ${names[*]} " == *" $name "* ]] || fail "$name is not in the list of searches"
     options=(-e "CLP_QUERY_ID=$name" -e CLP_TASK_ID=1 "${endpoint[@]}")
     clp_s s --enable-telemetry "$@" "$path" "$query" >"$out/$name.txt" 2>"$out/$name.log" ||
         status=$?
@@ -67,10 +73,13 @@ search otel-variables 0 /archives 'level: WARN'
 
 # No collector, and one that accepts the connection but never answers. Neither span
 # arrives. clp-s asks for a shutdown within one second, and the second search takes
-# ten in both builds: the export's own time limit.
+# ten in both builds: the export's own time limit (for microtel, #648).
 endpoint=(-e CLP_TELEMETRY_ENDPOINT=http://collector:9)
 search refused 0 /archives '*'
-start silent docker.io/curlimages/curl:8.17.0 nc -lk -p 4318 -e sleep 60
+# It logs the first line it is sent, which compare.py looks for.
+start silent docker.io/curlimages/curl:8.17.0 \
+    nc -lk -p 4318 -e sh -c 'head -n 1 >&2; sleep 60'
+await 30 "the silent collector" listening silent 4318
 endpoint=(-e CLP_TELEMETRY_ENDPOINT=http://silent:4318)
 search unanswered 0 /archives '*'
 end_capture

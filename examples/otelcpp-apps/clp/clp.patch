@@ -7,7 +7,8 @@ Applies to https://github.com/y-scope/clp, commit
     git apply clp.patch
 
 The files it changes are part of CLP, by its contributors, under the Apache License
-2.0. Each says what The microtel Authors changed.
+2.0. Each says what The microtel Authors changed. CLP's NOTICE file names one file of
+its web interface, which this patch does not touch.
 
 SPDX-License-Identifier: Apache-2.0
 

@@ -16,9 +16,10 @@ COPY tools tools
 COPY components/core/tools components/core/tools
 RUN task --concurrency 1 deps:core
 
-RUN apt-get update && apt-get install --no-install-recommends -y libnghttp2-dev
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y libnghttp2-dev
 
 COPY components/core components/core
+ARG MICROTEL_GIT_TAG=master
 ARG MICROTEL_CMAKE_ARGS=
 # Set for the build with the shim, which has no opentelemetry-cpp or protobuf to find.
 # microtel needs GCC 13, and this image has 11.4. The binary then carries its own
@@ -26,16 +27,18 @@ ARG MICROTEL_CMAKE_ARGS=
 ARG SHIM=
 RUN if [ -n "$SHIM" ]; then \
         rm -rf build/deps/cpp/opentelemetry-cpp* build/deps/cpp/Protobuf* && \
+        export DEBIAN_FRONTEND=noninteractive && apt-get update && \
         apt-get install --no-install-recommends -y gpg-agent software-properties-common && \
         add-apt-repository -y ppa:ubuntu-toolchain-r/test && \
         apt-get install --no-install-recommends -y g++-13 && \
         export CC=gcc-13 CXX=g++-13 LDFLAGS="-static-libstdc++ -static-libgcc"; \
     fi && \
-    cmake -S components/core -B build/core -DCLP_BUILD_TESTING=OFF ${MICROTEL_CMAKE_ARGS} && \
+    cmake -S components/core -B build/core -DCLP_BUILD_TESTING=OFF \
+        -DMICROTEL_GIT_TAG="$MICROTEL_GIT_TAG" ${MICROTEL_CMAKE_ARGS} && \
     cmake --build build/core --target clp-s --parallel "$JOBS"
 
 FROM docker.io/library/ubuntu:jammy
 RUN apt-get update && \
-    apt-get install --no-install-recommends -y libcurl4 libmariadb3 libnghttp2-14 libssl3 && \
+    DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y libcurl4 libmariadb3 libnghttp2-14 libssl3 && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=builder /clp/build/core/clp-s /usr/local/bin/clp-s
