@@ -1,6 +1,6 @@
 # ICP 0057: a `Connect` during another connect waits for its result
 
-**Status:** Draft
+**Status:** Accepted — signed off 2026-12-26, at review of #642.
 **Affected interfaces / docs:**
 - [`docs/interfaces.md`](../interfaces.md) §4.1 (`ITransport::Connect` and `Close`: threading and error model) and their Doxygen in `include/microtel/internal/transport.hpp`. No signature change
 - `include/microtel/provider.hpp` (**public API**): the doc comment of `Provider::Connect`. No signature change, but results change (Migration)
