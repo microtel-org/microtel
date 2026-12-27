@@ -11,6 +11,7 @@
 #include "adapters/otelcpp/shim_options.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -23,6 +24,8 @@
 #include <opentelemetry/metrics/observer_result.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/unique_ptr.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 /// @file
 /// Instrument shims: otel-cpp sync and observable metric instruments (ABI v1)
@@ -224,6 +227,42 @@ private:
     ShimOptions m_options;
 };
 
+/// @brief An object that a forked child gives up instead of destroying,
+///        because a thread that does not exist there may have held its locks
+///        and been changing it at the fork (issue #666). The SDK's own
+///        `MakeForkAware` is not public.
+class ForkAbandoned
+{
+public:
+    ForkAbandoned() noexcept = default;
+    ForkAbandoned(const ForkAbandoned&) = delete;
+    ForkAbandoned& operator=(const ForkAbandoned&) = delete;
+    ForkAbandoned(ForkAbandoned&&) = delete;
+    ForkAbandoned& operator=(ForkAbandoned&&) = delete;
+
+    /// @brief Never let @p object be destroyed. Allocates nothing: the object
+    ///        keeps itself alive, and stays reachable for a leak checker.
+    static void Abandon(std::shared_ptr<ForkAbandoned> object) noexcept
+    {
+        ForkAbandoned& self = *object;
+        self.m_self = std::move(object);
+        self.m_next = s_abandoned.load();
+        while (!s_abandoned.compare_exchange_weak(self.m_next, &self))
+        {
+            // m_next now holds the head another thread put there.
+        }
+    }
+
+protected:
+    ~ForkAbandoned() = default;
+
+private:
+    std::shared_ptr<ForkAbandoned> m_self;
+    ForkAbandoned* m_next = nullptr;
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+    inline static std::atomic<ForkAbandoned*> s_abandoned{nullptr};
+};
+
 /// @brief Shared list of otel observer callbacks for one observable
 ///        instrument.
 ///
@@ -236,17 +275,18 @@ private:
 /// @threadsafety Thread-safe: the app thread mutates while microtel's
 ///               collection cycle reads.
 template <typename T>
-class ObservableCallbackRegistry
+class ObservableCallbackRegistry : public ForkAbandoned
 {
 public:
     /// @param options applied to the attributes every callback observes.
     explicit ObservableCallbackRegistry(ShimOptions options = {}) noexcept : m_options{options} {}
 
     /// @brief Add a callback. A null one is ignored: calling it at the next
-    ///        collection would end the process.
+    ///        collection would end the process. So is any in a forked child,
+    ///        for the reason `Remove` gives.
     void Add(opentelemetry::metrics::ObservableCallbackPtr callback, void* state)
     {
-        if (callback == nullptr)
+        if (callback == nullptr || InForkedChild())
         {
             return;
         }
@@ -265,8 +305,16 @@ public:
     ///          the lock and this waits for the callback. Nor may callbacks of
     ///          two instruments of different providers, which collect on their
     ///          own threads, each remove from the other.
+    ///
+    /// In a forked child this does nothing. The threads that collect do not
+    /// exist there, so no callback runs again, and one that was running at the
+    /// fork never ends (issue #666).
     void Remove(opentelemetry::metrics::ObservableCallbackPtr callback, void* state)
     {
+        if (InForkedChild())
+        {
+            return;
+        }
         const std::scoped_lock cycle{m_cycle_mu};
         const std::scoped_lock lock{m_mu};
         std::erase_if(m_callbacks,
@@ -280,6 +328,16 @@ public:
         const std::scoped_lock cycle{m_cycle_mu};
         const std::scoped_lock lock{m_mu};
         m_callbacks.clear();
+    }
+
+    /// @brief Whether this process is a fork of the one that made the registry.
+    ///
+    /// By process id alone, which is what this header can ask without a new
+    /// public API. A child that was given an ancestor's id is missed, and then
+    /// waits as the parent does, for ever only if a lock was held at the fork.
+    [[nodiscard]] bool InForkedChild() const noexcept
+    {
+        return ::getpid() != m_pid;
     }
 
     /// @brief One collection cycle: hand every registered otel callback an
@@ -345,6 +403,7 @@ private:
     std::mutex m_mu;                  ///< guards m_callbacks
     std::vector<Entry> m_callbacks;
     ShimOptions m_options;
+    pid_t m_pid = ::getpid();  ///< the process whose threads collect
 };
 
 /// @brief otel `ObservableInstrument` fronting a registry; the paired
@@ -365,6 +424,13 @@ public:
 
     ~ObservableShim() noexcept override
     {
+        if (m_registry->InForkedChild())
+        {
+            // This may be the last reference: the microtel observable is gone
+            // with its provider, or a view or a signal that is off left none.
+            ForkAbandoned::Abandon(std::move(m_registry));
+            return;
+        }
         m_registry->Clear();
     }
 

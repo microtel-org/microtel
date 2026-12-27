@@ -24,6 +24,7 @@
 #include "sdk/leaf_pipeline.hpp"
 #include "sdk/leaf_receiver.hpp"
 #endif
+#include "sdk/fork_aware.hpp"
 #include "sdk/metric_producer.hpp"
 #include "sdk/noop_leaf_receiver.hpp"
 #include "sdk/noop_logger.hpp"
@@ -83,7 +84,7 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
     {
         return nullptr;
     }
-    return std::make_shared<LeafPipeline>(
+    return MakeForkAware<LeafPipeline>(
         trace,
         LeafMetricsQueueLimits{.max_points = options->max_queued_leaf_metric_points,
                                .max_leaves = options->max_leaves});
@@ -135,7 +136,7 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
         deps.log_processor = blp;
         deps.batch_log_processor = blp;
     }
-    return std::make_shared<SdkLeafReceiver>(std::move(*options), std::move(deps));
+    return MakeForkAware<SdkLeafReceiver>(std::move(*options), std::move(deps));
 }
 #endif
 
@@ -175,7 +176,7 @@ void SdkProviderArgs::EnableLeafReceiver(const LeafReceiverOptions& options)
 #endif
 
 SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
-    : m_trace(std::make_shared<TracePipeline>(TracePipeline{
+    : m_trace(MakeForkAware<TracePipeline>(TracePipeline{
           .diagnostics = std::move(args.diagnostics),
           .sampler = std::move(args.sampler),
           .processor = std::move(args.processor),
@@ -245,14 +246,22 @@ SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
 
 SdkProvider::~SdkProvider() noexcept
 {
-    // Before `Shutdown`, and before any member is destroyed. That ordering is
-    // what makes the fork child handler safe: a slot is emptied before its
+    // This runs only in the process that built the provider: a forked child
+    // abandons an inherited one instead (`MakeForkAware`).
+    //
+    // The two flags come first, because they are all that the fork child
+    // handler would set. A leaf receiver may outlive this provider, and in the
+    // child of a fork at any moment from here on it must refuse payloads.
+    m_shut_down.store(true);
+    StopLeafReceiver();
+    // Before the pipeline shuts down, and before any member is destroyed. That
+    // ordering is what makes the handler safe: a slot is emptied before its
     // provider begins tearing down, so a handler running in the child sees
     // either a provider that is entirely intact or nothing at all. A provider
     // that never registered — a duplicate-name `Build`, or a direct
     // construction — passes through this as a no-op.
     DeregisterProvider(this);
-    (void)Shutdown(kProviderDestructorTimeout);
+    (void)ShutdownPipeline(kProviderDestructorTimeout);
     // The span processor is shared with the tracers (TracePipeline), so it may
     // be destroyed after the exporter below. Its worker is the one part of it
     // that can still be inside the exporter: Shutdown only waits for it up to
@@ -444,6 +453,17 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     // Set before tearing anything down so a concurrent GetMeter/GetLogger
     // stops building pipeline components (and spawning their threads).
     m_shut_down.store(true, std::memory_order_release);
+    if (m_process.Inherited())
+    {
+        // Nothing here can stop: the threads do not exist, and what they held
+        // or were changing at the fork stays that way (issue #666).
+        return Status::AlreadyShutDown;
+    }
+    return ShutdownPipeline(timeout);
+}
+
+Status SdkProvider::ShutdownPipeline(std::chrono::milliseconds timeout) noexcept
+{
     // One deadline for the whole sequence: each component is handed the time
     // remaining, not the caller's whole timeout (ICP 0041).
     const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
@@ -532,7 +552,7 @@ void SdkProvider::BuildMetricPipelineLocked(bool with_reader)
     // The aliasing constructor shares m_trace's ownership, so the sink
     // lives while any meter or instrument does (issue #259) — the same
     // way it does for tracers (issue #285).
-    m_metric_producer = std::make_shared<MetricProducer>(
+    m_metric_producer = MakeForkAware<MetricProducer>(
         m_resource,
         std::shared_ptr<internal::IDiagnosticsSink>{m_trace, m_trace->diagnostics.get()});
     if (m_metric_exporter == nullptr || !with_reader)
@@ -562,12 +582,16 @@ std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
     // Read before taking m_meter_mu, not after: in a forked child that mutex
     // may be held by a thread that no longer exists, so locking first would
     // deadlock before the flag was ever consulted. GetLogger already does this.
+    // The same goes for the log sink's lock, so nothing is logged then.
     const bool shut_down = m_shut_down.load(std::memory_order_acquire);
     if (m_export_channel != nullptr && m_metric_exporter == nullptr)
     {
-        WarnSignalOff(m_warned_metrics_off,
-                      "export transport: metrics are off in ExportTransportOptions; GetMeter "
-                      "returns a no-op meter");
+        if (!shut_down)
+        {
+            WarnSignalOff(m_warned_metrics_off,
+                          "export transport: metrics are off in ExportTransportOptions; GetMeter "
+                          "returns a no-op meter");
+        }
         const std::scoped_lock lk{m_meter_mu};
         if (!m_noop_meter)
         {
@@ -611,7 +635,7 @@ std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
 
 void SdkProvider::BuildLogPipelineLocked()
 {
-    auto pipeline = std::make_shared<LogPipeline>();
+    auto pipeline = MakeForkAware<LogPipeline>();
     // The aliasing constructor shares m_trace's ownership, so the sink
     // lives while any logger does (issue #417) — as for tracers (#285).
     pipeline->diagnostics =
@@ -631,14 +655,20 @@ std::shared_ptr<microtel::Logger> SdkProvider::GetLogger(std::string_view name,
     // After Shutdown the pipeline is gone; building a BatchLogRecordProcessor
     // here would spawn a worker thread that nothing joins until destruction,
     // and its records could never be exported anyway (threading-model.md §6.2).
-    if (m_log_exporter == nullptr && m_export_channel != nullptr)
+    // Before anything that takes a lock, the log sink's included: in a forked
+    // child, a thread that no longer exists may hold it.
+    if (m_shut_down.load())
     {
-        WarnSignalOff(m_warned_logs_off,
-                      "export transport: logs are off in ExportTransportOptions; GetLogger "
-                      "returns a no-op logger");
+        return m_noop_logger;
     }
-    if (m_log_exporter == nullptr || m_shut_down.load(std::memory_order_acquire))
+    if (m_log_exporter == nullptr)
     {
+        if (m_export_channel != nullptr)
+        {
+            WarnSignalOff(m_warned_logs_off,
+                          "export transport: logs are off in ExportTransportOptions; GetLogger "
+                          "returns a no-op logger");
+        }
         return m_noop_logger;
     }
     const std::scoped_lock lk{m_logger_mu};

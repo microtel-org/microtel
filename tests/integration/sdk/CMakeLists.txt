@@ -82,3 +82,15 @@ microtel_add_integration_test(
     NAME    first_connect_test
     SOURCES first_connect_test.cpp
     LIBS    microtel_sdk OpenSSL::SSL OpenSSL::Crypto PkgConfig::NGHTTP2)
+
+# Issue #666: a forked child lets go of an inherited Provider. Forks, with real
+# Providers and loopback servers.
+microtel_add_integration_test(
+    NAME    fork_destroy_test
+    SOURCES fork_destroy_test.cpp
+    LIBS    microtel_sdk PkgConfig::NGHTTP2)
+target_compile_options(fork_destroy_test PRIVATE
+    -Wno-missing-field-initializers)
+if(MICROTEL_WITH_CONCENTRATOR)
+    target_compile_definitions(fork_destroy_test PRIVATE MICROTEL_WITH_CONCENTRATOR=1)
+endif()

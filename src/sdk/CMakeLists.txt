@@ -21,6 +21,7 @@ add_library(microtel_sdk STATIC
     simple_span_processor.cpp
     noop_span.cpp
     id_generator.cpp
+    fork_aware.cpp
     sdk_span.cpp
     sdk_tracer.cpp
     sdk_logger.cpp

@@ -491,6 +491,18 @@ target_include_directories(fork_safety_test
 target_compile_options(fork_safety_test PRIVATE
     -Wno-missing-field-initializers)
 
+# Issue #666: what a forked child does with an object it inherited.
+microtel_add_test(
+    NAME    fork_aware_test
+    SOURCES fork_aware_test.cpp
+    LIBS    microtel_sdk)
+target_compile_options(fork_aware_test PRIVATE
+    -Wno-missing-field-initializers)
+target_include_directories(fork_aware_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+
 # Issue #655: the id engine, its seeding and its fallback.
 microtel_add_test(
     NAME    id_generator_test

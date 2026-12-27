@@ -40,6 +40,13 @@ Provider and builder:
   counters plus a mutex-guarded last-error slot, and the `HealthSnapshot`
   behind `GetExporterHealth()`.
 
+- What a forked child does with a `Provider` it inherited, in
+  [`fork_aware.{hpp,cpp}`](fork_aware.hpp) (issue #666). `MakeForkAware` makes
+  the `Provider` and the pipelines it shares; in the child their last reference
+  abandons them instead of destroying them. **A new object that is shared beyond
+  the `Provider` and owns a thread or a lock must be made with it.**
+  `ForkClosable` is how the fork handler closes the batch processors' queues.
+
 Resource:
 
 - `microtel::Resource` and the resource-merging pipeline (`docs/configuration.md` §3.2).
@@ -217,6 +224,9 @@ left the structure as an M3 implementation choice.
   the fallback seed; `fork_ids_test.cpp` forks, and checks that ids are unique
   across the parent, its children and their children; `id_static_init_test.cpp`
   generates ids on a thread while the fork handler is being installed.
+- `tests/unit/sdk/fork_aware_test.cpp` and
+  `tests/integration/sdk/fork_destroy_test.cpp` let go of inherited objects in a
+  forked child, the second with real Providers in every state.
 - `tests/unit/sdk/hot_reload_hammer_test.cpp` and `provider_setters_test.cpp`
   cover the setters; `tests/fuzz/provider_setters_fuzz.cpp` fuzzes their
   validation.
