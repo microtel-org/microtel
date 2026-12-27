@@ -121,8 +121,9 @@ compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`):
   the same receiver, for `IngestRequest::signal = Metrics`, decodes through
   `internal::IOtlpMetricsDecoder`, checks the envelope and validates the
   payload ([`leaf_metrics.{hpp,cpp}`](leaf_metrics.hpp), which also rewrites
-  its times), runs each leaf's boot and sequence state with the per-boot start
-  cache ([`leaf_boot.{hpp,cpp}`](leaf_boot.hpp), one per leaf-table entry),
+  its times; a full node's may hold several ResourceMetrics, a leaf's one),
+  runs each leaf's boot and sequence state with the per-boot start cache
+  ([`leaf_boot.{hpp,cpp}`](leaf_boot.hpp), one per leaf-table entry),
   and offers what it accepts to an `ILeafMetricsSink`
   ([`leaf_metrics_sink.hpp`](leaf_metrics_sink.hpp)), and tells it of every
   leaf the table evicts.

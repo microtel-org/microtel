@@ -904,6 +904,28 @@ TEST_F(LeafReceiverLogsTest, NegativeCountsAreIgnoredOnAPayloadWithRecords)
     EXPECT_EQ(rx->Stats().leaf_truncated_bodies, 0U);
 }
 
+// The transport id wins; a payload that declares another is counted once,
+// whether a leaf or a full node sent it, accepted or not.
+TEST_F(LeafReceiverLogsTest, ALogsPayloadDeclaringAnotherIdIsCounted)
+{
+    auto rx = Make();
+    const mt::KeyValue other{.key = "device.id", .value = std::string{"someone else"}};
+    auto leaf = LeafPayload({.boot_id = 1});
+    leaf.resource.push_back(other);
+    (void)Send(*rx, leaf);
+    EXPECT_EQ(rx->Stats().leaf_id_conflicts, 1U);
+    (void)Send(*rx, std::move(leaf));
+    EXPECT_EQ(rx->Stats().payloads_duplicate, 1U);
+    EXPECT_EQ(rx->Stats().leaf_id_conflicts, 2U) << "a duplicate is still a sighting";
+
+    auto node = NodePayload("n", {Record("x")});
+    node.resource.push_back(other);
+    (void)SendAll(*rx, {NodePayload("m", {Record("y")}), node, node}, kArrival, kNode);
+    EXPECT_EQ(rx->Stats().leaf_id_conflicts, 3U) << "once per payload";
+    (void)Send(*rx, NodePayload("n", {Record("x")}), kArrival, kNode);
+    EXPECT_EQ(rx->Stats().leaf_id_conflicts, 3U);
+}
+
 TEST_F(LeafReceiverLogsTest, ALogsPayloadsEvictionReachesTheMetricsSink)
 {
     options.max_leaves = 1;

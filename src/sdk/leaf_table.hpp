@@ -198,6 +198,15 @@ public:
         TimePoint now = {},
         std::vector<EvictedLeaf>* evicted = nullptr);
 
+    /// @brief `Insert` for an accepted payload, which must not fail: caches
+    ///        @p offer's Resource only if @p id still has an entry, so nothing
+    ///        is allocated or evicted. An entry evicted meanwhile is left to
+    ///        the leaf's next payload.
+    /// @return the Resource now cached for @p id, or @p offer's own.
+    [[nodiscard]] std::shared_ptr<const Resource> Cache(std::string_view id,
+                                                        const ResourceOffer& offer,
+                                                        TimePoint now) noexcept;
+
     /// @brief Decide what one payload is against @p id's boot and sequence
     ///        state (`docs/leaf-metrics-logs-design.md` §4.3), update it, and
     ///        add the payload's boot-relative @p sample to the anchor (§5.4),

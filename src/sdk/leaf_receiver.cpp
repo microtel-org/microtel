@@ -178,6 +178,20 @@ private:
     std::vector<EvictedLeaf> m_evicted;
 };
 
+/// Move @p rm's scopes to @p out, under @p resource. Allocates nothing when
+/// @p out has the room reserved.
+void MoveScopes(internal::DecodedResourceMetrics& rm,
+                const std::shared_ptr<const Resource>& resource,
+                std::vector<LeafScopeMetrics>& out)
+{
+    for (auto& scope : rm.scopes)
+    {
+        out.push_back(LeafScopeMetrics{.resource = resource,
+                                       .scope = std::move(scope.scope),
+                                       .metrics = std::move(scope.metrics)});
+    }
+}
+
 }  // namespace
 
 /// One payload on its way through `Ingest`.
@@ -190,16 +204,35 @@ struct SdkLeafReceiver::Payload
     /// declares, in payload order; borrowed from `decoded`, `metrics` or
     /// `logs`, whose Resources no longer change.
     std::vector<const std::vector<KeyValue>*> resources;
-    std::vector<LeafWireInfo> infos;  ///< index-aligned with `resources`; read once
-    std::vector<LeafTimeMode> modes;  ///< index-aligned with `resources`
+    /// Read once. Index-aligned with `resources` for a trace payload; a
+    /// metrics one keeps the first only, as several have no header.
+    std::vector<LeafWireInfo> infos;
+    std::vector<LeafTimeMode> modes;  ///< index-aligned with `infos`
     std::string leaf_id;
     std::shared_ptr<const LeafSettings> settings;  ///< set by `Identify`
     /// The first ResourceSpans' declared-Resource hash and, if the table had
     /// it, its Resource: looked up by `Identify` with the settings.
     std::uint64_t first_hash = 0;
     std::shared_ptr<const Resource> first_resource;
+    /// `leaf_id` is the transport's, not one the payload declares.
+    bool transport_id = false;
     std::int64_t received = 0;  ///< `R`, Unix nanoseconds (§5.1)
     LeafTable::TimePoint now;   ///< for the leaf table
+};
+
+/// A ResourceMetrics' Resource, resolved or from the table but not yet cached.
+struct SdkLeafReceiver::PreparedResource
+{
+    ResourceOffer offer;                   ///< a null Resource: nothing to forward
+    std::uint64_t attributes_dropped = 0;  ///< for the budget, resolving it
+};
+
+/// What `EnqueueMetrics` needs that takes memory.
+struct SdkLeafReceiver::PreparedMetrics
+{
+    std::vector<PreparedResource> resources;  ///< index-aligned with `Payload::metrics`
+    std::vector<LeafScopeMetrics> scopes;     ///< empty, with room for every scope
+    std::uint32_t points = 0;
 };
 
 SdkLeafReceiver::SdkLeafReceiver(LeafReceiverOptions options, LeafReceiverDeps deps)
@@ -266,6 +299,7 @@ void SdkLeafReceiver::IngestOrThrow(const IngestRequest& request, IngestResult& 
                     .settings = nullptr,
                     .first_hash = 0,
                     .first_resource = nullptr,
+                    .transport_id = !request.leaf_id.empty(),
                     .received = ReceivedNs(request),
                     .now = SteadyNow()};
     bool admitted = false;
@@ -425,27 +459,34 @@ bool SdkLeafReceiver::AdmitMetrics(const IngestRequest& request,
     }
     payload.metrics = std::move(*decoded);
 
-    // Whole payload or nothing (§4.1): one ResourceMetrics, its envelope, and
+    // Whole payload or nothing (§4.1): each ResourceMetrics' envelope, and
     // every metric valid for its sender — a leaf's by the leaf's rules, an
     // undeclared full node's (checked against its config by Identify) by
-    // OTLP's.
-    if (payload.metrics.size() != 1)
+    // OTLP's. A leaf sends exactly one; a full node one per meter scope, or
+    // per leaf it forwards (#640).
+    const bool only = payload.metrics.size() == 1;
+    payload.resources.reserve(payload.metrics.size());
+    for (const auto& rm : payload.metrics)
+    {
+        const LeafWireInfo info = ReadWireInfo(rm.resource);
+        const auto mode = CheckWireInfo(info, LeafSignal::Metrics);
+        const bool valid = info.declared ? only && LeafMetricsValid(rm) : NodeMetricsValid(rm);
+        if (!mode.has_value() || !valid)
+        {
+            break;
+        }
+        if (payload.resources.empty())
+        {
+            payload.infos.push_back(info);
+            payload.modes.push_back(*mode);
+        }
+        payload.resources.push_back(&rm.resource);
+    }
+    if (payload.metrics.empty() || payload.resources.size() != payload.metrics.size())
     {
         result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
         return false;
     }
-    const auto& rm = payload.metrics.front();
-    const LeafWireInfo& info = payload.infos.emplace_back(ReadWireInfo(rm.resource));
-    const auto mode = CheckWireInfo(info, LeafSignal::Metrics);
-    const bool valid =
-        mode.has_value() && (info.declared ? LeafMetricsValid(rm) : NodeMetricsValid(rm));
-    if (!valid)
-    {
-        result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
-        return false;
-    }
-    payload.modes.push_back(*mode);
-    payload.resources.push_back(&rm.resource);
     return true;
 }
 
@@ -528,7 +569,6 @@ bool SdkLeafReceiver::Identify(const IngestRequest& request, Payload& payload, I
         result = Reject(IngestStatus::Malformed, DropReason::LeafPayloadMalformed);
         return false;
     }
-    CountIdConflict(request, payload);
     return true;
 }
 
@@ -579,12 +619,12 @@ bool SdkLeafReceiver::ModesAllowed(const Payload& payload) const noexcept
         payload.modes, [&allowed](LeafTimeMode mode) { return TimeModeAllowed(mode, allowed); });
 }
 
-void SdkLeafReceiver::CountIdConflict(const IngestRequest& request, const Payload& payload) noexcept
+void SdkLeafReceiver::CountIdConflict(const Payload& payload) noexcept
 {
     // The transport id wins; a payload that claims another is counted, which
     // is how an operator finds cloned or mis-flashed images (§4.4).
     const std::string_view id_key = m_options.leaf_id_attribute;
-    if (request.leaf_id.empty() || id_key.empty())
+    if (!payload.transport_id || id_key.empty())
     {
         return;
     }
@@ -791,6 +831,7 @@ AnchorSample SdkLeafReceiver::SampleOf(const Payload& payload,
 
 void SdkLeafReceiver::Enqueue(Payload& payload, IngestResult& result)
 {
+    CountIdConflict(payload);
     bool fell_back = false;
     for (std::size_t i = 0; i < payload.decoded.size(); ++i)
     {
@@ -843,25 +884,104 @@ std::optional<std::int64_t> SdkLeafReceiver::ObserveTraceBoot(const Payload& pay
     return update.anchor;
 }
 
+SdkLeafReceiver::PreparedResource SdkLeafReceiver::PrepareResource(const Payload& payload,
+                                                                   std::size_t index,
+                                                                   const PreparedResource* last)
+{
+    const bool first = index == 0;
+    PreparedResource prepared;
+    prepared.offer.declared_hash =
+        first ? payload.first_hash : HashDeclaredResource(*payload.resources.at(index));
+    if (last != nullptr && last->offer.declared_hash == prepared.offer.declared_hash)
+    {
+        // A node's meter scopes share its Resource, resolved just now.
+        prepared.offer.resource = last->offer.resource;
+        return prepared;
+    }
+    prepared.offer.resource =
+        first ? payload.first_resource
+              : m_table.Find(payload.leaf_id, prepared.offer.declared_hash, payload.now);
+    if (prepared.offer.resource == nullptr)
+    {
+        ResolvedLeafResource resolved = Resolve(payload, index);
+        prepared.offer.resource = std::move(resolved.resource);
+        prepared.attributes_dropped = resolved.attributes_dropped;
+    }
+    return prepared;
+}
+
+SdkLeafReceiver::PreparedMetrics SdkLeafReceiver::PrepareMetrics(Payload& payload)
+{
+    PreparedMetrics prepared;
+    prepared.resources.resize(payload.metrics.size());
+    std::size_t scopes = 0;
+    const PreparedResource* last = nullptr;
+    for (std::size_t i = 0; i < payload.metrics.size(); ++i)
+    {
+        auto& rm = payload.metrics[i];
+        prepared.points += static_cast<std::uint32_t>(DecodedPoints(rm));
+        DropEmptyMetrics(rm);
+        if (rm.scopes.empty())
+        {
+            // Not forwarded, so it needs no Resource.
+            continue;
+        }
+        scopes += rm.scopes.size();
+        prepared.resources[i] = PrepareResource(payload, i, last);
+        last = &prepared.resources[i];
+    }
+    prepared.scopes.reserve(scopes);
+    return prepared;
+}
+
+void SdkLeafReceiver::CommitResources(const Payload& payload,
+                                      const BootUpdate& boot,
+                                      PreparedMetrics& prepared) noexcept
+{
+    const bool leaf = payload.infos.front().declared;
+    for (auto& [offer, attributes_dropped] : prepared.resources)
+    {
+        if (offer.resource == nullptr)
+        {
+            continue;
+        }
+        // A leaf's was cached with its sequence decision.
+        auto kept = leaf ? boot.resource : m_table.Cache(payload.leaf_id, offer, payload.now);
+        ReportResourceDrops(payload, attributes_dropped, kept == offer.resource);
+        offer.resource = std::move(kept);
+    }
+}
+
 bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
 {
-    auto& rm = payload.metrics.front();
+    // All that can throw comes first, and changes and counts nothing: a
+    // payload there is no memory for is only an out-of-memory one, and leaves
+    // the leaf's sequence as it was, so handed in again it is taken. Sequence
+    // throws only before it changes anything, and caches the leaf's Resource
+    // only with a payload it accepts: a stale one leaves it alone (§4.3).
+    PreparedMetrics prepared = PrepareMetrics(payload);
+    // A leaf's payload has one ResourceMetrics. A full node's may have more,
+    // but no header: they share the first's info, mode and correction.
     const LeafWireInfo& info = payload.infos.front();
-    const auto points = static_cast<std::uint32_t>(DecodedPoints(rm));
     BootUpdate boot;
-    if (info.declared &&
-        !Sequence(LeafSignal::Metrics, payload, StartCandidate(payload), nullptr, boot))
+    const ResourceOffer& offer = prepared.resources.front().offer;
+    const bool sequenced = !info.declared || Sequence(LeafSignal::Metrics,
+                                                      payload,
+                                                      StartCandidate(payload),
+                                                      offer.resource != nullptr ? &offer : nullptr,
+                                                      boot);
+    CountIdConflict(payload);
+    if (!sequenced)
     {
         // A duplicate, late or stale payload: its values are already, or no
         // longer, the leaf's latest (§4.3).
-        result.metric_points_dropped = points;
+        result.metric_points_dropped = prepared.points;
         return false;
     }
+    CommitResources(payload, boot, prepared);
     m_counters.metric_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_measurements),
                                              std::memory_order_relaxed);
-    m_counters.resource_attributes_dropped.fetch_add(rm.dropped_resource_attributes,
-                                                     std::memory_order_relaxed);
 
     bool fell_back = false;
     const TimeCorrection correction =
@@ -871,31 +991,35 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         m_counters.time_fallbacks.fetch_add(1, std::memory_order_relaxed);
     }
     // A leaf's start comes from the per-boot cache; a full node's is its own.
-    ApplyMetricTimes(rm, correction, info.declared ? boot.decision.metric_start : std::nullopt);
-
-    // A full node's Summary points, and its histogram points with no sum,
-    // have no MetricData: dropped and counted (§4.1).
-    result.metric_points_dropped =
-        static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
-    if (points == 0)
+    const auto start = info.declared ? boot.decision.metric_start : std::nullopt;
+    for (std::size_t i = 0; i < payload.metrics.size(); ++i)
+    {
+        auto& rm = payload.metrics[i];
+        m_counters.resource_attributes_dropped.fetch_add(rm.dropped_resource_attributes,
+                                                         std::memory_order_relaxed);
+        // A full node's Summary points, and its histogram points with no sum,
+        // have no MetricData: dropped and counted (§4.1).
+        result.metric_points_dropped +=
+            static_cast<std::uint32_t>(rm.summary_points + rm.points_without_sum);
+        ApplyMetricTimes(rm, correction, start);
+        MoveScopes(rm, prepared.resources[i].offer.resource, prepared.scopes);
+    }
+    if (prepared.points == 0)
     {
         // Nothing to hold: no empty leaf snapshot, and no full-node entry the
         // queue's point cap could not see (§4.2).
         return true;
     }
-    DropEmptyMetrics(rm);
-    auto resource = ResourceFor(payload, 0);
     const bool taken = m_deps.metrics_sink->Offer(LeafMetricsBatch{
         .leaf_id = std::move(payload.leaf_id),
         .full_node = !info.declared,
         .boot_epoch = boot.decision.epoch,
         .seq = info.declared ? static_cast<std::uint64_t>(info.seq.value_or(0)) : 0,
         .incarnation = boot.incarnation,
-        .resource = std::move(resource),
-        .scopes = std::move(rm.scopes),
-        .points = points,
+        .scopes = std::move(prepared.scopes),
+        .points = prepared.points,
     });
-    (taken ? result.metric_points_accepted : result.metric_points_dropped) += points;
+    (taken ? result.metric_points_accepted : result.metric_points_dropped) += prepared.points;
     return true;
 }
 
@@ -916,7 +1040,10 @@ bool SdkLeafReceiver::EnqueueLeafLogs(Payload& payload, IngestResult& result)
         attributes_dropped = resolved.attributes_dropped;
     }
     BootUpdate boot;
-    if (!Sequence(LeafSignal::Logs, payload, std::nullopt, records > 0 ? &offer : nullptr, boot))
+    const bool sequenced =
+        Sequence(LeafSignal::Logs, payload, std::nullopt, records > 0 ? &offer : nullptr, boot);
+    CountIdConflict(payload);
+    if (!sequenced)
     {
         result.log_records_dropped = static_cast<std::uint32_t>(records);
         return false;
@@ -952,6 +1079,7 @@ void SdkLeafReceiver::EnqueueNodeLogs(Payload& payload, IngestResult& result)
             resources[i] = ResourceFor(payload, i);
         }
     }
+    CountIdConflict(payload);
     m_counters.log_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     for (std::size_t i = 0; i < resources.size(); ++i)
     {

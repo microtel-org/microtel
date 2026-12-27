@@ -226,9 +226,10 @@ void LeafMetricsQueue::DrainInto(std::vector<internal::MetricBatchHandle>& out)
     }
     for (LeafMetricsBatch& batch : drained)
     {
-        for (internal::DecodedScopeMetrics& scope : batch.scopes)
+        for (LeafScopeMetrics& scope : batch.scopes)
         {
-            out.emplace_back(std::move(scope.metrics), batch.resource, std::move(scope.scope));
+            out.emplace_back(
+                std::move(scope.metrics), std::move(scope.resource), std::move(scope.scope));
         }
     }
 }

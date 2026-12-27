@@ -175,6 +175,15 @@ const std::shared_ptr<const Resource>& LeafTable::Adopt(
     return entry.resource;
 }
 
+std::shared_ptr<const Resource> LeafTable::Cache(std::string_view id,
+                                                 const ResourceOffer& offer,
+                                                 TimePoint now) noexcept
+{
+    const std::scoped_lock lock{m_mu};
+    Entry* const entry = Touch(id, now);
+    return entry == nullptr ? offer.resource : Adopt(*entry, offer.declared_hash, offer.resource);
+}
+
 BootUpdate LeafTable::ObserveBoot(std::string_view id,
                                   const BootObservation& observation,
                                   std::optional<std::int64_t> start_candidate,

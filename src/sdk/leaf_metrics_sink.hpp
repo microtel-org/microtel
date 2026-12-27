@@ -3,7 +3,8 @@
 
 #pragma once
 
-#include "microtel/internal/otlp_metrics_decoder.hpp"
+#include "microtel/internal/batch.hpp"
+#include "microtel/internal/metric_batch.hpp"
 #include "microtel/resource.hpp"
 
 #include "sdk/leaf_table.hpp"
@@ -15,6 +16,16 @@
 
 namespace microtel::sdk
 {
+
+/// @brief One scope's metrics, with the resolved Resource of the
+///        ResourceMetrics they arrived in: a full node's payload may hold
+///        several (#640).
+struct LeafScopeMetrics
+{
+    std::shared_ptr<const Resource> resource;
+    internal::InstrumentationScope scope;
+    std::vector<internal::MetricRecord> metrics;
+};
 
 /// @brief One accepted metrics payload, as the leaf receiver hands it on:
 ///        validated, its timestamps corrected and, from a leaf, its start
@@ -35,10 +46,9 @@ struct LeafMetricsBatch
     /// (`BootUpdate::incarnation`): an evicted leaf's epochs start afresh in
     /// its next entry. 0 for a full node.
     std::uint64_t incarnation = 0;
-    /// The leaf's resolved Resource, shared with the leaf table.
-    std::shared_ptr<const Resource> resource;
-    /// The payload's metrics, `Summary` ones already dropped.
-    std::vector<internal::DecodedScopeMetrics> scopes;
+    /// The metrics of every ResourceMetrics in the payload, in its order,
+    /// `Summary` ones already dropped.
+    std::vector<LeafScopeMetrics> scopes;
     /// Data points across `scopes`.
     std::uint32_t points = 0;
 };
