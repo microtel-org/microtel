@@ -11,6 +11,9 @@
 #include "adapters/otelcpp/shim_options.hpp"
 
 #include <chrono>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -32,11 +35,66 @@
 namespace microtel::adapters::otelcpp
 {
 
+namespace detail
+{
+
+/// @brief `a + b`, or the nearest representable value.
+[[nodiscard]] constexpr std::int64_t SaturatingAdd(std::int64_t a, std::int64_t b) noexcept
+{
+    using Limits = std::numeric_limits<std::int64_t>;
+    if (b > 0)
+    {
+        return a > Limits::max() - b ? Limits::max() : a + b;
+    }
+    return a < Limits::min() - b ? Limits::min() : a + b;
+}
+
+/// @brief `a - b`, or the nearest representable value.
+[[nodiscard]] constexpr std::int64_t SaturatingSubtract(std::int64_t a, std::int64_t b) noexcept
+{
+    using Limits = std::numeric_limits<std::int64_t>;
+    if (b < 0)
+    {
+        return a > Limits::max() + b ? Limits::max() : a - b;
+    }
+    return a < Limits::min() + b ? Limits::min() : a - b;
+}
+
+/// @brief @p from moved by the time between two steady timestamps, which come
+///        from the application and can be anything. Saturates, and never
+///        returns zero, which microtel's `End` takes for "now".
+[[nodiscard]] constexpr std::chrono::system_clock::time_point ShiftedBySteadyTime(
+    std::chrono::system_clock::time_point from,
+    std::chrono::steady_clock::time_point steady_from,
+    std::chrono::steady_clock::time_point steady_to) noexcept
+{
+    using SystemDuration = std::chrono::system_clock::duration;
+    const std::chrono::steady_clock::duration elapsed{SaturatingSubtract(
+        steady_to.time_since_epoch().count(), steady_from.time_since_epoch().count())};
+    const SystemDuration shifted{
+        SaturatingAdd(from.time_since_epoch().count(),
+                      std::chrono::duration_cast<SystemDuration>(elapsed).count())};
+    return std::chrono::system_clock::time_point{
+        shifted == SystemDuration::zero() ? SystemDuration{1} : shifted};
+}
+
+}  // namespace detail
+
+/// @brief When a span started, on both clocks. Set only for a span whose
+///        `StartSpanOptions::start_steady_time` the application gave.
+struct SteadyStart
+{
+    std::chrono::system_clock::time_point system;
+    std::chrono::steady_clock::time_point steady;
+};
+
 /// @brief An otel-cpp span backed by a microtel span.
 ///
 /// Owns the `SpanHandle`; the handle's RAII auto-end fires when the shim is
 /// destroyed, satisfying otel-cpp's "destructor ends the span" contract
-/// without a second `End` call.
+/// without a second `End` call. A span with a `SteadyStart` is the exception:
+/// the handle would end it on the system clock, so the shim's destructor ends
+/// it first, unless the application did.
 ///
 /// `IsRecording` reports microtel's sampling decision: microtel has no
 /// record-without-export state, so recording and sampled coincide.
@@ -50,10 +108,27 @@ public:
     /// @param span    the microtel span to forward onto. Must be non-null,
     ///                which `Tracer::StartSpan` guarantees; a null handle is UB.
     /// @param options the shim options, normally the creating tracer's.
-    explicit SpanShim(microtel::SpanHandle span, ShimOptions options = {}) noexcept
-        : m_span{std::move(span)}, m_options{options}
+    /// @param start   what `End` measures the duration from, if the
+    ///                application chose the steady start time.
+    explicit SpanShim(microtel::SpanHandle span,
+                      ShimOptions options = {},
+                      std::optional<SteadyStart> start = std::nullopt) noexcept
+        : m_span{std::move(span)}, m_options{options}, m_start{start}
     {
     }
+
+    ~SpanShim() noexcept override
+    {
+        if (m_start.has_value())
+        {
+            End({});
+        }
+    }
+
+    SpanShim(const SpanShim&) = delete;
+    SpanShim& operator=(const SpanShim&) = delete;
+    SpanShim(SpanShim&&) = delete;
+    SpanShim& operator=(SpanShim&&) = delete;
 
     // The overrides below would otherwise hide the base class's non-virtual
     // convenience overloads (initializer-list and iterable-template forms).
@@ -109,18 +184,32 @@ public:
     /// current steady→system offset — exact for "now", approximate in
     /// proportion to how far in the past the caller's timestamp lies. A
     /// zero-valued option forwards microtel's own "now" sentinel unchanged.
+    ///
+    /// A span with a `SteadyStart` ends at its start plus the time between the
+    /// two steady timestamps instead, as in otel-cpp's SDK. Only its first `End`
+    /// counts.
     void End(const opentelemetry::trace::EndSpanOptions& options = {}) noexcept override
     {
-        if (options.end_steady_time.time_since_epoch() == std::chrono::nanoseconds::zero())
+        const std::chrono::steady_clock::time_point end{options.end_steady_time.time_since_epoch()};
+        const bool ends_now = end == std::chrono::steady_clock::time_point{};
+        if (m_start.has_value())
+        {
+            if (!std::exchange(m_ended, true))
+            {
+                m_span->End(
+                    detail::ShiftedBySteadyTime(m_start->system,
+                                                m_start->steady,
+                                                ends_now ? std::chrono::steady_clock::now() : end));
+            }
+            return;
+        }
+        if (ends_now)
         {
             m_span->End();
             return;
         }
-        const auto steady_offset =
-            std::chrono::steady_clock::time_point{options.end_steady_time.time_since_epoch()} -
-            std::chrono::steady_clock::now();
-        m_span->End(std::chrono::system_clock::now() +
-                    std::chrono::duration_cast<std::chrono::system_clock::duration>(steady_offset));
+        m_span->End(detail::ShiftedBySteadyTime(
+            std::chrono::system_clock::now(), std::chrono::steady_clock::now(), end));
     }
 
     [[nodiscard]] opentelemetry::trace::SpanContext GetContext() const noexcept override
@@ -157,6 +246,8 @@ private:
 
     microtel::SpanHandle m_span;
     ShimOptions m_options;
+    std::optional<SteadyStart> m_start;
+    bool m_ended = false;  ///< kept only for a span with an `m_start`
 };
 
 }  // namespace microtel::adapters::otelcpp

@@ -14,11 +14,15 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <variant>
 
 #include <opentelemetry/metrics/provider.h>
@@ -246,6 +250,152 @@ TEST(OtelCppMeterShim, CallbackMayRemoveItselfDuringCollectionWithoutDeadlock)
     microtel::testing::FakeObservableResult<std::int64_t> second_cycle;
     f.fake->observable_callbacks_i64[0](second_cycle);
     EXPECT_TRUE(second_cycle.observations.empty());
+}
+
+TEST(OtelCppMeterShim, DestroyingTheInstrumentRemovesItsCallbacks)
+{
+    // As in the reference SDK. The callback's state often dies with the
+    // instrument, so a later cycle must not touch it.
+    MeterFixture f;
+    auto observable = f.shim.CreateInt64ObservableCounter("c");
+    auto state = std::make_unique<std::int64_t>(1);
+    observable->AddCallback(&ObserveState, state.get());
+
+    observable = {};
+    state.reset();
+
+    microtel::testing::FakeObservableResult<std::int64_t> result;
+    f.fake->observable_callbacks_i64[0](result);
+    EXPECT_TRUE(result.observations.empty());
+}
+
+struct SlowState
+{
+    std::promise<void> started;
+    std::atomic<bool> finished{false};
+};
+
+// By value, as ObservableCallbackPtr has it.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
+void ObserveSlowly(otel_metrics::ObserverResult /*result*/, void* state)
+{
+    constexpr std::chrono::milliseconds kLongEnoughToRace{100};
+    auto* slow = static_cast<SlowState*>(state);
+    slow->started.set_value();
+    std::this_thread::sleep_for(kLongEnoughToRace);
+    slow->finished = true;
+}
+
+/// Runs one collection cycle on another thread and returns once its callback
+/// is inside `ObserveSlowly`.
+std::jthread CollectOnAnotherThread(MeterFixture& f, SlowState& state)
+{
+    std::jthread collector{[&f]
+                           {
+                               microtel::testing::FakeObservableResult<std::int64_t> result;
+                               f.fake->observable_callbacks_i64[0](result);
+                           }};
+    state.started.get_future().wait();
+    return collector;
+}
+
+TEST(OtelCppMeterShim, DestroyingTheInstrumentWaitsForARunningCallback)
+{
+    MeterFixture f;
+    auto observable = f.shim.CreateInt64ObservableCounter("c");
+    SlowState state;
+    observable->AddCallback(&ObserveSlowly, &state);
+    const std::jthread collector = CollectOnAnotherThread(f, state);
+
+    observable = {};
+
+    // The caller may free the state now.
+    EXPECT_TRUE(state.finished);
+}
+
+TEST(OtelCppMeterShim, RemoveCallbackWaitsForARunningCallback)
+{
+    MeterFixture f;
+    auto observable = f.shim.CreateInt64ObservableCounter("c");
+    SlowState state;
+    observable->AddCallback(&ObserveSlowly, &state);
+    const std::jthread collector = CollectOnAnotherThread(f, state);
+
+    observable->RemoveCallback(&ObserveSlowly, &state);
+
+    EXPECT_TRUE(state.finished);
+}
+
+struct RemovesAnotherState
+{
+    otel_metrics::ObservableInstrument* instrument = nullptr;
+    std::unique_ptr<std::int64_t> other;
+};
+
+// By value, as ObservableCallbackPtr has it.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
+void RemoveTheOther(otel_metrics::ObserverResult /*result*/, void* state)
+{
+    auto* self = static_cast<RemovesAnotherState*>(state);
+    self->instrument->RemoveCallback(&ObserveState, self->other.get());
+    self->other.reset();
+}
+
+TEST(OtelCppMeterShim, ACallbackRemovedByAnEarlierOneDoesNotRunInTheSameCycle)
+{
+    MeterFixture f;
+    auto observable = f.shim.CreateInt64ObservableCounter("c");
+    RemovesAnotherState state{.instrument = observable.get(),
+                              .other = std::make_unique<std::int64_t>(1)};
+    observable->AddCallback(&RemoveTheOther, &state);
+    observable->AddCallback(&ObserveState, state.other.get());
+
+    microtel::testing::FakeObservableResult<std::int64_t> result;
+    f.fake->observable_callbacks_i64[0](result);
+
+    EXPECT_TRUE(result.observations.empty());
+}
+
+struct SelfDestroyingState
+{
+    opentelemetry::nostd::shared_ptr<otel_metrics::ObservableInstrument> instrument;
+    int calls = 0;
+};
+
+// By value, as ObservableCallbackPtr has it.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
+void DestroyOwnInstrument(otel_metrics::ObserverResult /*result*/, void* state)
+{
+    auto* self = static_cast<SelfDestroyingState*>(state);
+    self->instrument = {};
+    ++self->calls;
+}
+
+TEST(OtelCppMeterShim, ACallbackMayDestroyItsOwnInstrument)
+{
+    MeterFixture f;
+    SelfDestroyingState state{.instrument = f.shim.CreateInt64ObservableCounter("c")};
+    state.instrument->AddCallback(&DestroyOwnInstrument, &state);
+
+    microtel::testing::FakeObservableResult<std::int64_t> result;
+    f.fake->observable_callbacks_i64[0](result);
+    f.fake->observable_callbacks_i64[0](result);
+
+    EXPECT_EQ(state.calls, 1);
+}
+
+TEST(OtelCppMeterShim, ANullCallbackIsIgnored)
+{
+    MeterFixture f;
+    auto observable = f.shim.CreateInt64ObservableCounter("c");
+    std::int64_t value = 1;
+    observable->AddCallback(nullptr, nullptr);
+    observable->AddCallback(&ObserveState, &value);
+
+    microtel::testing::FakeObservableResult<std::int64_t> result;
+    f.fake->observable_callbacks_i64[0](result);
+
+    EXPECT_EQ(result.observations.size(), 1U);
 }
 
 void ObserveThenThrow(otel_metrics::ObserverResult result, void* /*state*/)
