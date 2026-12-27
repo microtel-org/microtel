@@ -19,7 +19,8 @@ in [`upb_decode.hpp`](upb_decode.hpp), and the arena's stats type in
 [`decode_arena.hpp`](decode_arena.hpp). Compiled only with
 `MICROTEL_WITH_CONCENTRATOR=ON`. And
 `ConcatenateTraceRequests` ([`trace_request_concat.hpp`](trace_request_concat.hpp)),
-which joins encoded trace requests into one (§3.6.1); byte-level, no upb.
+which joins encoded trace requests into one (§3.6.1), and its metrics and logs
+counterparts; byte-level, no upb.
 
 **This is the only production directory that includes upb headers or
 references upb symbols** (LOCKED — `memory-model.md` §3.1, ICP 0001).

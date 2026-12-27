@@ -5,7 +5,6 @@
 
 #include "microtel/internal/clock.hpp"
 #include "microtel/internal/diagnostics_sink.hpp"
-#include "microtel/internal/encoded_payload.hpp"
 #include "microtel/internal/metric_encoder.hpp"
 #include "microtel/internal/metric_exporter.hpp"
 #include "microtel/internal/wire_codec.hpp"
@@ -136,22 +135,6 @@ private:
     void ProcessBatches(std::vector<internal::MetricBatchHandle>& batches,
                         std::vector<bool>& delivered);
 
-    /// @brief The batches `[first, first + count)` of one drain, as one
-    ///        request.
-    struct RequestRange
-    {
-        std::size_t first = 0;
-        std::size_t count = 0;
-    };
-
-    /// @brief Split one drain into requests by points and, when set, encoded
-    ///        size. @p parts are the batches' encodings, index for index.
-    [[nodiscard]] std::vector<RequestRange> GroupIntoRequests(
-        const std::vector<internal::MetricBatchHandle>& batches,
-        const std::vector<internal::EncodedPayload>& parts) const;
-    /// @brief Encode the batches of @p request and join them, for a retry.
-    [[nodiscard]] internal::EncodedPayload EncodeRequest(
-        const std::vector<internal::MetricBatchHandle>& batches, const RequestRange& request);
     /// @brief The data points of @p batch.
     [[nodiscard]] static std::size_t PointCount(const internal::MetricBatchHandle& batch) noexcept;
 

@@ -42,6 +42,21 @@ constexpr auto kOversizeWarnInterval = std::chrono::minutes(1);
                                              : "export transport: send failed";
 }
 
+/// What the oversized-request Warn calls a request of @p signal.
+[[nodiscard]] constexpr std::string_view SignalName(ExportSignal signal) noexcept
+{
+    switch (signal)
+    {
+        case ExportSignal::Traces:
+            return "trace";
+        case ExportSignal::Metrics:
+            return "metrics";
+        case ExportSignal::Logs:
+            return "logs";
+    }
+    return "unknown";
+}
+
 /// `SendResult` → `WireResult`: ICP 0036 Decision 1, `docs/error-model.md` §7.3.
 [[nodiscard]] internal::WireResult MapResult(SendResult result)
 {
@@ -80,6 +95,24 @@ internal::TimePointSteady ExportTransportChannel::Now() const noexcept
     return m_clock != nullptr ? m_clock->Now() : std::chrono::steady_clock::now();
 }
 
+ExportTransportChannel::Turn::Turn(ExportTransportChannel& channel, ExportSignal signal) noexcept
+    : m_channel(channel), m_signal(static_cast<std::size_t>(signal))
+{
+    std::unique_lock lock{m_channel.m_mu};
+    TurnQueue& queue = m_channel.m_turns.at(m_signal);
+    const std::uint64_t mine = queue.next++;
+    m_channel.m_turn_cv.wait(lock, [&queue, mine] { return queue.serving == mine; });
+}
+
+ExportTransportChannel::Turn::~Turn() noexcept
+{
+    {
+        const std::scoped_lock lock{m_channel.m_mu};
+        ++m_channel.m_turns.at(m_signal).serving;
+    }
+    m_channel.m_turn_cv.notify_all();
+}
+
 bool ExportTransportChannel::Enter(internal::TimePointSteady now) noexcept
 {
     const std::scoped_lock lock{m_mu};
@@ -101,6 +134,7 @@ internal::WireResult ExportTransportChannel::Send(ExportSignal signal,
                                                   std::span<const std::byte> bytes,
                                                   std::chrono::milliseconds per_export)
 {
+    const Turn turn{*this, signal};
     const internal::TimePointSteady now = Now();
     if (!Enter(now))
     {
@@ -233,6 +267,13 @@ ConnectionState ExportTransportChannel::State() const noexcept
     return m_state.load(std::memory_order_relaxed);
 }
 
+std::uint64_t ExportTransportChannel::SendsForTesting(ExportSignal signal) const noexcept
+{
+    const std::scoped_lock lock{m_mu};
+    const TurnQueue& queue = m_turns.at(static_cast<std::size_t>(signal));
+    return queue.next - queue.serving;
+}
+
 // ---------------------------------------------------------------------------
 // ExportTransportCodec
 // ---------------------------------------------------------------------------
@@ -274,14 +315,16 @@ void ExportTransportCodec::WarnIfOversized(std::size_t size) noexcept
     m_last_oversize_warn = now;
     try
     {
-        const bool traces = m_signal == ExportSignal::Traces;
+        // A metric batch is not cut by the batch options.
+        const bool batch_size_bounds_it = m_signal != ExportSignal::Metrics;
         internal::LogImpl(
             LogLevel::Warn,
             "export transport: a " + std::to_string(size) + "-byte " +
-                (traces ? "trace" : "metrics") + " request exceeds max_request_bytes (" +
+                std::string{SignalName(m_signal)} + " request exceeds max_request_bytes (" +
                 std::to_string(m_max_request_bytes) +
                 ") and is sent whole; a single batch is never split" +
-                (traces ? " - lower BatchOptions::max_export_batch_size to bound it" : ""));
+                (batch_size_bounds_it ? " - lower BatchOptions::max_export_batch_size to bound it"
+                                      : ""));
     }
     catch (const std::exception&)
     {

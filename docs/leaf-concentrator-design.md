@@ -1200,7 +1200,8 @@ their encoded bytes:
 No ICP for traces: `IExporter`, `IOtlpEncoder` and `BatchHandle` keep their
 contracts, and the change is internal to the exporter. Joining metric
 requests, and capping them at `max_request_bytes`, is
-[ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md).
+[ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md); joining
+leaf log requests is [ICP 0056](icps/0056-leaf-log-requests-join.md).
 
 *Implementation note.* Handed a drain one `Export` call per `BatchHandle`, the
 exporter's worker can wake between two of them and send the first alone, so
@@ -1244,6 +1245,20 @@ metrics), so a collection may be split across the worker's drains, as many
 as the times it wakes while the reader is still handing batches over; each
 drain is joined, and the requests stay in order. No internal interface changes; the byte cap's reach is
 [ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md).
+
+*Leaf logs too* (#570, [ICP 0056](icps/0056-leaf-log-requests-join.md)). A processor
+drain of leaf logs is one `LogBatchHandle` per leaf and scope, so
+`OtlpLeafLogExporter` joins what it drains (`ConcatenateLogsRequests`:
+`ExportLogsServiceRequest` has the one field `repeated ResourceLogs
+resource_logs = 1`), up to `max_export_batch_size` records and, on an
+application `ExportTransport`, its `max_request_bytes`. It sends the requests
+one after another through the metric exporter's code (`SendJoined`), so a
+stream's records stay in order, but each request has its own `export_deadline`
+and retries: lost log records do not come back with the next collection, so a
+failed request must not cost the rest of the drain. Its queue is budgeted in
+records, 256 × `max_export_batch_size`, for the reason the trace queue is
+budgeted in spans. The Provider's own logs are not joined: `LeafLogRouter`
+tells them by their Resource and leaves them to `OtlpLogExporter`.
 
 *Alternative considered:* an `IOtlpEncoder::EncodeMany(std::span<const
 BatchHandle>)` that builds one upb message tree for all handles. It produces
