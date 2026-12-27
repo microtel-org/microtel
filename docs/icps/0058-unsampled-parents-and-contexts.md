@@ -1,12 +1,12 @@
 # ICP 0058 — Follow an unsampled parent, and give an unsampled span a context
 
-**Status:** Draft
+**Status:** Accepted — signed off 2026-12-27, at review of #658.
 **Affected interfaces / docs:** `include/microtel/sampler.hpp`, `span.hpp` and `tracer.hpp` (comments only), [`memory-model.md`](../memory-model.md) §8.1 (LOCKED text), [`interfaces.md`](../interfaces.md) §4.5, [`configuration.md`](../configuration.md) §3.10, [`migration-from-otel-cpp.md`](../migration-from-otel-cpp.md). Amends [ICP 0003](0003-m0-deferred-decisions.md) §3.2 and closes the question [ICP 0025](0025-propagation-core.md) left open ("A non-recording span handle").
 **Affected tracks:** A (trace SDK) and the otel-cpp shim. No public signature, type or layout changes.
 
 ## Summary
 
-`MakeParentBasedSampler` drops a span whose parent is not sampled, and an unsampled span carries a real `SpanContext` taken from a fixed static pool, so it still allocates nothing.
+`MakeParentBasedSampler` drops a span whose parent is not sampled, and an unsampled span carries a real `SpanContext` kept in a fixed static pool, so it allocates nothing until 65,536 of them are alive at once.
 
 ## Motivation
 
@@ -40,22 +40,18 @@ Only the default is fixed. OpenTelemetry also lets a caller replace the sampler 
 - The pool is zero-initialised storage: 4 MiB of address space, of which only slots that have been used become resident. A program that keeps few unsampled spans alive touches a few pages.
 - After `fork()` the pool works in the child, because nothing in it can be held locked. Slots that the parent's other threads held are never released there, so the child's pool is smaller by that many. A process that forks from a fork loses more each time.
 
-**When the pool is full**, there are two choices. This draft implements the first, and **the reviewer decides**.
+**When the pool is full**, `StartSpan` allocates the span, so its context is right all the same. Chander Raja chose this on 2026-12-27, over keeping §8.1's guarantee without exception (see the alternatives).
 
-| | Return a span with an empty context (as written) | Allocate the span |
-|---|---|---|
-| §8.1's guarantee | holds without exception | "none, up to 65,536 at once" |
-| Propagation | #644 comes back for each span above the limit: nothing is injected, and its children are new roots that sample for themselves. A parent-based sampler over a ratio or always-on root can then *record more*, just when the process is busiest | always right, unless that allocation fails too |
-| `StartAsCurrentSpan` | installs the right context, because it does not read it from the handle | the same |
-| Shim | `trace::Scope` reads the context from the span, so children, injected headers and logs inside the scope are all affected | not affected |
-| Leaked handles | a slot is taken until its handle is destroyed, and `End()` does not give it back. A slow leak therefore fills the pool, and from then on **every** new unsampled span has no context, for the life of the process | the leak costs memory, as it does for sampled spans |
-| Cost of each span | a scan of the bitmap, about 0.4 µs, more when threads contend | the same scan and an allocation |
-
-The shared span is constant-initialised and never destroyed, so it is safe to use before `main` and during exit. The scan is not a snapshot: near the limit it can miss a slot that is freed behind it, and so report the pool full with a few slots free. Nothing counts these spans or logs them. A counter needs a new public `DropReason`.
+- The handle's deleter deletes the span. It may run on any thread and during exit, as for a slot.
+- If that allocation fails too, the handle refers to one shared span with an empty context. Nothing is injected then, and a child is a new root. `StartAsCurrentSpan` still installs the right context, because it does not read it from the handle. The shared span is constant-initialised and never destroyed, so it is safe to use before `main` and during exit.
+- Finding the pool full means searching the whole bitmap, about 0.4 µs. A thread that has done so looks only at its own word for its next 64 spans, and then searches again. A span above the limit then takes about 39 ns to start and end on one thread, against 23 below it.
+- So a thread that has just found the pool full can allocate for up to 64 spans although slots have come free elsewhere. The search is not a snapshot either: it can miss a slot that is freed behind it.
+- A slot is taken until its handle is destroyed; `End()` does not give it back. Leaked handles therefore use the pool up, and after that every unsampled span costs an allocation.
+- Nothing counts these spans or logs them. A counter needs a new public `DropReason`, and nothing is dropped.
 
 **Cost.** On a Ryzen 5 5600G, starting and ending an unsampled span takes 22.3 ns instead of 20.1 on one thread, 23.6 instead of 21.1 on four, and 49.6 instead of 43.8 on twelve. These are local figures, not the official benchmark.
 
-**`memory-model.md` §8.1 (LOCKED).** The guarantee stands word for word: no method in the sequence calls `operator new` or `malloc`. What changes is the implementation text: "points at a static no-op singleton" and "destruction does nothing" become the pool above, with the singleton as the fallback when it is full.
+**`memory-model.md` §8.1 (LOCKED).** The guarantee that no method in the sequence calls `operator new` or `malloc` now holds while the pool has a slot for the span, that is, for up to 65,536 unsampled spans alive at once. Above that `StartSpan` allocates once per span and the other methods still do not allocate. In the implementation text, "points at a static no-op singleton" and "destruction does nothing" become the pool above, with the singleton left for a failed allocation.
 
 **If a *sampled* span cannot be allocated**, nothing is recorded, so the handle, and the context that `StartAsCurrentSpan` installs, carry the ids with the sampled flag **off**. Before, the handle had no context and the installed one was still marked sampled. The span's children stay in its trace. Under a parent-based sampler they are dropped, here and in the next service, so one failed allocation drops the rest of that branch of the trace. Under any other sampler they are decided as usual and can be recorded with a parent that is missing.
 
@@ -86,12 +82,13 @@ No source change; relink. Two behaviours change:
 
 | | Heap | Public type or ABI | Lifetime and threads | Cost at AlwaysOff |
 |---|---|---|---|---|
-| **Static pool, bitmap (chosen)** | none | unchanged | slot follows the handle; any thread may release it | two uncontended atomic operations and a 64-byte construct |
+| **Static pool, bitmap (chosen)** | none up to 65,536 alive at once, then one per span | unchanged | slot follows the handle; any thread may release it | two uncontended atomic operations and a 64-byte construct |
 | Thread-local slots or freelist | none after setup; needs a thread-exit destructor to give slots back | unchanged | a handle released on another thread, or after its thread exits, needs a shared pool behind it anyway | lowest: no atomics |
 | Heap freelist | on every new peak | unchanged | as the pool | as the pool |
 | Context inside `SpanHandle`'s deleter | none | `SpanHandle` grows from 16 to 72 bytes | `handle->GetContext()` goes through the `Span*`, which cannot see the handle that points at it | copy on every move |
 | Inline span in the handle | none | `SpanHandle` stops being a `unique_ptr`; a `Span*` from `get()` dangles when the handle moves | breaks code that keeps the pointer | copy on every move |
 
+- **An empty context when the pool is full**, instead of allocating. §8.1's guarantee would hold without exception, but #644 would come back for every span above the limit: nothing injected, and children that are new roots and sample for themselves, so that more could be recorded just when the process is busiest. Through the shim a `trace::Scope` would lose its context too. A slow leak of handles would cause this for the rest of the process's life. Rejected at sign-off, so that the context is always right.
 - **Thread-local slots in front of the pool** remain possible later without an ICP if the atomics ever show in a profile.
 - **Give the shim its own fix** by keeping a context in `SpanShim`. Native `StartSpan` would stay broken.
 - **Keep `root` for an unsampled *local* parent only.** It has no basis in the specification, and half-recorded traces are what #643 is about.
