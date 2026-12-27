@@ -31,7 +31,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <optional>
 #include <span>
 #include <string>
@@ -46,6 +45,7 @@ namespace
 using upb_decode::ConvertAttributes;
 using upb_decode::CountingArena;
 using upb_decode::FailureFor;
+using upb_decode::ToId;
 using upb_decode::ToString;
 using upb_decode::ToTime;
 using upb_decode::UpbKV;
@@ -61,18 +61,6 @@ using UpbRequest = opentelemetry_proto_collector_trace_v1_ExportTraceServiceRequ
 constexpr std::int32_t kMaxOtlpKind = 5;
 // OTLP StatusCode is UNSET = 0, OK = 1, ERROR = 2, as microtel's is.
 constexpr std::int32_t kMaxOtlpStatus = 2;
-
-template <typename Id>
-std::optional<Id> ToId(upb_StringView v) noexcept
-{
-    typename Id::Bytes bytes{};
-    if (v.size != bytes.size())
-    {
-        return std::nullopt;
-    }
-    std::memcpy(bytes.data(), v.data, bytes.size());
-    return Id{bytes};
-}
 
 // ---------------------------------------------------------------------------
 // Spans. Each returns false for what a SpanRecord cannot represent.

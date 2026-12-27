@@ -1,10 +1,11 @@
 # `leaf/` — microtel-leaf
 
-A C11 library that builds spans and metrics in caller-owned memory and encodes
-them as OTLP `ExportTraceServiceRequest` and `ExportMetricsServiceRequest`
-payloads, for devices too small for the C++ runtime.
+A C11 library that builds spans, metrics and log records in caller-owned memory
+and encodes them as OTLP `ExportTraceServiceRequest`,
+`ExportMetricsServiceRequest` and `ExportLogsServiceRequest` payloads, for devices too small for the C++ runtime.
 The application sends the bytes to a concentrator (`LeafReceiver`); the leaf
-starts no thread, does no I/O and never allocates. **Experimental in v1.2.**
+starts no thread, does no I/O and never allocates. **Experimental**; metrics
+and logs, for v1.5, are off until their switches are set.
 
 This page is for firmware authors using the leaf. Working on the leaf itself
 (its sources, tests, golden vectors, fuzzing and CI jobs) is covered in
@@ -319,7 +320,13 @@ if (microtel_leaf_logs_encode(&leaf, out, sizeof(out), &written) == MICROTEL_LEA
 - **On the wire** a logs payload carries the metrics payload's keys, with
   `microtel.leaf.signal = 2`, and `microtel.leaf.dropped_logs` and
   `microtel.leaf.truncated_bodies` when they are not 0.
-- **The concentrator does not ingest logs payloads yet** (#570).
+- **At the concentrator,** pass a logs payload to `LeafReceiver::Ingest` with
+  `.signal = microtel::LeafSignal::Logs`. Records are exported under the leaf's
+  Resource through the Provider's log pipeline. A payload that arrives late is
+  taken once, a repeated one is not, and one that never arrives is counted in
+  `payloads_lost`: unlike metrics, a lost log does not come back.
+- **Set a `boot_id`.** Without one, and without a clock, a repeated first
+  payload reads as a reboot, and its records are exported twice (design §4.3).
 
 ## Building
 

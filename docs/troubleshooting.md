@@ -663,15 +663,18 @@ is [`include/microtel/leaf_receiver.hpp`](../include/microtel/leaf_receiver.hpp)
 the design is [leaf-concentrator-design.md](leaf-concentrator-design.md).
 
 - **If `Ingest` returns `IngestStatus::Disabled`** **→** the library was built
-  without the concentrator, or the provider was built without
-  `WithLeafReceiver` / `[concentrator]`.
+  without the concentrator, the provider was built without
+  `WithLeafReceiver` / `[concentrator]`, or it has no pipeline for the
+  payload's signal (an `ExportTransport` with `metrics` or `logs` off).
 - **If `IngestStatus::Malformed` / the `LeafPayloadMalformed` counter rises**
   **→** the payload did not decode or validate, declared an unsupported wire
   version, or declared a time mode its leaf's config does not allow. A
-  metrics or logs request handed to `Ingest` usually ends here
+  request whose type is not what `IngestRequest::signal` says usually ends here
   ([error-model.md](error-model.md) §3).
 - **If `IngestStatus::TooLarge` / `LeafPayloadTooLarge` rises** **→** raise
-  `max_payload_bytes` or `max_spans_per_payload`, or send smaller payloads.
+  `max_payload_bytes`, `max_spans_per_payload`,
+  `max_metric_points_per_payload` or `max_log_records_per_payload`, or send
+  smaller payloads.
 - **If `IngestStatus::UnknownLeaf` / `LeafUnknown` rises** **→** the leaf has no
   configuration and `unknown_leaf = reject`. Add it to `leaves`, answer for it
   from the resolver, or accept unknown leaves.

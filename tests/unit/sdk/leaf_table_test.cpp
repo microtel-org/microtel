@@ -380,6 +380,40 @@ TEST(LeafTableTest, TheAnchorStartsAfreshOnEveryRebootAndTakesOnlyAcceptedSample
     EXPECT_EQ(reboot.anchor, 7) << "the new boot's own first sample, none of the old boot's";
 }
 
+mts::BootObservation LogsSeq(std::uint64_t seq)
+{
+    auto o = MetricsSeq(seq);
+    o.signal = mt::LeafSignal::Logs;
+    return o;
+}
+
+TEST(LeafTableTest, ALateLogsPayloadUsesTheAnchorAndAddsNoSample)
+{
+    mts::LeafTable table{4};
+    const auto sample = [](std::int64_t offset)
+    { return mts::AnchorSample{.offset = offset, .at = 0, .window = 10}; };
+    (void)table.ObserveBoot("a", LogsSeq(1), std::nullopt, sample(100), At(0));
+    EXPECT_EQ(table.ObserveBoot("a", LogsSeq(4), std::nullopt, sample(101), At(0)).anchor, 101);
+    const auto late = table.ObserveBoot("a", LogsSeq(2), std::nullopt, sample(1), At(0));
+    ASSERT_TRUE(late.decision.late);
+    EXPECT_EQ(late.anchor, 101) << "the anchor as it stands";
+    // With 1 among the samples the second-smallest would now be 100.
+    EXPECT_EQ(table.ObserveBoot("a", LogsSeq(5), std::nullopt, sample(200), At(0)).anchor, 101);
+}
+
+TEST(LeafTableTest, ALateLogsPayloadWithNoAnchorToUseHasNone)
+{
+    mts::LeafTable table{4};
+    (void)table.ObserveBoot("a", LogsSeq(3), std::nullopt, std::nullopt, At(0));
+    const auto late = table.ObserveBoot("a",
+                                        LogsSeq(2),
+                                        std::nullopt,
+                                        mts::AnchorSample{.offset = 1, .at = 0, .window = 10},
+                                        At(0));
+    ASSERT_TRUE(late.decision.late);
+    EXPECT_FALSE(late.anchor.has_value());
+}
+
 // An offered Resource is cached as Insert would, but only with its payload.
 TEST(LeafTableTest, AnOfferedResourceIsCachedOnlyWhenThePayloadIsAccepted)
 {

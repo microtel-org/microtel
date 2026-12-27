@@ -47,6 +47,7 @@ inline constexpr const char* kCaEnv = "MICROTEL_CONFORMANCE_CA";
 inline constexpr const char* kOutputFileEnv = "MICROTEL_CONFORMANCE_LEAF_OUTPUT_FILE";
 inline constexpr const char* kMetricsOutputFileEnv =
     "MICROTEL_CONFORMANCE_LEAF_METRICS_OUTPUT_FILE";
+inline constexpr const char* kLogsOutputFileEnv = "MICROTEL_CONFORMANCE_LEAF_LOGS_OUTPUT_FILE";
 
 inline constexpr const char* kSkipReason =
     "no conformance collector configured — run ci/scripts/conformance.sh";
@@ -290,7 +291,8 @@ protected:
         if (!microtel::testing::ConformanceEnabled(http ? kHttpEndpointEnv : kGrpcEndpointEnv,
                                                    endpoint) ||
             !microtel::testing::ConformanceEnabled(kOutputFileEnv, m_output_file) ||
-            !microtel::testing::ConformanceEnabled(kMetricsOutputFileEnv, m_metrics_file))
+            !microtel::testing::ConformanceEnabled(kMetricsOutputFileEnv, m_metrics_file) ||
+            !microtel::testing::ConformanceEnabled(kLogsOutputFileEnv, m_logs_file))
         {
             GTEST_SKIP() << kSkipReason;
         }
@@ -371,6 +373,7 @@ protected:
 
     std::string m_output_file;   ///< the collector's traces
     std::string m_metrics_file;  ///< the collector's metrics
+    std::string m_logs_file;     ///< the collector's logs
     std::shared_ptr<microtel::Provider> m_provider;
     std::shared_ptr<microtel::LeafReceiver> m_receiver;
 };

@@ -1,8 +1,8 @@
 # `tests/conformance/`
 
 End-to-end tests against a real OpenTelemetry Collector: thirteen test
-binaries holding 53 tests, plus six leaf binaries (two of ten tests, two of
-18 and two of 20) when the leaf and the concentrator are built, none of them
+binaries holding 53 tests, plus ten leaf binaries (two of ten tests, two of
+16, four of 18 and two of 20) when the leaf and the concentrator are built, none of them
 disabled. Every test skips unless
 [`ci/scripts/conformance.sh`](../../ci/scripts/conformance.sh) has started a
 collector and exported the environment contract below.
@@ -117,7 +117,7 @@ a `timeUnixNano` and no start), per
 | `GzipAccepted` | 20 counters through a gzip-compressed provider, each exactly once |
 | `CardinalityOverflow` | a counter on a provider limited to 3 attribute sets, given 5: the first 3 keep their own series, and the other 2 fold into one series that carries only `otel.metric.overflow=true` and their summed value |
 
-### `leaf/` — the leaf / concentrator gate, 6 binaries
+### `leaf/` — the leaf / concentrator gate, 10 binaries
 
 ICP 0031 gates 3 and 5 ([`leaf-concentrator-design.md`](../../docs/leaf-concentrator-design.md)
 §7.5): C leaves → an in-memory link → `LeafReceiver::Ingest` in a concentrator
@@ -158,6 +158,24 @@ test over both protocols, against `/out/leaf-metrics.jsonl`.
 | `AFullNodesDeltaPayloadsAreEachForwarded` | a C++ node's five delta payloads, each once, still delta, and in the order it sent them |
 | `ALeafSendingSpansAndMetricsReachesBothPipelines` | all-on only: one leaf's span and metrics, under one Resource |
 
+Leaf logs (the same design, §3, §4, §6; [ICP 0056](../../docs/icps/0056-leaf-log-requests-join.md)):
+one source, `leaf_logs_e2e_test.cpp`, builds
+`conformance_leaf_logs_{upb,wire}_test`, the logs-only profile, and
+`conformance_leaf_logs_all_on_{upb,wire}_test`; each runs every test over both
+protocols, against `/out/leaf-logs.jsonl`.
+
+| Test | What the collector must have decoded |
+|---|---|
+| `ARecordReachesTheCollectorWhole` | body, severity, attributes, the time corrected exactly and the arrival as the observed time, once, under the leaf's Resource with its transport id and no `microtel.leaf.*` key |
+| `ManyLeavesAreJoinedEachUnderItsOwnResource` | 300 leaves in one flush, each record exactly once under its own `device.id`, in under 30 requests, none refused as `queue_full` or `transport_busy` |
+| `TimeModesCorrectTimestamps` | sync-relative and boot-relative times, to the nanosecond |
+| `ALatePayloadArrivesOnceAndARepeatedOneNever` | a reordered payload once, a repeated one not again, and one that never came counted in `payloads_lost` |
+| `DropsAndTruncationsAreCounted` | a truncated body, delivered; the leaf's drops and truncations in `LeafReceiverStats` |
+| `MalformedPayloadsAreRejectedAndCounted` | a truncated payload, and one handed over as traces and as metrics: all `Malformed`, none at the collector |
+| `ShutdownExportsWhatWasAccepted` | what `Shutdown` drained; a later payload is `ShutDown` |
+| `AFullNodesRecordIsForwardedWithItsOwnTimes` | a C++ node's record with its own times, severity text and event name |
+| `ARecordInASpanHasThatSpansIdsAtTheCollector` | all-on only: records emitted in two spans have, in the logs file, the trace and span ids those spans have in the traces file |
+
 ### `support/` — 7 headers, included as `conformance/support/<name>.hpp`
 
 | Header | What |
@@ -182,9 +200,9 @@ asserts against one output file per signal whichever port it used.
 Keeping the files apart means an assertion about one signal can never be
 satisfied by another's line.
 
-A fifth receiver, `otlp/leaf`, belongs to the leaf gate alone. Its traces and
-metrics pipelines have no processor and their own `file/leaf` and
-`file/leaf_metrics` exporters, so the collector writes exactly one line per request it receives: the only way a test can
+A fifth receiver, `otlp/leaf`, belongs to the leaf gate alone. Its traces,
+metrics and logs pipelines have no processor and their own `file/leaf`,
+`file/leaf_metrics` and `file/leaf_logs` exporters, so the collector writes exactly one line per request it receives: the only way a test can
 see how many requests microtel sent, which the `batch` processor would
 otherwise hide by merging them.
 
@@ -194,7 +212,7 @@ otherwise hide by merging them.
 | `otlp/tls` | 4327 | 4328 | server cert |
 | `otlp/mtls` | 4337 | 4338 | server cert + client CA |
 | `otlp/auth` | 4347 | 4348 | `bearertokenauth` extension |
-| `otlp/leaf` | 4357 | 4358 | HTTP with the `otlp/tls` server cert; its own traces and metrics pipelines with **no processor**, into `/out/leaf-traces.jsonl` and `/out/leaf-metrics.jsonl` |
+| `otlp/leaf` | 4357 | 4358 | HTTP with the `otlp/tls` server cert; its own traces, metrics and logs pipelines with **no processor**, into `/out/leaf-traces.jsonl`, `/out/leaf-metrics.jsonl` and `/out/leaf-logs.jsonl` |
 
 Also exposed: the `health_check` extension on 13133 (the runner's
 readiness signal) and Prometheus telemetry on 8888 (dumped as a
@@ -281,6 +299,7 @@ consumed through [`support/conformance_env.hpp`](support/conformance_env.hpp).
 | `MICROTEL_CONFORMANCE_LEAF_GRPC_ENDPOINT` | `http://127.0.0.1:4357` |
 | `MICROTEL_CONFORMANCE_LEAF_OUTPUT_FILE` | `<build-dir>/conformance/out/leaf-traces.jsonl` |
 | `MICROTEL_CONFORMANCE_LEAF_METRICS_OUTPUT_FILE` | `<build-dir>/conformance/out/leaf-metrics.jsonl` |
+| `MICROTEL_CONFORMANCE_LEAF_LOGS_OUTPUT_FILE` | `<build-dir>/conformance/out/leaf-logs.jsonl` |
 
 ### Why an all-skip run cannot masquerade as green
 

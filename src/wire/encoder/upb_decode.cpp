@@ -115,20 +115,6 @@ std::optional<AttributeValue> ConvertArray(const UpbAnyValue* v)
     }
 }
 
-std::optional<AttributeValue> ConvertValue(const UpbAnyValue* v)
-{
-    if (v == nullptr)
-    {
-        return std::nullopt;
-    }
-    if (opentelemetry_proto_common_v1_AnyValue_value_case(v) ==
-        opentelemetry_proto_common_v1_AnyValue_value_array_value)
-    {
-        return ConvertArray(v);
-    }
-    return ConvertScalar(v);
-}
-
 }  // namespace
 
 void* CountingAllocFunc(upb_alloc* alloc, void* ptr, std::size_t oldsize, std::size_t size)
@@ -171,6 +157,20 @@ std::optional<std::chrono::system_clock::time_point> ToTime(std::uint64_t ns) no
     return std::chrono::system_clock::time_point{
         std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::nanoseconds{static_cast<std::int64_t>(ns)})};
+}
+
+std::optional<AttributeValue> ConvertValue(const UpbAnyValue* v)
+{
+    if (v == nullptr)
+    {
+        return std::nullopt;
+    }
+    if (opentelemetry_proto_common_v1_AnyValue_value_case(v) ==
+        opentelemetry_proto_common_v1_AnyValue_value_array_value)
+    {
+        return ConvertArray(v);
+    }
+    return ConvertScalar(v);
 }
 
 std::uint64_t ConvertAttributes(const UpbKV* const* kvs, std::size_t n, std::vector<KeyValue>& out)

@@ -64,6 +64,7 @@ jobs:
         leaf_backend_diff_fuzz
         leaf_ingest_fuzz
         leaf_metrics_ingest_fuzz
+        leaf_logs_ingest_fuzz
         otlp_trace_decoder_fuzz
         http1_response_fuzz
 

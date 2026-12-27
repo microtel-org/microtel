@@ -155,4 +155,12 @@ if(MICROTEL_WITH_CONCENTRATOR)
         LIBS    microtel_sdk microtel_encoder microtel_common)
     target_compile_options(leaf_metrics_ingest_fuzz PRIVATE
         -Wno-missing-field-initializers)
+
+    # v1.5 — the logs ingest, the same way, with every signal's upb decoder.
+    microtel_add_fuzz_target(
+        NAME    leaf_logs_ingest_fuzz
+        SOURCES leaf_logs_ingest_fuzz.cpp
+        LIBS    microtel_sdk microtel_encoder microtel_common)
+    target_compile_options(leaf_logs_ingest_fuzz PRIVATE
+        -Wno-missing-field-initializers)
 endif()

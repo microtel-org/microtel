@@ -11,6 +11,7 @@
 #include "microtel/internal/metric_exporter.hpp"
 #include "microtel/internal/metric_producer.hpp"
 #include "microtel/internal/otlp_encoder.hpp"
+#include "microtel/internal/otlp_logs_decoder.hpp"
 #include "microtel/internal/otlp_metrics_decoder.hpp"
 #include "microtel/internal/otlp_trace_decoder.hpp"
 #include "microtel/internal/processor.hpp"
@@ -128,8 +129,9 @@ struct SdkProviderArgs
     /// `log_exporter`.
     std::unique_ptr<internal::IWireCodec> log_codec;
     /// @brief Optional logs export pipeline. When non-null, the first
-    /// `GetLogger()` builds a `BatchLogRecordProcessor` around it; when null,
-    /// `GetLogger()` returns a no-op logger.
+    /// `GetLogger()` builds a `BatchLogRecordProcessor` around it, or the
+    /// constructor does when the leaf receiver takes logs
+    /// (`leaf_logs_decoder`); when null, `GetLogger()` returns a no-op logger.
     std::unique_ptr<internal::ILogExporter> log_exporter;
     /// @brief Batch options for the log record processor (default BSP knobs).
     BatchOptions log_batch_opts;
@@ -153,6 +155,11 @@ struct SdkProviderArgs
     /// metrics (`docs/leaf-metrics-logs-design.md` §4.2); without any of them
     /// metrics payloads are `IngestStatus::Disabled`.
     std::unique_ptr<internal::IOtlpMetricsDecoder> leaf_metrics_decoder{};
+    /// @brief The logs decoder the leaf receiver owns. With it, a
+    /// `log_exporter` and a live leaf receiver, the provider takes leaf logs
+    /// (`docs/leaf-metrics-logs-design.md` §4.1); without any of them logs
+    /// payloads are `IngestStatus::Disabled`.
+    std::unique_ptr<internal::IOtlpLogsDecoder> leaf_logs_decoder{};
 
     /// @brief Attach validated, enabled concentrator options and the decoders
     ///        for the configured export pipelines. Concentrator builds only.
@@ -208,7 +215,8 @@ public:
     /// @brief Acquire (or create) the `Logger` for one instrumentation scope.
     ///
     /// Lazily builds the log pipeline (a `BatchLogRecordProcessor` around the
-    /// configured log exporter) on the first call, and caches an `SdkLogger`
+    /// configured log exporter) on the first call, unless the leaf receiver
+    /// takes logs and it was built at construction, and caches an `SdkLogger`
     /// per `(name, version)`. Returns a shared no-op logger when no log
     /// exporter is configured. Every `SdkLogger` shares the `LogPipeline`, so
     /// it may outlive this provider; its records then drop as `PostShutdown`
@@ -327,6 +335,9 @@ private:
     ///        (`docs/leaf-metrics-logs-design.md` §4.2). Once only; under
     ///        `m_meter_mu`.
     void BuildMetricPipelineLocked(bool with_reader);
+    /// @brief Build the log processor around the log exporter and publish it.
+    ///        Once only, with a log exporter; under `m_logger_mu`.
+    void BuildLogPipelineLocked();
     /// @brief Make the live leaf receiver refuse every later payload. A single
     ///        atomic store, so the fork child handler may call it too.
     void StopLeafReceiver() noexcept;
@@ -435,17 +446,18 @@ private:
     // Metric reader thread — declared last → destroyed first (before metric exporter).
     std::unique_ptr<PeriodicExportingMetricReader> m_metric_reader;
     // The log processor (its thread), span source and sink every SdkLogger
-    // borrows — lazily created by the first GetLogger. Shared with each
-    // logger, so a logger may outlive this provider (issue #417); the
+    // borrows — created by the first GetLogger, or at construction when the
+    // leaf receiver takes logs. Shared with each logger and with that
+    // receiver, so either may outlive this provider (issue #417); the
     // aliasing pointer to the sink inside shares m_trace's ownership, so the
     // refcount is touched once per logger created, never per Emit. Released
     // before m_log_exporter; ~SdkProvider has shut the processor down and
     // joined its worker by then, so a late Emit never reaches the exporter.
     std::shared_ptr<LogPipeline> m_log_pipeline;
-    // Borrowed alias of m_log_pipeline->processor, published by GetLogger under
-    // m_logger_mu where the owning unique_ptr is assigned, and read under the
-    // same lock. Unlike the span-side alias this one is written after
-    // construction, so it is not lock-free.
+    // Borrowed alias of m_log_pipeline->processor, published by
+    // BuildLogPipelineLocked under m_logger_mu where the owning unique_ptr is assigned, and read
+    // under the same lock. Unlike the span-side alias this one is written after construction, so it
+    // is not lock-free.
     BatchLogRecordProcessor* m_log_batch_processor{nullptr};
 
     std::shared_ptr<const Resource> m_resource;
@@ -465,15 +477,17 @@ private:
     std::atomic<bool> m_warned_metrics_off{false};
     std::atomic<bool> m_warned_logs_off{false};
 
-    // Logs pipeline: m_log_pipeline is lazily initialised on first GetLogger().
+    // Logs pipeline: m_log_pipeline is lazily initialised on first GetLogger(),
+    // or at construction when the leaf receiver takes logs.
     std::mutex m_logger_mu;
     std::unordered_map<std::string, std::shared_ptr<microtel::Logger>> m_loggers;
     std::shared_ptr<microtel::Logger> m_noop_logger;
 
     // The leaf receiver (ICP 0034), built once at construction and never
     // reassigned, so it needs no lock. Shared with the application, which may
-    // keep it past this provider; it holds m_trace, as a tracer does, so what
-    // it borrows outlives it. m_sdk_leaf_receiver is a borrowed alias when it
+    // keep it past this provider; it holds m_trace, as a tracer does, or
+    // m_leaf_pipeline, and m_log_pipeline when it takes logs, so what it
+    // borrows outlives it. m_sdk_leaf_receiver is a borrowed alias when it
     // is the live receiver, so Shutdown and the fork handler can stop it; null
     // for the no-op, and unused in a build without the concentrator.
     std::shared_ptr<microtel::LeafReceiver> m_leaf_receiver;

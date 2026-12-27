@@ -22,6 +22,7 @@ logs have none.
 | `mock_log_encoder.hpp`           | `internal::ILogEncoder`          | |
 | `mock_log_exporter.hpp`          | `internal::ILogExporter`         | |
 | `mock_log_record_processor.hpp`  | `internal::ILogRecordProcessor`  | |
+| `mock_otlp_logs_decoder.hpp`     | `internal::IOtlpLogsDecoder`     | |
 | `mock_otlp_trace_decoder.hpp`    | `internal::IOtlpTraceDecoder`    | |
 | `mock_export_transport.hpp`      | `microtel::ExportTransport` (public, ICP 0036) | |
 

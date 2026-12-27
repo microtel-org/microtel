@@ -85,7 +85,8 @@ struct BootUpdate
     /// again has a later one, and its boot epochs start afresh in it.
     std::uint64_t incarnation = 0;
     /// The anchor `B` after the payload's sample, when it brought one and was
-    /// taken; unset for a stale or dropped payload, which touches no anchor.
+    /// taken; for a late logs payload, the anchor as it was, if there is one.
+    /// Unset for a stale or dropped payload, which touches no anchor.
     std::optional<std::int64_t> anchor;
     /// The leaf's Resource, when the payload brought one and was accepted.
     std::shared_ptr<const Resource> resource;
@@ -216,7 +217,8 @@ public:
     /// epoch other than the one it was decided in. The anchor is keyed on the
     /// boot epoch: a reboot discards the previous boot's samples whether or
     /// not the leaf sends a `boot_id`. A payload that is not accepted — a
-    /// previous boot's, a duplicate, a late one — adds no sample.
+    /// previous boot's, a duplicate, a late one — adds no sample. Nor does a
+    /// late logs payload that is accepted: it gets the anchor as it is.
     ///
     /// @param start_candidate the metrics start the payload sets if it is the
     ///        first accepted of its boot epoch to offer one.

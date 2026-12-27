@@ -36,7 +36,7 @@
 #
 # Exit codes:
 #   0  every conformance test passed
-#   1  at least one conformance test failed
+#   1  at least one conformance test failed, or skipped
 #   2  the gate could not run (no container engine, collector never healthy,
 #      no conformance tests registered in the build)
 
@@ -271,6 +271,7 @@ export MICROTEL_CONFORMANCE_LEAF_HTTP_ENDPOINT="https://localhost:4358"
 export MICROTEL_CONFORMANCE_LEAF_GRPC_ENDPOINT="http://127.0.0.1:4357"
 export MICROTEL_CONFORMANCE_LEAF_OUTPUT_FILE="${OUT_DIR_ABS}/leaf-traces.jsonl"
 export MICROTEL_CONFORMANCE_LEAF_METRICS_OUTPUT_FILE="${OUT_DIR_ABS}/leaf-metrics.jsonl"
+export MICROTEL_CONFORMANCE_LEAF_LOGS_OUTPUT_FILE="${OUT_DIR_ABS}/leaf-logs.jsonl"
 
 # ---------------------------------------------------------------------------
 # Run
@@ -285,6 +286,16 @@ set -e
 
 if [[ $rc -ne 0 ]]; then
     echo "conformance: FAIL — ctest exited $rc" >&2
+    exit 1
+fi
+
+# ctest calls a binary whose tests skipped "Passed". With the collector up and
+# MICROTEL_CONFORMANCE_REQUIRE set nothing has a reason to skip, so a skip means
+# something was not tested.
+skipped="$(grep -c '^\[  SKIPPED \] ' "${BUILD_DIR}/Testing/Temporary/LastTest.log" || true)"
+if [[ "${skipped:-0}" -ne 0 ]]; then
+    echo "conformance: FAIL — tests skipped with a collector running:" >&2
+    grep '^\[  SKIPPED \] ' "${BUILD_DIR}/Testing/Temporary/LastTest.log" | sort -u >&2
     exit 1
 fi
 

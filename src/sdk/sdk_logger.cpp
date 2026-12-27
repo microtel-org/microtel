@@ -3,12 +3,11 @@
 
 #include "sdk/sdk_logger.hpp"
 
-#include "microtel/provider.hpp"  // DropReason
-#include "microtel/trace.hpp"     // SpanContext
+#include "microtel/trace.hpp"  // SpanContext
+
+#include "sdk/log_limits.hpp"
 
 #include <chrono>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -45,21 +44,6 @@ void SdkLogger::FillTraceContext(LogRecord& record) const noexcept
     }
 }
 
-void SdkLogger::EnforceAttributeLimit(LogRecord& record) const noexcept
-{
-    if (record.attributes.size() <= m_limits.max_attributes)
-    {
-        return;
-    }
-    const std::size_t overflow = record.attributes.size() - m_limits.max_attributes;
-    record.attributes.resize(m_limits.max_attributes);
-    record.dropped_attributes_count += static_cast<std::uint32_t>(overflow);
-    if (m_diagnostics != nullptr)
-    {
-        m_diagnostics->RecordDrop(DropReason::LogAttributeLimit, overflow);
-    }
-}
-
 void SdkLogger::Emit(LogRecord record) noexcept
 {
     if (record.observed_time == std::chrono::system_clock::time_point{})
@@ -67,7 +51,7 @@ void SdkLogger::Emit(LogRecord record) noexcept
         record.observed_time = std::chrono::system_clock::now();
     }
     FillTraceContext(record);
-    EnforceAttributeLimit(record);
+    ApplyLogLimits(record, m_limits, m_diagnostics);
     if (m_processor != nullptr)
     {
         m_processor->OnEmit(std::move(record), m_scope);

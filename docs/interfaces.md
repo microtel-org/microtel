@@ -174,6 +174,7 @@ Fifteen interfaces. Tagged by track per `development.md` §2. Numbers 13 and 14 
 | 13 | `IOtlpTraceDecoder` | `otlp_trace_decoder.hpp` | F |
 | 14 | `IBatchGroupExporter` | `batch_group_exporter.hpp` | A → B / C |
 | 15 | `IOtlpMetricsDecoder` | `otlp_metrics_decoder.hpp` | F |
+| 16 | `IOtlpLogsDecoder` | `otlp_logs_decoder.hpp` | F |
 
 ---
 
@@ -1047,6 +1048,44 @@ As §4.13: owned by the leaf receiver, stateless and `const`, one arena per call
 
 ---
 
+### 4.16 `IOtlpLogsDecoder`
+
+#### Purpose
+
+Decodes an OTLP `ExportLogsServiceRequest` into plain C++ values for the leaf receiver's logs ingest ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1, [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md)). The production implementation, `wire::OtlpLogsDecoder`, lives with the other two decoders in `src/wire/encoder/` and shares their arena and attribute conversion. Compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`.
+
+#### Contract
+
+```
+struct LogsDecodeLimits { std::uint32_t max_records; std::uint16_t max_depth; std::size_t max_arena_bytes; };
+
+class IOtlpLogsDecoder {
+public:
+    virtual ~IOtlpLogsDecoder() noexcept = default;
+
+    [[nodiscard]] virtual Expected<std::vector<DecodedResourceLogs>, DecodeFailure>
+        Decode(std::span<const std::byte> payload, const LogsDecodeLimits& limits) const = 0;
+};
+```
+
+`DecodeFailure` is §4.13's. `DecodedResourceLogs` holds the Resource attributes as the payload carried them, the ScopeLogs as `InstrumentationScope` plus `LogRecord`s (the values `Logger::Emit` takes), and what the caller needs to judge the records it does not see whole: how many were skipped because `LogRecord` cannot hold their body, how many have a body that is not a string, how many have neither a time nor an observed time, and how many record and Resource attributes `AttributeValue` cannot hold.
+
+**Postconditions.** Nothing upb-typed survives the call. A limit that is hit — records (skipped ones included) or ResourceLogs, each against `max_records`, depth, or the arena cap — is `TooLarge`. A scope left with no record is not returned. A time past the clock's range, a severity outside 0 to 24, or an id of the wrong size is `Malformed`, on a skipped record too. An AnyValue body with no value set is no body, as an absent one is. Semantic checks (which bodies a leaf may send, timeless records, the reserved leaf attributes) belong to the caller.
+
+#### Lifetime, threading, allocation
+
+As §4.13: owned by the leaf receiver, stateless and `const`, one arena per call over the same counting allocator. The receiver's cap adds 256 bytes per record to the trace decoder's (`sdk::LogsArenaCap`), which `otlp_logs_decoder_test` pins against the leaf's golden vectors and the densest records.
+
+#### Mock
+
+**Mock** at `tests/mocks/mock_otlp_logs_decoder.hpp`. Returns the configured result; records the call count and the last limits.
+
+#### Consumers
+
+`sdk::SdkLeafReceiver` (only).
+
+---
+
 ## 5. Mock and fake conventions
 
 Restating the rule from `CLAUDE.md` rule 4:
@@ -1061,7 +1100,7 @@ Every interface in this document has a mock or a fake (sometimes both). The sele
 - Public-API headers (`include/microtel/`) — see the headers themselves; the interfaces here are internal.
 - Implementation choices left to M3 (queue data structure, exact backoff formula) — see the relevant model document.
 - Auth providers beyond static + callback (OAuth2, SigV4) — v1.1+; will gain new sub-interfaces under `IAuthProvider` if needed.
-- The receiver of the leaf/concentrator role ([`leaf-concentrator-design.md`](leaf-concentrator-design.md), Scope) is realised as the public `microtel::LeafReceiver` in `include/microtel/leaf_receiver.hpp`, obtained from `Provider::GetLeafReceiver()` ([ICP 0034](icps/0034-leaf-receiver-api.md); contract in [`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.2–§3.3). It is public API, not an internal interface, so it is documented in its header; the v1.0 design's general `IReceiver` abstraction waits until a second receiver exists (design §3.1). Its decoders are §4.13 and §4.15 above.
+- The receiver of the leaf/concentrator role ([`leaf-concentrator-design.md`](leaf-concentrator-design.md), Scope) is realised as the public `microtel::LeafReceiver` in `include/microtel/leaf_receiver.hpp`, obtained from `Provider::GetLeafReceiver()` ([ICP 0034](icps/0034-leaf-receiver-api.md); contract in [`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.2–§3.3). It is public API, not an internal interface, so it is documented in its header; the v1.0 design's general `IReceiver` abstraction waits until a second receiver exists (design §3.1). Its decoders are §4.13, §4.15 and §4.16 above.
 
 ## 7. Sign-off log
 

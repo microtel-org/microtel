@@ -57,7 +57,7 @@ Out of scope, unchanged from the v1.0 design and ICP 0031 Decision 1:
 - Any inbound socket in microtel. The application owns the transport.
 - Leaf metrics and leaf logs (§1.3 explains why; §6.4 says what metrics will
   need when they come). Their design is now
-  [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) (Draft), for the
+  [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md), for the
   milestone after v1.3.
 - Leaf authentication, concentrator HA and multi-tenant routing (v2.2).
 
@@ -163,7 +163,7 @@ Rationale:
 Logs are the natural second signal and can follow in a later 1.x minor as an
 additive API. Metrics follow after that, delta-only.
 
-> **Proposed change ([ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md), Draft):**
+> **Changed by [ICP 0049](icps/0049-leaf-metrics-logs-scope-and-build-selection.md):**
 > metrics come first, then logs, in a milestone after v1.3, with every signal
 > selectable at compile time. See
 > [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md).
@@ -1363,7 +1363,7 @@ in the leaf's configured Resource.
 **Chained concentrators.** The id is one per payload, not per Resource. A
 concentrator that forwards its leaves over an `ExportTransport` (§5.6) is one
 sender to the next, which writes the one id over the `leaf_id_attribute` of
-every ResourceSpans and ResourceMetrics in the payload. The leaves' own ids are
+every ResourceSpans, ResourceMetrics and ResourceLogs in the payload. The leaves' own ids are
 lost. Spans stay distinct by their span ids, but metric series that differed
 only in that attribute reach the backend as one series, with the values of
 several leaves in it. To keep them apart, set the receiving concentrator's
@@ -1854,7 +1854,7 @@ and the concentrator rejects cumulative leaf metrics as `Malformed`.**
 This is recorded now so the leaf's metrics design starts from it. It does not
 affect v1.2, which has no leaf metrics (§1.3).
 
-> **Proposed reversal ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md), Draft):**
+> **Reversed by [ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md):**
 > leaf metrics are sent cumulative since boot, so a lost payload is made up by
 > the next one, with a start time the concentrator caches once per leaf boot
 > instead of per series. Both objections above are met without per-series
