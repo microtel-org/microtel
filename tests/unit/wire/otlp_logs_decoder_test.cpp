@@ -547,9 +547,9 @@ TEST(OtlpLogsDecoderTest, RecordsBeyondTheLimitAreTooLargeSkippedOnesIncluded)
 }
 
 /// @p n empty submessages of field @p field, two bytes each.
-std::vector<std::byte> EmptySubmessages(std::size_t n, std::uint8_t field)
+std::vector<std::byte> EmptySubmessages(std::size_t n, unsigned field)
 {
-    constexpr std::uint8_t kLengthDelimited = 2;
+    constexpr unsigned kLengthDelimited = 2;
     std::vector<std::byte> out;
     out.reserve(n * 2);
     for (std::size_t i = 0; i < n; ++i)
