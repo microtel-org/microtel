@@ -488,6 +488,18 @@ std::size_t ThreadCount()
     return static_cast<std::size_t>(std::distance(begin(tasks), end(tasks)));
 }
 
+/// Whether it falls to @p count: a joined thread's entry can stay in /proc for
+/// a moment.
+bool ThreadCountFallsTo(std::size_t count)
+{
+    const auto deadline = Clock::now() + kPrompt;
+    while (ThreadCount() > count && Clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return ThreadCount() == count;
+}
+
 }  // namespace
 
 // The Provider a child builds exports, shuts down and joins its threads, also
@@ -520,7 +532,7 @@ TEST(ForkDestroyTest, ChildsOwnProviderWorks)
                           return 3;
                       }
                       own = {};
-                      return ThreadCount() == threads ? 0 : 4;
+                      return ThreadCountFallsTo(threads) ? 0 : 4;
                   }),
               kChildSucceeded);
     // The final metric collection may add one more.
