@@ -51,7 +51,7 @@ a ratio of 0.5, 213 of 400 requests were passed on without B3 headers.
 
 All of them replace the code that builds the SDK, compile as C++20, and link
 `microtel_sdk` and `microtel_otelcpp_shim` where they linked opentelemetry-cpp's
-libraries. No call that starts a span or records a measurement changed. What
+libraries. (`microtel_sdk` is no longer needed: the shim target brings it.) No call that starts a span or records a measurement changed. What
 else came up:
 
 ### hermes

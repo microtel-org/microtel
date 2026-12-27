@@ -47,6 +47,9 @@ The shim is **not for you yet** if you depend on any of these:
 |---|---|
 | opentelemetry-cpp's ABI v2, synchronous gauges (`CreateInt64Gauge`, `CreateDoubleGauge`) or `Span::AddLink()` | The shim implements ABI v1 only. For a gauge, an observable gauge works |
 | Bound instruments (`Counter::Bind()`) | Not implemented |
+| Histogram buckets, an aggregation or a description set with a **view** | `WithView` can rename a metric, keep only some attributes, or drop it, nothing more ([#298](https://github.com/microtel-org/microtel/issues/298)). Every histogram gets OpenTelemetry's 15 default boundaries, 0 to 10,000, which suit milliseconds and not seconds |
+| An HTTP proxy to reach the collector | `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are **ignored without a warning**. opentelemetry-cpp honours them |
+| OTLP as JSON (`http/json`) | microtel sends protobuf only, and `Build()` fails |
 | Your own `SpanProcessor`, `SpanExporter`, `LogRecordProcessor`, `MetricReader` or other SDK subclass | They belong to the SDK that you are removing |
 | The Prometheus, ostream, file, Zipkin or Elasticsearch exporter | microtel exports OTLP only. A collector can convert it |
 | opentelemetry-cpp's YAML configuration file | Not read. Use `SdkBuilder`, environment variables or [`microtel.toml`](configuration.md) |
@@ -103,22 +106,40 @@ and `OTEL_SERVICE_NAME`; a value set in code wins over the environment. **One
 endpoint is required**: opentelemetry-cpp falls back to `http://localhost:4318`,
 and microtel's `Build()` fails instead.
 
+> [!CAUTION]
+> **Always write the port.** Without one, microtel connects to **4318** (OTLP/HTTP)
+> or **4317** (OTLP/gRPC), even for `https://`, where opentelemetry-cpp uses 443 or
+> 80. If your collector is behind a load balancer or is a hosted service, turn
+> `https://otlp.example.com` into `https://otlp.example.com:443`. `Build()` accepts
+> either, and microtel **logs no failed export**: look at
+> `GetExporterHealth().last_error_message`, such as `connection refused`, which does
+> not name the port. To fail at startup instead, call `Connect()` and check its result.
+
+`RegisterGlobally` keeps the provider alive until the process ends. To build another
+one, in a test or a reload, shut the first one down, call `UnregisterGlobally()` and
+let go of your own pointers, cached tracers included; otherwise `Build()` fails with `a live provider is
+already registered`.
+
 ### What your old setup becomes
 
 | opentelemetry-cpp SDK | microtel |
 |---|---|
-| `OtlpHttpExporterOptions::url`, `OtlpHttpMetricExporterOptions::url` | `WithEndpoint`, with the base URL only: remove `/v1/traces` or `/v1/metrics`. Code cannot give one signal's full URL; the environment can ([#649](https://github.com/microtel-org/microtel/issues/649)) |
-| `OtlpGrpcExporterOptions` | `WithEndpoint("http://collector:4317")` and `WithProtocol(microtel::Protocol::Grpc)` |
-| Exporter headers, TLS files, timeout | `WithHeaders`, `WithTls`, `WithTimeouts` |
+| `OtlpHttpExporterOptions::url`, `OtlpHttpMetricExporterOptions::url` | `WithEndpoint`, with the base URL only: remove `/v1/traces` or `/v1/metrics`, and write the port. Code cannot give one signal's full URL; the environment can ([#649](https://github.com/microtel-org/microtel/issues/649)) |
+| `OtlpGrpcExporterOptions` with `endpoint = "collector:4317"` | `WithEndpoint("http://collector:4317")`, or `https://` if `use_ssl_credentials` was set, **and** `WithProtocol(microtel::Protocol::Grpc)`. A URL without a scheme fails; without the protocol, microtel speaks OTLP/HTTP to that port |
+| Exporter headers, TLS files, timeout | `WithHeaders`, `WithTls`, `WithTimeouts`. Certificates come from files, not from strings in memory |
 | `Resource::Create` | `WithServiceName`, `WithServiceVersion`, `WithResource` |
 | `BatchSpanProcessorOptions`, `BatchLogRecordProcessorOptions` | `WithBatch`, for both |
 | `PeriodicExportingMetricReaderOptions::export_interval_millis` | `WithMetricInterval` |
 | `ParentBasedSampler`, `TraceIdRatioBasedSampler` and so on | `WithSampler(microtel::MakeParentBasedSampler(microtel::MakeTraceIdRatioSampler(0.1)))` |
-| `MeterProvider::AddView` | `WithView` |
+| `MeterProvider::AddView` | `WithView`, only to rename, filter attributes or drop. [No buckets, aggregation or description](#before-you-start) |
 | `SetGlobalPropagator(...)` | **Keep it.** Propagators, baggage, context and the semantic-convention constants are part of the API |
 | `ForceFlush` or `Shutdown` on each SDK provider, or a cast of the global provider to the SDK's class | One `ForceFlush` or `Shutdown` on the microtel `Provider` |
 | `OPENTELEMETRY_SDK_VERSION` | `OPENTELEMETRY_VERSION` |
 | Two SDKs with different resources, such as one for traces and one for metrics | Two microtel providers, each with its own `WithProfileName`. Register each signal yourself with `MakeTracerProvider`, `MakeMeterProvider` or `MakeLoggerProvider` |
+
+`WithTls`, `WithTimeouts` and `WithBatch` each replace a whole group of settings: a
+field that you leave out gets its default, not the value from the environment or
+`microtel.toml`.
 
 Also remove `#include` lines for `opentelemetry/sdk/...` and
 `opentelemetry/exporters/...` everywhere. Those headers are no longer there.
@@ -126,22 +147,24 @@ Also remove `#include` lines for `opentelemetry/sdk/...` and
 ## 2. Change the build
 
 Remove `find_package(opentelemetry-cpp)` and every `opentelemetry-cpp::...`
-library. Then add microtel in one of the four ways below. Each ends with the same
-two targets, and the same rule:
+library. Then add microtel in one of the four ways below. Each gives you one target,
+`microtel_otelcpp_shim`, and there is one rule:
 
 > **Every target with a source file that includes an `opentelemetry/` header must
-> link `microtel_otelcpp_shim`**, not only the one with the startup code. The target
-> carries the API's headers and two definitions, `OPENTELEMETRY_STL_VERSION=2020`
-> and `OPENTELEMETRY_ABI_VERSION_NO=1`, that change the API's types. **A target built with
-> other values can link without an error and then crash**, for example one that
-> still finds the headers of an installed opentelemetry-cpp.
+> link `microtel_otelcpp_shim`**, not only the one with the startup code.
+
+The target brings microtel itself, the API's headers, and two definitions that change
+the API's types: `OPENTELEMETRY_STL_VERSION=2020` and `OPENTELEMETRY_ABI_VERSION_NO=1`.
+**A target built with other values can link without an error and then crash**, for
+example one that still finds the headers of an installed opentelemetry-cpp
+([#657](https://github.com/microtel-org/microtel/issues/657)).
 
 > [!NOTE]
 > v1.5.0 is not released yet. Until it is, use FetchContent with `GIT_TAG master`;
 > the vcpkg port and the Conan recipe build v1.4.0.
 
-The examples have an application `my_app` and a library `my_library` that also
-includes `opentelemetry/` headers.
+The examples have an application `my_app` and a library `my_library` that both
+include `opentelemetry/` headers. The startup code can be in either.
 
 ### FetchContent
 
@@ -159,7 +182,7 @@ set(MICROTEL_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(microtel)
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
 ```
 
 `MICROTEL_BUILD_OTELCPP_SHIM` makes microtel fetch opentelemetry-cpp's header-only
@@ -178,7 +201,7 @@ CPMAddPackage(
     OPTIONS "MICROTEL_BUILD_OTELCPP_SHIM ON" "MICROTEL_WARNINGS_AS_ERRORS OFF")
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
 ```
 
 ### vcpkg and Conan: define the shim target once
@@ -224,8 +247,12 @@ And in your `CMakeLists.txt`:
 include(cmake/MicrotelOtelcppShim.cmake)
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
 ```
+
+Without network access at configure time, point
+`FETCHCONTENT_SOURCE_DIR_OPENTELEMETRY_CPP_API` at a checkout of opentelemetry-cpp
+v1.28.0. You also need `pkg-config`, which microtel's package uses to find nghttp2.
 
 Do not take the API from vcpkg's or Conan's `opentelemetry-cpp` package: it brings
 the SDK and its dependencies back, and may be built with other settings.
@@ -292,16 +319,25 @@ with the matching `SdkBuilder` calls and `microtel.toml` keys, is in
 | Variable | With microtel |
 |---|---|
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Same |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Same, but there is no default |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_ENDPOINT`, `_LOGS_ENDPOINT` | Same, if all endpoints share one scheme, host and port. Otherwise `Build()` fails |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`, `_HEADERS`, `_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE` | Read, for all signals at once |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Same, but **write the port** ([why](#1-change-the-startup-code)), and there is no default |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_ENDPOINT`, `_LOGS_ENDPOINT` | Same, if all endpoints share one scheme, host and port, and you write the port. Otherwise `Build()` fails |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf`, for all signals at once. `http/json` fails |
+| `OTEL_EXPORTER_OTLP_HEADERS`, `_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE` | Read, for all signals at once |
 | The same settings for one signal, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | **Ignored**, with one warning each |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Same |
 | `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | Read. opentelemetry-cpp 1.28 and 1.30 ignore it, so a value that you already set starts to work |
 | `OTEL_BSP_*`, `OTEL_BLRP_*` | **Not read.** Use `WithBatch` |
 | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `_CLIENT_KEY` | **Not read.** Use `WithTls` |
+| `OTEL_EXPORTER_OTLP_INSECURE` | **Not read.** `http://` or `https://` in the endpoint decides |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | **Not read** |
 | `OTEL_SDK_DISABLED`, `OTEL_CONFIG_FILE`, `OTEL_METRIC_EXPORT_TIMEOUT`, `OTEL_CPP_*` | **Not read** |
 | `OTEL_TRACES_SAMPLER` | Not read. opentelemetry-cpp does not read it either |
+
+**Values are strict.** Write them in lower case: `GRPC` or `DELTA` makes `Build()`
+fail, and `GZIP` sends uncompressed without a warning. A list with a broken entry, such as
+`OTEL_RESOURCE_ATTRIBUTES=a=1,b`, or a header that microtel sets itself, such as
+`host`, also makes `Build()` fail. Print the error, as the startup code above does:
+otherwise all telemetry is gone without a trace.
 
 `http://collector:4318` works as before. microtel tries HTTP/2 first and falls back
 to HTTP/1.1, which it uses for **one request at a time**. For high volume use
@@ -360,7 +396,7 @@ Each file has one JSON object per request.
 | Trace and parent ids for a request with a `traceparent` header | Equal trace id; the parent is the caller's span |
 | Which requests are recorded, and the headers of calls that your application makes | The same decision for a sampled and an unsampled caller |
 | Log records written inside a span | They carry that span's ids |
-| Metric names, units, temporality, and the attributes of each series | Equal |
+| Metric names, units, temporality, histogram boundaries, and the attributes of each series | Equal, unless a view set them |
 | Resource attributes | Equal, without `telemetry.sdk.*` ([#631](https://github.com/microtel-org/microtel/issues/631)) |
 | Instrumentation scope name and version | Equal, unless you passed `OPENTELEMETRY_SDK_VERSION` |
 | A run that ends quickly | Everything arrived. Call `Shutdown` before `main` returns |
@@ -377,6 +413,8 @@ field, and fail on an empty or incomplete capture. Copy one as a start.
 
 - `Provider::GetExporterHealth()` has batches sent and failed, drop counters and the
   last error message. microtel prints nothing when a collector cannot be reached.
+  `connection refused` or a timeout with a correct host often means a [missing
+  port](#1-change-the-startup-code).
 - `microtel::adapters::otelcpp::GetShimDiagnostics()` counts what the shim itself
   left out.
 - [`troubleshooting.md`](troubleshooting.md) explains the messages.
@@ -408,12 +446,12 @@ is absent.
 | A numeric log event id | Dropped. The event name arrives |
 | `schema_url` for a tracer or logger, and logger attributes | Dropped. A meter's `schema_url` arrives |
 | The context argument of `Add` and `Record` | Ignored: microtel has no exemplars |
-| `StartSpanOptions::start_steady_time` | Ignored: a span's length comes from the system clock |
 
 | You do | What happens |
 |---|---|
-| `Tracer::Close` | Shuts down the **whole provider**: traces, metrics and logs |
-| Give a sampler or a limit | Set it on `SdkBuilder`. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
+| `Tracer::Close` | Shuts down the **whole provider**: traces, metrics and logs. opentelemetry-cpp only flushes spans |
+| `Tracer::ForceFlush` | Flushes all three signals, not only spans |
+| Give a sampler or a span limit | Set it on `SdkBuilder`. A log record keeps at most 128 attributes, which cannot be changed. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
 | Throw from an observable callback | Caught and counted; the other callbacks still run |
 
 [The reference](#reference-every-difference-with-its-test) has the details.
@@ -431,7 +469,7 @@ Open issues that a migration can meet:
 | [#645](https://github.com/microtel-org/microtel/issues/645): setting an attribute twice sends the key twice | Set it once. opentelemetry-cpp 1.27 does the same |
 | [#646](https://github.com/microtel-org/microtel/issues/646): an instrument that recorded nothing is sent without data points | Nothing. Prometheus logs a warning and drops it |
 | [#647](https://github.com/microtel-org/microtel/issues/647): GCC 11 fails on `<format>`, without a clear message | Use GCC 13 or Clang 18 |
-| [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds | Lower `TimeoutOptions::per_export` for a command-line tool |
+| [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds. After `RegisterGlobally` that is when the process exits, after `main` | Lower `TimeoutOptions::per_export` for a command-line tool |
 | [#649](https://github.com/microtel-org/microtel/issues/649): code cannot give one signal's full URL | Give `WithEndpoint` the base URL, or use the environment variable |
 
 **Sampling.** Two faults make sampling wrong with a parent-based sampler, or when you
@@ -448,6 +486,8 @@ record fewer than all traces:
 
 Real applications, each built both ways and compared field by field. None needed a
 change to a call that starts a span, records a measurement or writes a log.
+Their patches also link `microtel_sdk`, from before `microtel_otelcpp_shim` brought
+it; yours need not.
 [`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results.
 
 | Application | Signals | What it needed besides the startup code and the build | Patch |
@@ -496,12 +536,14 @@ preserve or omit, never invent.
 | Sync `Gauge` instrument | **Unavailable.** `Meter::CreateInt64Gauge`/`CreateDoubleGauge` are ABI v2; the shim pins ABI v1. Use `CreateInt64ObservableGauge`/`CreateDoubleObservableGauge` instead — those are ABI v1 and fully supported. | ABI v1 pin | `abi_guard.hpp` |
 | `Counter<T>::Bind()` / bound instruments | **Unavailable.** Gated behind `OPENTELEMETRY_HAVE_METRICS_BOUND_INSTRUMENTS_PREVIEW`, which the shim's pinned config does not define. Building with that macro defined fails the build immediately with a named `#error` rather than a template-instantiation cascade. | Preview feature, not implemented | `abi_guard.hpp` |
 | `Span::AddLink()` (post-creation link) | **Unavailable.** ABI v2. Links are only accepted at `StartSpan` time, via the `links` parameter — otel-cpp's own ABI-v1 surface. | ABI v1 pin | `otelcpp_tracer_shim_test.cpp` (`LinksForwardViaAddLinkWithConvertedAttributes`) |
-| Default parent when otel's `parent` option is unset | Inherits the **currently active span** (`trace::Scope` / `WithActiveSpan`) if one exists on the thread, matching otel-cpp semantics and microtel's own native API, which has inherited the thread's current context since v1.1 ([ICP 0025](icps/0025-propagation-core.md) §3). | Precedence: explicit valid `SpanContext` > `is_root_span`-flagged `Context` > `Context`-carried span > active `Scope` > unset (root) | `otelcpp_tracer_shim_test.cpp` |
+| Default parent when otel's `parent` option is unset | Inherits the **currently active span** (`trace::Scope` / `WithActiveSpan`) if one exists on the thread, matching otel-cpp semantics and microtel's own native API, which has inherited the thread's current context since v1.1 ([ICP 0025](icps/0025-propagation-core.md) §3). | A valid `SpanContext` is the parent. A `Context` gives the span that it carries, and never falls back to the active `Scope`: without a span, or flagged `is_root_span`, it starts a root | `otelcpp_tracer_shim_test.cpp` |
 | Observable metric callback throws | **Contained at the shim boundary**, not propagated. otel-cpp does not require observer callbacks to be `noexcept`; microtel's collection path is. One throwing callback costs neither the process nor other callbacks' observations in the same collection cycle. | — | `otelcpp_meter_shim_test.cpp` (`ThrowingCallbackCostsNeitherTheProcessNorTheOtherCallbacks`) |
-| Observable callback self-removal | A callback may call `RemoveCallback` on itself during its own invocation (e.g. after a terminal observation) without deadlocking. Removal takes effect from the *next* collection cycle, matching otel-cpp's own SDK guarantee. | — | `otelcpp_meter_shim_test.cpp` (`CallbackMayRemoveItselfDuringCollectionWithoutDeadlock`) |
-| `TracerShim::CloseWithMicroseconds` | Shuts down the **entire microtel provider**: traces, metrics and logs. otel-cpp puts flush and close on the tracer, and its own SDK shuts down the span pipeline that all tracers share. | — | `tracer_shim.hpp` |
-| `StartSpanOptions::start_steady_time` | **Ignored.** The start is `start_system_time`, or now, on the system clock. The reference SDK measures a span's length on the steady clock. | `microtel::StartSpanOptions` has one start time | `tracer_shim.hpp` |
+| Removing an observable callback | `RemoveCallback`, and destroying the instrument, wait for a collection that is running. After that the callback is not called again, and its state can be freed. A callback may remove itself, or another one, while it runs. | Matches the reference SDK, `sdk/src/metrics/state/observable_registry.cc`; self-removal would block there | `otelcpp_meter_shim_test.cpp` (`DestroyingTheInstrumentWaitsForARunningCallback`, `CallbackMayRemoveItselfDuringCollectionWithoutDeadlock`) |
+| `Tracer::Close`, `Tracer::ForceFlush` | Close shuts down the **entire microtel provider**: traces, metrics and logs. ForceFlush flushes all three. otel-cpp puts both on the tracer, and its own SDK flushes the spans of all tracers in either case. A timeout is rounded up to whole milliseconds. | microtel has them on the provider | `otelcpp_tracer_shim_test.cpp` (`CloseDelegatesToProviderShutdown`, `TimeoutsRoundUpToAWholeMillisecond`) |
+| Steady start and end times | With `StartSpanOptions::start_steady_time`, the span lasts from there to `end_steady_time`, or to the call of `End`, counted from its system start time. | Matches the reference SDK, `sdk/src/trace/span.cc` | `otelcpp_tracer_shim_test.cpp` (`SteadyStartAndEndSetTheDuration`) |
 | `Context` argument of `Add` and `Record` | **Ignored.** It would link a measurement to a span as an exemplar, which microtel does not have. | No exemplars ([#544](https://github.com/microtel-org/microtel/issues/544)) | `metrics_instruments_shim.hpp` |
+| Histogram boundaries | Always the default ones. | `ViewTransform` has none ([#298](https://github.com/microtel-org/microtel/issues/298)) | `meter_shim.hpp`, `include/microtel/view.hpp` |
+| Log attribute limit | 128 for each record; the rest are dropped and counted. | No setting | `sdk_logger.hpp` |
 
 To run the shim's own tests, which end with one over a real connection:
 

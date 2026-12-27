@@ -233,11 +233,15 @@ target does not exist.
   every `trace::Span` pure virtual forwarded onto a recording fake (L2).
 - [`tests/unit/adapters/otelcpp_tracer_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_tracer_shim_test.cpp):
   `StartSpan` option mapping (kind, parent variant, time, links),
-  flush/close delegation, provider scope pass-through (L2).
+  steady start and end times, flush/close delegation and timeout rounding,
+  provider scope pass-through (L2).
 - [`tests/unit/adapters/otelcpp_meter_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_meter_shim_test.cpp):
   every sync instrument's forwarding, the uint64 omit rule (asserted against
   `GetShimDiagnostics()`, ICP 0016), observable callback-registry bridging,
   global registration (L3).
+- [`tests/unit/adapters/otelcpp_startup_library_test.cpp`](../../../tests/unit/adapters/otelcpp_startup_library_test.cpp):
+  a library that builds the `Provider` compiles and links with
+  `microtel_otelcpp_shim` alone.
 - [`tests/unit/adapters/otelcpp_shim_diagnostics_test.cpp`](../../../tests/unit/adapters/otelcpp_shim_diagnostics_test.cpp):
   the mechanics of `GetShimDiagnostics()` itself, including independent
   counters and no lost increments under concurrent recording (TSAN-clean,

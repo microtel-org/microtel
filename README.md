@@ -222,7 +222,8 @@ dependencies leave your link.
 > - **Not available:** synchronous gauges (`CreateInt64Gauge` /
 >   `CreateDoubleGauge`) and `Span::AddLink()` after start (both ABI v2),
 >   bound instruments (`Counter::Bind()`), your own SDK subclasses such as a
->   `SpanProcessor`, exporters other than OTLP, opentelemetry-cpp's YAML
+>   `SpanProcessor`, custom histogram buckets, exporters other than OTLP
+>   protobuf, HTTP proxies (ignored without a warning), opentelemetry-cpp's YAML
 >   configuration file, and per-signal `OTEL_EXPORTER_OTLP_<SIGNAL>_*`
 >   settings other than the endpoints (each is ignored with a warning; the
 >   per-signal endpoints work when they share one host and port).
@@ -230,7 +231,8 @@ dependencies leave your link.
 >   a decimal string and a `uint64` measurement above it is dropped; byte-array
 >   attributes become hex strings; `schema_url` on `GetTracer` and `GetLogger`,
 >   logger attributes and numeric log event ids are dropped.
-> - **Behaves differently:** closing a tracer shuts down the whole provider,
+> - **Behaves differently:** an endpoint without a port means 4318 or 4317, not
+>   80 or 443, so write the port; closing a tracer shuts down the whole provider,
 >   and a plaintext `http://…:4318` endpoint is served over HTTP/1.1, one
 >   request at a time.
 > - **Build:** every target that includes an `opentelemetry/` header must link
