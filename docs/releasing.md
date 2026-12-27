@@ -41,6 +41,13 @@ them before the tag exists is safe. The project site's install snippet pins it
 once more, `GIT_TAG` in `site/index.html`, and `version_test` holds that to it
 too (from v1.4.0; v1.3.0 shipped with the site still pinning v1.2.6).
 
+[`migration-from-otel-cpp.md`](migration-from-otel-cpp.md) pins the release in
+four snippets: FetchContent, CPM, `conan create` and `conanfile.txt`. No test reads
+them. Its introduction names the release that it describes, too. It was written for
+v1.5.0 before that release: at v1.5.0, remove its "not released yet" note, but only
+once the vcpkg port and the Conan recipe have been updated (§4), because its
+commands for those two fail or install the previous release until then.
+
 Two of those seven have a history worth knowing:
 
 - The gRPC user-agent read `microtel-cpp/0.1.0` for several milestones while
@@ -431,6 +438,7 @@ long-term-support window for a major line is in
 [ ] leaf/CMakeLists.txt  project(microtel_leaf VERSION …)
 [ ] README (Status, git clone, FetchContent GIT_TAG, CPM @version) and CONTRIBUTING.md
 [ ] tests/consumer_fetchcontent GIT_TAG and tests/consumer_cpm @version
+[ ] docs/migration-from-otel-cpp.md: version in the introduction and in four snippets (§1)
 [ ] site/: install and status, headline numbers, architecture and dependency copy, baked-in image numbers (§5, landing page)
 [ ] site/assets/og.png re-rendered from og.html if a figure on it changed; README hero alt text matches it
 [ ] ci/scripts/version-drift-check.sh passes locally
@@ -448,6 +456,7 @@ long-term-support window for a major line is in
 [ ] release notes written (gh release edit)
 [ ] packaging/vcpkg/ports/microtel and ports/microtel: version and SHA512 updated (own PR)
 [ ] packaging/conan/recipes/microtel: conandata.yml and config.yml entries added (same PR)
+[ ] v1.5.0 only: "not released yet" note removed from docs/migration-from-otel-cpp.md (same PR)
 [ ] packaging/yocto/meta-microtel: recipe renamed to microtel_X.Y.Z.bb, sha256sum updated (same PR)
 [ ] bench/baseline/results.json refreshed (own PR)
 [ ] docs/graph-report.md refreshed (own docs/ PR)

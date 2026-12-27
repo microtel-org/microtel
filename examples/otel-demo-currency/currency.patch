@@ -12,7 +12,7 @@ OpenTelemetry Authors, Apache-2.0. Each says what The microtel Authors changed.
 SPDX-License-Identifier: Apache-2.0
 
 diff --git a/src/currency/CMakeLists.txt b/src/currency/CMakeLists.txt
-index cdb5d7d..dc696ab 100644
+index cdb5d7d..07c7c62 100644
 --- a/src/currency/CMakeLists.txt
 +++ b/src/currency/CMakeLists.txt
 @@ -1,14 +1,26 @@
@@ -53,8 +53,8 @@ index cdb5d7d..dc696ab 100644
 -    opentelemetry-cpp::otlp_http_exporter
 -    opentelemetry-cpp::otlp_http_metric_exporter
 -    opentelemetry-cpp::otlp_http_log_record_exporter)
-+    microtel_sdk
-+    microtel_otelcpp_shim)
++    microtel_otelcpp_shim
++    microtel::microtel)
  
  install(TARGETS currency DESTINATION bin)
 diff --git a/src/currency/Dockerfile b/src/currency/Dockerfile

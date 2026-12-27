@@ -123,10 +123,9 @@ def check_ratio(capture, requests, spans):
     for path, headers in requests.items():
         span = spans.get(path)
         if span is None:
-            capture.check(headers.get("x-b3-sampled") in ("0", None),
+            capture.check(headers.get("x-b3-sampled") == "0",
                           f"{path}: headers {headers}, but no span")
-            if headers:
-                check_header_ids(capture, path, headers)
+            check_header_ids(capture, path, headers)
         else:
             capture.check(names_span(headers, span),
                           f"{path}: the headers {headers} do not name its span")
@@ -139,8 +138,6 @@ def check_ratio(capture, requests, spans):
 
 # Requests whose B3 headers name a parent that is sampled, or being debugged.
 REMOTE = "multi-sampled|multi-debug|multi-short-id|single-sampled"
-PARENT_FAULT = otlp.fault(643, "the parent-based sampler samples when the parent is not sampled")
-NO_IDS_FAULT = otlp.fault(644, "a span that is not sampled has no ids, so no B3 headers are sent")
 KNOWN = [
     *otlp.known_everywhere("1.19.0"),
     (r"traces/.*/scope version", r"1\.19\.0", r"1\.28\.0",
@@ -148,14 +145,6 @@ KNOWN = [
     (rf"traces/fixed/({REMOTE})/remote-parent flags", "0x0", "0x300", otlp.PARENT_FLAGS),
     (rf"traces/(fixed/(?!({REMOTE})/).+|exit/last-request|ratio)/remote-parent flags",
      "0x0", "0x100", otlp.PARENT_FLAGS),
-    # These requests get a span, and the server is told to sample.
-    *((f"traces/fixed/{path}", re.escape(otlp.ABSENT), f"trace {digit * 32}, parent {digit * 16}",
-       PARENT_FAULT)
-      for path, digit in (("multi-unsampled", "2"), ("multi-undecided", "3"),
-                          ("single-unsampled", "8"))),
-    (rf"headers/({'|'.join(NOT_SAMPLED)})/sampled", "0", "1", PARENT_FAULT),
-    (rf"headers/({'|'.join(NOT_SAMPLED)})/has a span", "False", "True", PARENT_FAULT),
-    (r"headers/ratio/not sampled", "x-b3-sampled x-b3-spanid x-b3-traceid", "", NO_IDS_FAULT),
 ]
 
 if __name__ == "__main__":

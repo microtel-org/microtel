@@ -221,7 +221,9 @@ dependencies leave your link.
 >
 > - **Not available:** synchronous gauges (`CreateInt64Gauge` /
 >   `CreateDoubleGauge`) and `Span::AddLink()` after start (both ABI v2),
->   bound instruments (`Counter::Bind()`), opentelemetry-cpp's YAML
+>   bound instruments (`Counter::Bind()`), your own SDK subclasses such as a
+>   `SpanProcessor`, custom histogram buckets, exporters other than OTLP
+>   protobuf, HTTP proxies (ignored without a warning), opentelemetry-cpp's YAML
 >   configuration file, and per-signal `OTEL_EXPORTER_OTLP_<SIGNAL>_*`
 >   settings other than the endpoints (each is ignored with a warning; the
 >   per-signal endpoints work when they share one host and port).
@@ -229,17 +231,19 @@ dependencies leave your link.
 >   a decimal string and a `uint64` measurement above it is dropped; byte-array
 >   attributes become hex strings; `schema_url` on `GetTracer` and `GetLogger`,
 >   logger attributes and numeric log event ids are dropped.
-> - **Behaves differently:** closing a tracer shuts down the whole provider,
+> - **Behaves differently:** an endpoint without a port means 4318 or 4317, not
+>   80 or 443, so write the port; closing a tracer shuts down the whole provider,
 >   and a plaintext `http://…:4318` endpoint is served over HTTP/1.1, one
 >   request at a time.
 > - **Build:** every target that includes an `opentelemetry/` header must link
 >   `microtel_otelcpp_shim` so it is compiled with the same opentelemetry-cpp
->   ABI settings; a mismatch shows up as link errors, not a clear message.
+>   ABI settings. A mismatch can link without an error and crash at run time.
 >
-> It is tested end to end against the wire, but not yet against real-world
-> applications; that and a frozen API surface are the gates for beta.
-> [migration-from-otel-cpp.md](docs/migration-from-otel-cpp.md) lists every
-> difference with the test behind it.
+> Four real applications run on it, compared with their originals
+> ([results](docs/otelcpp-shim-applications.md)); ten, and a frozen API surface,
+> are the gates for beta.
+> [migration-from-otel-cpp.md](docs/migration-from-otel-cpp.md) has the steps,
+> and lists every difference with the test behind it.
 
 <p align="center">
   <img alt="Using microtel through the opentelemetry-cpp shim: existing call sites keep calling the header-only opentelemetry-cpp API; startup.cpp builds a microtel Provider and calls RegisterGlobally, so, within the supported subset of the API, the API's global providers resolve to the microtel shim, which exports through microtel over OTLP. The opentelemetry-cpp SDK, its exporters, gRPC, protobuf, abseil and libcurl are no longer linked." src="docs/images/usage-otelcpp-shim.svg" width="860">

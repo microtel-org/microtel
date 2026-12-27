@@ -32,7 +32,7 @@ From Apache Traffic Server's NOTICE file, the parts that apply to these files:
 SPDX-License-Identifier: Apache-2.0
 
 diff --git a/cmake/ExperimentalPlugins.cmake b/cmake/ExperimentalPlugins.cmake
-index e11ad14ff..26dadad4f 100644
+index e11ad14ffc..26dadad4f1 100644
 --- a/cmake/ExperimentalPlugins.cmake
 +++ b/cmake/ExperimentalPlugins.cmake
 @@ -63,7 +63,8 @@ auto_option(MEMCACHE FEATURE_VAR BUILD_MEMCACHE DEFAULT ${_DEFAULT})
@@ -46,7 +46,7 @@ index e11ad14ff..26dadad4f 100644
  auto_option(REALIP FEATURE_VAR BUILD_REALIP DEFAULT ${_DEFAULT})
  auto_option(SSLHEADERS FEATURE_VAR BUILD_SSLHEADERS DEFAULT ${_DEFAULT})
 diff --git a/plugins/experimental/otel_tracer/CMakeLists.txt b/plugins/experimental/otel_tracer/CMakeLists.txt
-index 4d597219a..b2af73efe 100644
+index 4d597219a9..06ef87cf37 100644
 --- a/plugins/experimental/otel_tracer/CMakeLists.txt
 +++ b/plugins/experimental/otel_tracer/CMakeLists.txt
 @@ -15,17 +15,28 @@
@@ -88,10 +88,10 @@ index 4d597219a..b2af73efe 100644
 -    otel_tracer PRIVATE -Wl,--start-group ${opentelemetry_LIBRARIES} protobuf::libprotobuf CURL::libcurl -Wl,--end-group
 -  )
 -endif()
-+target_link_libraries(otel_tracer PRIVATE microtel_sdk microtel_otelcpp_shim)
++target_link_libraries(otel_tracer PRIVATE microtel_otelcpp_shim microtel::microtel)
  verify_global_plugin(otel_tracer)
 diff --git a/plugins/experimental/otel_tracer/tracer_common.h b/plugins/experimental/otel_tracer/tracer_common.h
-index cc88fb124..ff99ed42b 100644
+index cc88fb124e..ff99ed42b9 100644
 --- a/plugins/experimental/otel_tracer/tracer_common.h
 +++ b/plugins/experimental/otel_tracer/tracer_common.h
 @@ -15,46 +15,28 @@

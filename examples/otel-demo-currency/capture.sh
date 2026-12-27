@@ -8,7 +8,7 @@
 #   capture.sh <image> <demo-checkout> <output-dir>
 #
 # LINGER=<seconds>  wait before SIGTERM, 7 by default. 0 stops the service before
-#                   its first periodic export, which README.md describes.
+#                   its first periodic export, so everything goes out in Shutdown.
 # TEMPORALITY=delta sets the metric temporality preference, cumulative by default.
 set -euo pipefail
 

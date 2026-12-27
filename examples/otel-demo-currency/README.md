@@ -20,7 +20,7 @@ starts a span, adds to the counter or writes a log is touched.
 
 | File | Change |
 |---|---|
-| `CMakeLists.txt` | `find_package(opentelemetry-cpp)` and its six targets become `FetchContent` of microtel, `microtel_sdk` and `microtel_otelcpp_shim` |
+| `CMakeLists.txt` | `find_package(opentelemetry-cpp)` and its six targets become `FetchContent` of microtel, `microtel_otelcpp_shim` and `microtel::microtel` |
 | `Dockerfile` | Drops the opentelemetry-cpp build, libcurl and nlohmann-json; adds the nghttp2, OpenSSL and zlib development packages |
 | `src/microtel_common.h` | New. One `initTelemetry()` replaces `initTracer()`, `initMeter()` and `initLogger()`; the W3C propagator is still opentelemetry-cpp's own |
 | `src/tracer_common.h`, `meter_common.h`, `logger_common.h` | The three `init` functions and the SDK and exporter includes go |
@@ -108,16 +108,13 @@ are equal, 21 differ in the ways listed here, and none differs in another way.
 | OTLP span flags that say whether the parent is remote | Set by microtel, not by opentelemetry-cpp |
 | Version of the logger's scope | `1.28.0` against `1.30.0`, the version macro above |
 | Metrics with `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta` (`TEMPORALITY=delta ./capture.sh`) | Delta with microtel; the original ignores the variable. The demo sets `cumulative` |
-| Service stopped before its first export (`LINGER=0 ./capture.sh`) | **Metrics and logs are lost with microtel**, traces arrive ([#629](https://github.com/microtel-org/microtel/issues/629), below) |
+| Service stopped before its first export (`LINGER=0 ./capture.sh`) | Same: 7 spans, 9 logs and 6 conversions arrive while the service shuts down. microtel v1.4.0 loses the metrics and logs (below) |
 
-**Lost metrics and logs in a short-lived process.** If `Shutdown` is the first
-thing that makes microtel connect, the traces connect first, the metrics and
-logs are refused with `already connecting`, and `Shutdown` has already turned
-retries off. `Shutdown` returns `Failed`. This is in microtel's exporter, not in
-the shim; it happens over OTLP/HTTP and OTLP/gRPC, and in v1.4.0. Once an export
-has connected, after 5 seconds by default for traces and logs, `Shutdown` finds
-the connection up and delivers everything. `capture.sh` waits 7 seconds so that
-the table's other rows can be compared.
+**A short-lived process needs a version newer than v1.4.0.** There, when
+`Shutdown` is what makes the first connection, only the traces arrive and
+`Shutdown` returns `Failed`
+([#629](https://github.com/microtel-org/microtel/issues/629), found with this
+example and fixed since).
 
 **Fixed in the shim while writing this example.** Logs written inside a
 `trace::Scope` had no trace or span id, logs had no severity text, and

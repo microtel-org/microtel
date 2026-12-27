@@ -258,9 +258,9 @@ target does not exist.
   every `trace::Span` pure virtual forwarded onto a recording fake (L2).
 - [`tests/unit/adapters/otelcpp_tracer_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_tracer_shim_test.cpp):
   `StartSpan` option mapping (kind, parent variant, time, links),
-  flush/close delegation, provider scope pass-through (L2); over the real
-  `SdkTracer`, what an unsampled span injects and hands to children and logs
-  (ICP 0058).
+  steady start and end times, flush/close delegation and timeout rounding,
+  provider scope pass-through (L2); over the real `SdkTracer`, what an unsampled
+  span injects and hands to children and logs (ICP 0058).
 - [`tests/unit/adapters/otelcpp_meter_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_meter_shim_test.cpp):
   every sync instrument's forwarding, the uint64 omit rule (asserted against
   `GetShimDiagnostics()`, ICP 0016), observable callback-registry bridging,
