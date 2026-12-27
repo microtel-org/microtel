@@ -53,7 +53,7 @@ Only the default is fixed. OpenTelemetry also lets a caller replace the sampler 
 
 The shared span is constant-initialised and never destroyed, so it is safe to use before `main` and during exit. The scan is not a snapshot: near the limit it can miss a slot that is freed behind it, and so report the pool full with a few slots free. Nothing counts these spans or logs them. A counter needs a new public `DropReason`.
 
-**Cost.** On a Ryzen 5 5600G, starting and ending an unsampled span takes 23.2 ns instead of 20.2 on one thread, 24.1 instead of 21.2 on four, and 51.7 instead of 43.0 on twelve. These are local figures from a host with other work on it, not the official benchmark.
+**Cost.** On a Ryzen 5 5600G, starting and ending an unsampled span takes 22.3 ns instead of 20.1 on one thread, 23.6 instead of 21.1 on four, and 49.6 instead of 43.8 on twelve. These are local figures, not the official benchmark.
 
 **`memory-model.md` §8.1 (LOCKED).** The guarantee stands word for word: no method in the sequence calls `operator new` or `malloc`. What changes is the implementation text: "points at a static no-op singleton" and "destruction does nothing" become the pool above, with the singleton as the fallback when it is full.
 

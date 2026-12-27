@@ -27,6 +27,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -322,6 +323,19 @@ TEST(NoopSpanTest, UnsampledSpans_AThreadReturnsToItsOwnSlotsAfterABurst)
     EXPECT_EQ(after.get(), usual);
 }
 
+/// Start and release @p count spans.
+/// @return how many got a slot.
+int Churn(mt::Tracer& tracer, int count)
+{
+    int pooled = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto span = tracer.StartSpan("op");
+        pooled += span->GetContext().IsValid() ? 1 : 0;
+    }
+    return pooled;
+}
+
 // Threads fight over two free slots with nothing but the pool to order one
 // thread's release before the next one's claim. TSAN reports a race here if
 // either side of that pair is weaker than acquire/release.
@@ -339,15 +353,7 @@ TEST(NoopSpanTest, UnsampledSpans_ChurnOnSharedSlots)
     threads.reserve(kThreads);
     for (int& count : pooled)
     {
-        threads.emplace_back(
-            [&f, &count]
-            {
-                for (int i = 0; i < kSpans; ++i)
-                {
-                    const auto span = f.tracer.StartSpan("op");
-                    count += span->GetContext().IsValid() ? 1 : 0;
-                }
-            });
+        threads.emplace_back([&f, &count] { count = Churn(f.tracer, kSpans); });
     }
     for (std::thread& thread : threads)
     {
@@ -371,7 +377,7 @@ struct UseSpanAtExit
         if (span != nullptr && !span->IsSampled() && !span->GetContext().IsValid())
         {
             span->End();
-            std::fputs("used at exit\n", stderr);
+            std::ignore = std::fputs("used at exit\n", stderr);
         }
     }
     UseSpanAtExit(const UseSpanAtExit&) = delete;
