@@ -1,225 +1,479 @@
 # Migrating from opentelemetry-cpp
 
-**Status:** M17 L6 deliverable. Validated against the working shim (M17 L1–L5,
-`tests/integration/otelcpp_shim/wire_conformance_test.cpp`) — every claim below
-is backed by a passing test, not aspiration.
-**Companion:** [ICP 0014](icps/0014-otelcpp-shim-and-rule-13.md) (shim design
-and distribution model), [ICP 0015](icps/0015-unrepresentable-attribute-policy.md)
-(attribute-value policy), [ICP 0016](icps/0016-adapter-drop-accounting.md)
-(shim-local diagnostics for adapter-level omissions), [ICP 0017](icps/0017-lazy-transport-connect.md)
-(lazy transport connect), [`configuration.md`](configuration.md)
-(env-var / `microtel.toml` reference), [`src/adapters/otelcpp/README.md`](../src/adapters/otelcpp/README.md)
-(implementation-level detail).
+You have C++ code that calls the `opentelemetry-cpp` API, and you want microtel
+underneath it instead of opentelemetry-cpp's SDK and exporters, without gRPC,
+protobuf, abseil and libcurl in your build. microtel's **shim** does that: it
+implements the opentelemetry-cpp API on top of microtel.
 
-## Who this is for
-
-You have a codebase already instrumented against `opentelemetry-cpp` — call
-sites doing `tracer->StartSpan(...)`, `meter->CreateUInt64Counter(...)`,
-`logger->EmitLogRecord(...)` — and you want microtel's runtime and OTLP
-exporter underneath it, without the gRPC / protobuf / abseil dependency tree
-opentelemetry-cpp's SDK and exporters bring in. This is Tier 3 in
-[`compatibility-matrix.md`](compatibility-matrix.md) §7 ("API-adapter compatibility"), **experimental**: the
-supported subset is exactly what this document and `src/adapters/otelcpp/`
-implement, no more.
-
-**What does not change:** every call site that creates spans, records
-metrics, or emits logs through the `opentelemetry-cpp` API. That is the whole
-point — read on for the one thing that does change (how the provider is
-constructed at startup).
-
-## Quick start
+**What you change:** the code that builds the SDK at startup, and your build
+files. **What you keep:** every call that starts a span, records a measurement or
+writes a log.
 
 <p align="center">
   <img alt="Using microtel through the opentelemetry-cpp shim: existing call sites keep calling the header-only opentelemetry-cpp API; startup.cpp builds a microtel Provider and calls RegisterGlobally, so the API's global providers resolve to the microtel shim, which exports through microtel over OTLP. The opentelemetry-cpp SDK, its exporters, gRPC, protobuf, abseil and libcurl are no longer linked." src="images/usage-otelcpp-shim.svg" width="860">
 </p>
 
+> [!WARNING]
+> **The shim is experimental** ([Tier 3](compatibility-matrix.md)). It covers a
+> documented part of the API, and some things behave differently. Read [Before you
+> start](#before-you-start), and [compare the two builds at your
+> collector](#4-check-it-at-the-collector) before production.
+
+This guide describes **v1.5.0**. The shim in v1.4.0 and earlier has faults that
+v1.5.0 fixes: logs written inside a span carried no trace id, `Logger::Enabled`
+was always false, and a short-lived process lost its metrics and logs.
+
+- [Before you start](#before-you-start)
+- [1. Change the startup code](#1-change-the-startup-code)
+- [2. Change the build](#2-change-the-build)
+- [3. Check your configuration](#3-check-your-configuration)
+- [4. Check it at the collector](#4-check-it-at-the-collector)
+- [What the shim covers](#what-the-shim-covers)
+- [What is converted, dropped or different](#what-is-converted-dropped-or-different)
+- [Known gaps](#known-gaps)
+- [Worked examples](#worked-examples)
+- [If the build fails, or the program crashes](#if-the-build-fails-or-the-program-crashes)
+- [Reference: every difference, with its test](#reference-every-difference-with-its-test)
+
+## Before you start
+
+You need Linux, C++20, and GCC 13 or Clang 18 with libstdc++ 13 or newer. An older
+compiler fails on `<format>`
+([#647](https://github.com/microtel-org/microtel/issues/647)).
+
+The shim is **not for you yet** if you depend on any of these:
+
+| You use | Why it stops you |
+|---|---|
+| opentelemetry-cpp's ABI v2, synchronous gauges (`CreateInt64Gauge`, `CreateDoubleGauge`) or `Span::AddLink()` | The shim implements ABI v1 only. For a gauge, an observable gauge works |
+| Bound instruments (`Counter::Bind()`) | Not implemented |
+| Your own `SpanProcessor`, `SpanExporter`, `LogRecordProcessor`, `MetricReader` or other SDK subclass | They belong to the SDK that you are removing |
+| The Prometheus, ostream, file, Zipkin or Elasticsearch exporter | microtel exports OTLP only. A collector can convert it |
+| opentelemetry-cpp's YAML configuration file | Not read. Use `SdkBuilder`, environment variables or [`microtel.toml`](configuration.md) |
+| Different collectors for different signals from one provider | One provider sends everything over one connection |
+
+## 1. Change the startup code
+
+Find the code that builds your `TracerProvider`, `MeterProvider` and
+`LoggerProvider`. Replace all of it with one microtel `Provider`, and register that:
+
 ```cpp
-// startup.cpp — the only file that changes.
+// startup.cpp: the one source file that changes.
 #include "adapters/otelcpp/global_registration.hpp"
+#include "microtel/provider.hpp"
 #include "microtel/sdk_builder.hpp"
 
-auto provider = microtel::SdkBuilder()
-                    .WithEndpoint("https://otel-collector.internal:4318")
-                    .WithServiceName("my-service")
-                    .Build();
-if (!provider)
+#include <chrono>
+#include <iostream>
+#include <memory>
+
+void RunApplication();  // your code, unchanged
+
+int main()
 {
-    // handle provider.error() — see error-model.md §8
+    auto provider = microtel::SdkBuilder()
+                        .WithEndpoint("http://localhost:4318")  // no /v1/traces
+                        .WithServiceName("my-service")
+                        .Build();
+    if (!provider)
+    {
+        std::cerr << "telemetry is off: " << provider.error().message << '\n';
+    }
+    else
+    {
+        microtel::adapters::otelcpp::RegisterGlobally(*provider);
+    }
+
+    RunApplication();
+
+    if (provider)
+    {
+        // Sends what is still queued, for all three signals.
+        (void)(*provider)->Shutdown(std::chrono::seconds(5));
+    }
 }
-
-microtel::adapters::otelcpp::RegisterGlobally(*provider);
-
-// From here on, every existing opentelemetry-cpp call site — anywhere in the
-// program, in any translation unit — routes to microtel with zero edits.
 ```
 
-Everything after `RegisterGlobally` is unmodified `opentelemetry-cpp`
-application code. `otel_trace::Provider::GetTracerProvider()`,
-`otel_metrics::Provider::GetMeterProvider()`,
-`otel_logs::Provider::GetLoggerProvider()` all now resolve to microtel.
+After `RegisterGlobally`, the API's global tracer, meter and logger providers are
+microtel's, in every translation unit. If `Build()` fails, the API keeps its own
+no-op providers and the application runs without telemetry.
 
-If you only use one signal, `MakeTracerProvider` / `MakeMeterProvider` /
-`MakeLoggerProvider` (declared alongside each signal's shim header) let you
-register just that one via the signal's own `Provider::SetXProvider` call.
+Leave out `WithEndpoint` and `WithServiceName` to use `OTEL_EXPORTER_OTLP_ENDPOINT`
+and `OTEL_SERVICE_NAME`; a value set in code wins over the environment. **One
+endpoint is required**: opentelemetry-cpp falls back to `http://localhost:4318`,
+and microtel's `Build()` fails instead.
 
-The connection to your collector is established lazily on the first export —
-there is no separate connect step to call, matching `opentelemetry-cpp`'s own
-OTLP exporters (ICP 0017). Call `(*provider)->Connect()` yourself only if you
-want fail-fast-at-startup semantics instead of discovering a bad endpoint on
-first export.
+### What your old setup becomes
 
-**A worked example:** [`examples/otel-demo-currency`](../examples/otel-demo-currency/)
-moves the OpenTelemetry Demo's C++ service to the shim, with the full patch and a
-field-by-field comparison of what the two builds export.
-[`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results for
-other open-source applications and what each needed. **If you use a
-parent-based sampler or record fewer than all traces, read its [two sampling
-faults](otelcpp-shim-applications.md#two-sampling-faults) first.**
+| opentelemetry-cpp SDK | microtel |
+|---|---|
+| `OtlpHttpExporterOptions::url`, `OtlpHttpMetricExporterOptions::url` | `WithEndpoint`, with the base URL only: remove `/v1/traces` or `/v1/metrics`. Code cannot give one signal's full URL; the environment can ([#649](https://github.com/microtel-org/microtel/issues/649)) |
+| `OtlpGrpcExporterOptions` | `WithEndpoint("http://collector:4317")` and `WithProtocol(microtel::Protocol::Grpc)` |
+| Exporter headers, TLS files, timeout | `WithHeaders`, `WithTls`, `WithTimeouts` |
+| `Resource::Create` | `WithServiceName`, `WithServiceVersion`, `WithResource` |
+| `BatchSpanProcessorOptions`, `BatchLogRecordProcessorOptions` | `WithBatch`, for both |
+| `PeriodicExportingMetricReaderOptions::export_interval_millis` | `WithMetricInterval` |
+| `ParentBasedSampler`, `TraceIdRatioBasedSampler` and so on | `WithSampler(microtel::MakeParentBasedSampler(microtel::MakeTraceIdRatioSampler(0.1)))` |
+| `MeterProvider::AddView` | `WithView` |
+| `SetGlobalPropagator(...)` | **Keep it.** Propagators, baggage, context and the semantic-convention constants are part of the API |
+| `ForceFlush` or `Shutdown` on each SDK provider, or a cast of the global provider to the SDK's class | One `ForceFlush` or `Shutdown` on the microtel `Provider` |
+| `OPENTELEMETRY_SDK_VERSION` | `OPENTELEMETRY_VERSION` |
+| Two SDKs with different resources, such as one for traces and one for metrics | Two microtel providers, each with its own `WithProfileName`. Register each signal yourself with `MakeTracerProvider`, `MakeMeterProvider` or `MakeLoggerProvider` |
 
-**If your code gives an exporter one signal's full URL**, as
-`OtlpHttpExporterOptions::url` takes it, remove the `/v1/traces` part:
-`WithEndpoint` takes the base URL and adds the path
-([#649](https://github.com/microtel-org/microtel/issues/649)).
+Also remove `#include` lines for `opentelemetry/sdk/...` and
+`opentelemetry/exporters/...` everywhere. Those headers are no longer there.
 
-## Dependency-graph diff
+## 2. Change the build
 
-This is the reason to migrate. Numbers are from ICP 0014, measured against
-opentelemetry-cpp v1.19.0 and re-verified at v1.28.0.
+Remove `find_package(opentelemetry-cpp)` and every `opentelemetry-cpp::...`
+library. Then add microtel in one of the four ways below. Each ends with the same
+two targets, and the same rule:
 
-| | opentelemetry-cpp (SDK + OTLP exporter) | microtel + shim |
-|---|---|---|
-| gRPC library | required for OTLP/gRPC | never linked (rule 13, `symbol-scan.sh`) |
-| protobuf C++ runtime | required (SDK serialization) | never linked — wire encoding is upb |
-| abseil | vendored inside the API headers under the *default* config (`WITH_STL=OFF`); 30 headers enter the include graph | **0** under `OPENTELEMETRY_STL_VERSION=2020`, which the shim pins |
-| libcurl | required by the default HTTP exporter | never linked — transport is nghttp2 directly |
-| Wire transport | gRPC-over-HTTP/2 or libcurl | nghttp2 directly, both protocols |
+> **Every target with a source file that includes an `opentelemetry/` header must
+> link `microtel_otelcpp_shim`**, not only the one with the startup code. The target
+> carries the API's headers and two definitions, `OPENTELEMETRY_STL_VERSION=2020`
+> and `OPENTELEMETRY_ABI_VERSION_NO=1`, that change the API's types. **A target built with
+> other values can link without an error and then crash**, for example one that
+> still finds the headers of an installed opentelemetry-cpp.
 
-The abseil elimination is the one requiring your action: it only happens if
-your **own** application code also builds against `OPENTELEMETRY_STL_VERSION=2020`
-(see below) — otherwise your call sites still pull the vendored-abseil headers
-even though the shim itself doesn't need them.
+> [!NOTE]
+> v1.5.0 is not released yet. Until it is, use FetchContent with `GIT_TAG master`;
+> the vcpkg port and the Conan recipe build v1.4.0.
 
-## Build-system changes
+The examples have an application `my_app` and a library `my_library` that also
+includes `opentelemetry/` headers.
 
-### 1. Remove opentelemetry-cpp's SDK and exporter targets
+### FetchContent
 
-Your `CMakeLists.txt` currently links something like
-`opentelemetry_trace`, `opentelemetry_metrics`, `opentelemetry_logs`,
-`opentelemetry_exporter_otlp_http`, `opentelemetry_otlp_recordable`. Delete
-all of it — the shim replaces the SDK+exporter stack entirely. Keep only the
-**API** dependency (see below); nothing else about your build references
-opentelemetry-cpp by name anymore.
-
-### 2. Add microtel with the shim enabled
+You need the development packages of OpenSSL, nghttp2 and zlib, and `pkg-config`.
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(microtel
-    GIT_REPOSITORY <your-microtel-remote>
-    GIT_TAG        <pinned-tag>)
+FetchContent_Declare(
+    microtel
+    GIT_REPOSITORY https://github.com/microtel-org/microtel.git
+    GIT_TAG        v1.5.0
+    GIT_SHALLOW    TRUE)
 set(MICROTEL_BUILD_OTELCPP_SHIM ON CACHE BOOL "" FORCE)
+set(MICROTEL_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(microtel)
 
-target_link_libraries(your_app PRIVATE microtel_sdk microtel_otelcpp_shim)
+target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
 ```
 
-`MICROTEL_BUILD_OTELCPP_SHIM=ON` makes microtel's own build fetch
-opentelemetry-cpp's API headers (pinned at v1.28.0, `SOURCE_SUBDIR api/include`
-so only the header-only API is populated — its SDK/exporter CMake project
-never runs). This is a **build-time** dependency of the shim only; it adds
-nothing to microtel's own runtime closure (rule 12).
+`MICROTEL_BUILD_OTELCPP_SHIM` makes microtel fetch opentelemetry-cpp's header-only
+API, v1.28.0, and nothing else of it. `MICROTEL_WARNINGS_AS_ERRORS` is on by default
+even in your build, and GCC 15 stops on a false warning
+([#630](https://github.com/microtel-org/microtel/issues/630)). If microtel goes into
+a shared library, also set `CMAKE_POSITION_INDEPENDENT_CODE` to `ON` first.
 
-### 3. Point your own translation units at the same otel-cpp configuration
+### CPM
 
-**This is the step migrations most often get wrong, and getting it wrong is
-silent.** `microtel_otelcpp_shim` sets `OPENTELEMETRY_STL_VERSION=2020` and
-`OPENTELEMETRY_ABI_VERSION_NO=1` for its own compilation, but your
-application's `.cpp` files that `#include <opentelemetry/...>` headers need
-the identical two defines — otel-cpp's ABI is a function of them (ICP 0014
-§"constraint"), and a mismatch produces link-incompatible symbols, not a
-compile error. Link `microtel_otelcpp_shim` on **every** target that includes
-an `opentelemetry/` header, not only the target that calls `RegisterGlobally`:
+The same packages are needed.
 
 ```cmake
-target_link_libraries(your_instrumented_library PRIVATE microtel_otelcpp_shim)
+CPMAddPackage(
+    URI "gh:microtel-org/microtel@1.5.0"
+    OPTIONS "MICROTEL_BUILD_OTELCPP_SHIM ON" "MICROTEL_WARNINGS_AS_ERRORS OFF")
+
+target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
 ```
 
-If you get this wrong on ABI version specifically, you get a clear, actionable
-`#error` instead of a mysterious link failure — `src/adapters/otelcpp/abi_guard.hpp`,
-included from every shim header, fails the build by name
-(`OPENTELEMETRY_ABI_VERSION_NO != 1`, or
-`OPENTELEMETRY_HAVE_METRICS_BOUND_INSTRUMENTS_PREVIEW` defined) rather than
-producing "cannot instantiate abstract class" forty lines into a template
-instantiation. There is currently no equivalent guard for
-`OPENTELEMETRY_STL_VERSION` mismatches specifically — those manifest as the
-ABI-mismatch link failures ICP 0014 describes.
+### vcpkg and Conan: define the shim target once
 
-### 4. `src/` is on the public include path
+A package has microtel's libraries and the shim's headers, but **no shim target**:
+the shim has to be compiled in your build, against your settings
+([ICP 0014](icps/0014-otelcpp-shim-and-rule-13.md)). Save this as
+`cmake/MicrotelOtelcppShim.cmake`. It defines the target that the other two ways give
+you:
 
-`microtel_otelcpp_shim` exposes both microtel's public `include/microtel/`
-headers and `src/` itself — the shim's own implementation headers
-(`tracer_shim.hpp`, `meter_shim.hpp`, `logger_shim.hpp`,
-`global_registration.hpp`, …) live under `src/adapters/otelcpp/` and include
-each other by that path, so `src/` has to be reachable for a consumer linking
-only `microtel_otelcpp_shim` to resolve them. No extra
-`target_include_directories` call needed on your side — linking the target is
-enough. (Note for anyone reading an old checkout: earlier versions of this
-target exposed only `include/`, requiring a manual `-Isrc` workaround; that
-gap is closed. `tests/unit/adapters/otelcpp_shim_public_include_test.cpp` is
-the regression test.)
+```cmake
+# cmake/MicrotelOtelcppShim.cmake
+find_package(microtel CONFIG REQUIRED)
 
-## API import changes
+# opentelemetry-cpp's header-only API. SOURCE_SUBDIR names a directory without a
+# CMakeLists.txt, so none of its SDK or exporters is configured or built.
+include(FetchContent)
+FetchContent_Declare(
+    opentelemetry_cpp_api
+    GIT_REPOSITORY https://github.com/open-telemetry/opentelemetry-cpp.git
+    GIT_TAG        v1.28.0
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  api/include)
+FetchContent_MakeAvailable(opentelemetry_cpp_api)
 
-None, at call sites. Replace only:
+find_path(MICROTEL_SHIM_INCLUDE_DIR adapters/otelcpp/global_registration.hpp
+    PATH_SUFFIXES microtel-shim REQUIRED)
 
-| Was | Becomes |
+add_library(microtel_otelcpp_shim INTERFACE)
+target_include_directories(microtel_otelcpp_shim SYSTEM INTERFACE
+    ${opentelemetry_cpp_api_SOURCE_DIR}/api/include
+    ${MICROTEL_SHIM_INCLUDE_DIR})
+target_compile_definitions(microtel_otelcpp_shim INTERFACE
+    OPENTELEMETRY_STL_VERSION=2020
+    OPENTELEMETRY_ABI_VERSION_NO=1)
+target_compile_features(microtel_otelcpp_shim INTERFACE cxx_std_20)
+target_link_libraries(microtel_otelcpp_shim INTERFACE microtel::microtel)
+```
+
+And in your `CMakeLists.txt`:
+
+```cmake
+include(cmake/MicrotelOtelcppShim.cmake)
+
+target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
+```
+
+Do not take the API from vcpkg's or Conan's `opentelemetry-cpp` package: it brings
+the SDK and its dependencies back, and may be built with other settings.
+
+### vcpkg
+
+microtel is not in vcpkg's registry yet, so point vcpkg at the port in a checkout of
+`master`:
+
+```bash
+git clone https://github.com/microtel-org/microtel.git
+vcpkg install microtel --overlay-ports=microtel/packaging/vcpkg/ports
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake --build build
+```
+
+For a `vcpkg.json` manifest, see the [port's README](../packaging/vcpkg/ports/microtel/README.md).
+
+### Conan
+
+microtel is not in Conan Center yet either. Build the recipe from a checkout of
+`master` into your local cache:
+
+```bash
+git clone https://github.com/microtel-org/microtel.git
+conan create microtel/packaging/conan/recipes/microtel/all --version=1.5.0 \
+      -s compiler.cppstd=20 --build=missing
+```
+
+Add it to your `conanfile.txt`:
+
+```ini
+[requires]
+microtel/1.5.0
+
+[generators]
+CMakeDeps
+CMakeToolchain
+```
+
+```bash
+conan install . --output-folder=build -s compiler.cppstd=20 --build=missing
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+### What leaves your build
+
+| | opentelemetry-cpp SDK and OTLP exporter | microtel and the shim |
+|---|---|---|
+| gRPC library | Needed for OTLP/gRPC | Never |
+| protobuf C++ runtime | Needed | Never: microtel encodes with a vendored, renamed upb |
+| libcurl | Needed for OTLP/HTTP | Never: nghttp2 for both protocols |
+| abseil | In the API's own headers by default (`WITH_STL=OFF`): 30 headers | None, with the shim target's `OPENTELEMETRY_STL_VERSION=2020` |
+
+gRPC or protobuf that your application uses for its own purposes stays, of course.
+
+## 3. Check your configuration
+
+microtel reads the environment variables that most deployments set. The full list,
+with the matching `SdkBuilder` calls and `microtel.toml` keys, is in
+[`configuration.md`](configuration.md).
+
+| Variable | With microtel |
 |---|---|
-| `#include <opentelemetry/sdk/trace/...>`, `.../exporters/otlp/...` (SDK/exporter construction headers) | `#include "adapters/otelcpp/global_registration.hpp"`, `#include "microtel/sdk_builder.hpp"` |
-| Your own `TracerProvider`/`MeterProvider`/`LoggerProvider` construction code (whatever built your `BatchSpanProcessor`, `OtlpHttpExporter`, etc.) | `microtel::SdkBuilder{...}.Build()` + `RegisterGlobally(provider)` |
-| `#include <opentelemetry/trace/tracer.h>`, `.../metrics/meter.h`, `.../logs/logger.h`, and all `opentelemetry::trace` / `::metrics` / `::logs` call sites | **unchanged** |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Same |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Same, but there is no default |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_ENDPOINT`, `_LOGS_ENDPOINT` | Same, if all endpoints share one scheme, host and port. Otherwise `Build()` fails |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, `_HEADERS`, `_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE` | Read, for all signals at once |
+| The same settings for one signal, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | **Ignored**, with one warning each |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Same |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | Read. opentelemetry-cpp 1.28 and 1.30 ignore it, so a value that you already set starts to work |
+| `OTEL_BSP_*`, `OTEL_BLRP_*` | **Not read.** Use `WithBatch` |
+| `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `_CLIENT_KEY` | **Not read.** Use `WithTls` |
+| `OTEL_SDK_DISABLED`, `OTEL_CONFIG_FILE`, `OTEL_METRIC_EXPORT_TIMEOUT`, `OTEL_CPP_*` | **Not read** |
+| `OTEL_TRACES_SAMPLER` | Not read. opentelemetry-cpp does not read it either |
 
-## Configuration: env vars and `microtel.toml`
+`http://collector:4318` works as before. microtel tries HTTP/2 first and falls back
+to HTTP/1.1, which it uses for **one request at a time**. For high volume use
+`http://collector:4317` with `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`, or `https://`.
 
-microtel resolves `OTEL_*` env vars directly — see
-[`configuration.md`](configuration.md) §3 for the complete, authoritative
-per-setting table (endpoint, protocol, compression, headers, batch options,
-span limits, sampler, and more, each with its `OTEL_*` name, its
-`microtel.toml` key, and its `SdkBuilder` method). It is not reproduced here
-to avoid the table drifting out of sync with itself in two places; if your
-deployment already sets `OTEL_EXPORTER_OTLP_ENDPOINT`,
-`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES`, etc., microtel reads
-them with no changes on your part, precedence: code > env > `microtel.toml` >
-defaults (`configuration.md` §1).
+## 4. Check it at the collector
 
-Three things worth knowing:
+Run the old and the new build with the same input, and compare what a collector
+receives. Save this as `collector.yaml`:
 
-- **`OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` carries over** since
-  v1.2.6. microtel tries HTTP/2 first and falls back to HTTP/1.1, which the
-  receiver on `:4318` that opentelemetry-cpp was talking to serves. On
-  HTTP/1.1 microtel sends one request at a time, so for throughput switch that
-  deployment to `http://collector:4317` with `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`,
-  or to `https://collector:4318`. See
-  [`compatibility-matrix.md`](compatibility-matrix.md) §4.
-- **Per-signal endpoints work if they share one origin.**
-  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_ENDPOINT` and
-  `_LOGS_ENDPOINT` are read, and each URL is used as-is for its signal. A
-  deployment that sets only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, as Helm
-  charts and the OTel Operator often do, carries over. microtel exports every
-  signal over one connection, so if two endpoints name different scheme, host
-  or port, `Build()` fails with `InvalidValue` where opentelemetry-cpp would
-  open two connections. Every other per-signal variable (`_HEADERS`,
-  `_PROTOCOL`, `_TIMEOUT` and so on) is ignored with one `Warn` each; set
-  the shared `OTEL_EXPORTER_OTLP_*` form instead (`configuration.md` §2.2,
-  §3.3).
-- There is no `microtel.toml` equivalent of opentelemetry-cpp's own YAML
-  declarative-configuration file format. Translate your settings to the
-  `SdkBuilder` calls or the env vars in the referenced table.
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  file/traces:
+    path: /out/traces.jsonl
+  file/metrics:
+    path: /out/metrics.jsonl
+  file/logs:
+    path: /out/logs.jsonl
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file/traces]
+    metrics:
+      receivers: [otlp]
+      exporters: [file/metrics]
+    logs:
+      receivers: [otlp]
+      exporters: [file/logs]
+```
 
-## Behavioral differences — read this before production
+Start it, run the old build against `http://localhost:4318`, and stop it with Ctrl-C.
+Then do the same for the new build with `after` in place of `before`. (With Docker,
+use `docker` for `podman`.)
 
-Every row is backed by a test. Where a row references ICP 0015, the shim's
-governing principle is: **preserve or omit, never invent** — a converted
-value is always either exact or absent, never a plausible-looking fabrication.
+```bash
+mkdir -p before after
+podman run --rm --user 0:0 -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 \
+    -v "$PWD/collector.yaml:/etc/collector.yaml:ro,Z" -v "$PWD/before:/out:Z" \
+    docker.io/otel/opentelemetry-collector-contrib:0.160.0 --config=/etc/collector.yaml
+```
+
+Each file has one JSON object per request.
+
+| Compare | Expect |
+|---|---|
+| Number of spans, log records, and the total of each counter | Equal. **Check this first**: a missing signal looks like a clean comparison |
+| Span names, kinds, attributes, events, links and status | Equal, apart from the [conversions](#what-is-converted-dropped-or-different) |
+| Trace and parent ids for a request with a `traceparent` header | Equal trace id; the parent is the caller's span |
+| Which requests are recorded, and the headers of calls that your application makes | The same decision for a sampled and an unsampled caller |
+| Log records written inside a span | They carry that span's ids |
+| Metric names, units, temporality, and the attributes of each series | Equal |
+| Resource attributes | Equal, without `telemetry.sdk.*` ([#631](https://github.com/microtel-org/microtel/issues/631)) |
+| Instrumentation scope name and version | Equal, unless you passed `OPENTELEMETRY_SDK_VERSION` |
+| A run that ends quickly | Everything arrived. Call `Shutdown` before `main` returns |
+
+These differences are harmless: microtel's spans say in their OTLP flags whether the
+parent is remote, and it does not set the W3C flag for a random trace id
+([#632](https://github.com/microtel-org/microtel/issues/632)).
+
+The scripts in [`examples/otel-demo-currency`](../examples/otel-demo-currency/) and
+[`examples/otelcpp-apps`](../examples/otelcpp-apps/) do this comparison field by
+field, and fail on an empty or incomplete capture. Copy one as a start.
+
+**If something is missing**, ask the process:
+
+- `Provider::GetExporterHealth()` has batches sent and failed, drop counters and the
+  last error message. microtel prints nothing when a collector cannot be reached.
+- `microtel::adapters::otelcpp::GetShimDiagnostics()` counts what the shim itself
+  left out.
+- [`troubleshooting.md`](troubleshooting.md) explains the messages.
+
+## What the shim covers
+
+The opentelemetry-cpp API v1.28, ABI v1.
+
+| Part of the API | Covered |
+|---|---|
+| Traces | `GetTracer`, `StartSpan` with attributes, links, kind, parent and start time; `Scope` and `WithActiveSpan`; every ABI v1 method of `Span` |
+| Metrics | All 12 ABI v1 instruments: counters, histograms and up-down counters, and their observable forms with observable gauges |
+| Logs | `GetLogger`, `CreateLogRecord` and `EmitLogRecord`, the `Info`, `Error` and similar helpers, and `Enabled` |
+| Propagation, baggage, context, semantic conventions | The API's own code, unchanged |
+
+[Not available](#before-you-start): what ABI v2 adds, bound instruments, and
+opentelemetry-cpp's YAML configuration.
+
+## What is converted, dropped or different
+
+The rule is to **preserve or omit, never invent**: a converted value is exact, or it
+is absent.
+
+| You send | What arrives |
+|---|---|
+| A `uint64_t` attribute above `INT64_MAX` | Its exact decimal digits, as a string. If one element of an array is that large, every element becomes a string |
+| A byte-array attribute | A lowercase hex string. One over 2048 bytes is left out and counted |
+| A `uint64_t` measurement above `INT64_MAX` | Dropped and counted |
+| A numeric log event id | Dropped. The event name arrives |
+| `schema_url` for a tracer or logger, and logger attributes | Dropped. A meter's `schema_url` arrives |
+| The context argument of `Add` and `Record` | Ignored: microtel has no exemplars |
+| `StartSpanOptions::start_steady_time` | Ignored: a span's length comes from the system clock |
+
+| You do | What happens |
+|---|---|
+| `Tracer::Close` | Shuts down the **whole provider**: traces, metrics and logs |
+| Give a sampler or a limit | Set it on `SdkBuilder`. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
+| Throw from an observable callback | Caught and counted; the other callbacks still run |
+
+[The reference](#reference-every-difference-with-its-test) has the details.
+
+## Known gaps
+
+Open issues that a migration can meet:
+
+| Gap | What to do |
+|---|---|
+| [#630](https://github.com/microtel-org/microtel/issues/630): microtel's `-Werror` is on in your build | Set `MICROTEL_WARNINGS_AS_ERRORS` to `OFF`, as above. The vcpkg port and the Conan recipe do |
+| [#631](https://github.com/microtel-org/microtel/issues/631): no `telemetry.sdk.name`, `.language` or `.version` | If a dashboard needs them, add them with `WithResource` |
+| [#632](https://github.com/microtel-org/microtel/issues/632): the W3C random trace-id flag is not set | Nothing, in most cases |
+| [#636](https://github.com/microtel-org/microtel/issues/636): running out of memory inside a shim call ends the process | Nothing |
+| [#645](https://github.com/microtel-org/microtel/issues/645): setting an attribute twice sends the key twice | Set it once. opentelemetry-cpp 1.27 does the same |
+| [#646](https://github.com/microtel-org/microtel/issues/646): an instrument that recorded nothing is sent without data points | Nothing. Prometheus logs a warning and drops it |
+| [#647](https://github.com/microtel-org/microtel/issues/647): GCC 11 fails on `<format>`, without a clear message | Use GCC 13 or Clang 18 |
+| [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds | Lower `TimeoutOptions::per_export` for a command-line tool |
+| [#649](https://github.com/microtel-org/microtel/issues/649): code cannot give one signal's full URL | Give `WithEndpoint` the base URL, or use the environment variable |
+
+**Sampling.** Two faults make sampling wrong with a parent-based sampler, or when you
+record fewer than all traces:
+
+- [#643](https://github.com/microtel-org/microtel/issues/643): when the parent is not
+  sampled, `MakeParentBasedSampler` asks its root sampler, so a trace that the caller
+  left out can be recorded. opentelemetry-cpp drops it.
+- [#644](https://github.com/microtel-org/microtel/issues/644): a span that is not
+  sampled has no trace or span id, so no trace context is passed on, and its children
+  become roots that are sampled on their own.
+
+## Worked examples
+
+Real applications, each built both ways and compared field by field. None needed a
+change to a call that starts a span, records a measurement or writes a log.
+[`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results.
+
+| Application | Signals | What it needed besides the startup code and the build | Patch |
+|---|---|---|---|
+| [OpenTelemetry Demo](../examples/otel-demo-currency/), currency service (gRPC server) | Traces, metrics, logs | `OPENTELEMETRY_VERSION` for `OPENTELEMETRY_SDK_VERSION`; `MICROTEL_WARNINGS_AS_ERRORS=OFF` for GCC 15 | [`currency.patch`](../examples/otel-demo-currency/currency.patch) |
+| [hermes](otelcpp-shim-applications.md#hermes) (HTTP/2 load generator) | Traces, metrics | Base URLs; two named providers, because it had two SDKs; API headers in place of one SDK header; the shim linked to every library | [`hermes.patch`](../examples/otelcpp-apps/hermes/hermes.patch) |
+| [`clp-s`](otelcpp-shim-applications.md#clp-s) (command-line search tool) | Traces | GCC 13 in place of 11; a base URL and a default endpoint; its option to print spans is off | [`clp.patch`](../examples/otelcpp-apps/clp/clp.patch) |
+| [Traffic Server's `otel_tracer`](otelcpp-shim-applications.md#traffic-servers-otel_tracer-plugin) (plugin in a shared object) | Traces | Position-independent code; a base URL; its sampler built with `SdkBuilder`; it meets both sampling faults above | [`trafficserver.patch`](../examples/otelcpp-apps/trafficserver/trafficserver.patch) |
+
+## If the build fails, or the program crashes
+
+| Message | Cause |
+|---|---|
+| `opentelemetry/sdk/...: No such file or directory` | A leftover SDK include. Remove it, or use the API header that it stood for |
+| `opentelemetry/...: No such file or directory` | That target does not link `microtel_otelcpp_shim` |
+| Undefined references to your own functions that take `opentelemetry::nostd` types, or **a crash in the first API call** | Two targets disagree on `OPENTELEMETRY_STL_VERSION`. Link the shim to both, and uninstall opentelemetry-cpp's headers |
+| `The microtel otelcpp shim supports OPENTELEMETRY_ABI_VERSION_NO=1 only` | Something defines ABI v2 |
+| `format: No such file or directory` | GCC older than 13 |
+| `error: ... [-Werror=free-nonheap-object]` in microtel's sources | `MICROTEL_WARNINGS_AS_ERRORS` is on, with GCC 15 |
+| `recompile with -fPIC` | microtel goes into a shared library: set `CMAKE_POSITION_INDEPENDENT_CODE` |
+
+## Reference: every difference, with its test
+
+The last column names the test, or the source file, behind each row. ICP 0015 is
+[the rule for values that microtel cannot represent](icps/0015-unrepresentable-attribute-policy.md):
+preserve or omit, never invent.
 
 | Area | Behavior | Why | Reference |
 |---|---|---|---|
@@ -245,33 +499,18 @@ value is always either exact or absent, never a plausible-looking fabrication.
 | Default parent when otel's `parent` option is unset | Inherits the **currently active span** (`trace::Scope` / `WithActiveSpan`) if one exists on the thread, matching otel-cpp semantics and microtel's own native API, which has inherited the thread's current context since v1.1 ([ICP 0025](icps/0025-propagation-core.md) §3). | Precedence: explicit valid `SpanContext` > `is_root_span`-flagged `Context` > `Context`-carried span > active `Scope` > unset (root) | `otelcpp_tracer_shim_test.cpp` |
 | Observable metric callback throws | **Contained at the shim boundary**, not propagated. otel-cpp does not require observer callbacks to be `noexcept`; microtel's collection path is. One throwing callback costs neither the process nor other callbacks' observations in the same collection cycle. | — | `otelcpp_meter_shim_test.cpp` (`ThrowingCallbackCostsNeitherTheProcessNorTheOtherCallbacks`) |
 | Observable callback self-removal | A callback may call `RemoveCallback` on itself during its own invocation (e.g. after a terminal observation) without deadlocking. Removal takes effect from the *next* collection cycle, matching otel-cpp's own SDK guarantee. | — | `otelcpp_meter_shim_test.cpp` (`CallbackMayRemoveItselfDuringCollectionWithoutDeadlock`) |
-| `TracerShim::CloseWithMicroseconds` | Shuts down the **entire microtel provider**, not just the tracer. otel-cpp puts flush/close on the tracer; microtel puts them on the provider. Same blast radius otel-cpp's own SDK has (closing one tracer shuts the shared processor pipeline). | — | `tracer_shim.hpp` |
+| `TracerShim::CloseWithMicroseconds` | Shuts down the **entire microtel provider**: traces, metrics and logs. otel-cpp puts flush and close on the tracer, and its own SDK shuts down the span pipeline that all tracers share. | — | `tracer_shim.hpp` |
+| `StartSpanOptions::start_steady_time` | **Ignored.** The start is `start_system_time`, or now, on the system clock. The reference SDK measures a span's length on the steady clock. | `microtel::StartSpanOptions` has one start time | `tracer_shim.hpp` |
+| `Context` argument of `Add` and `Record` | **Ignored.** It would link a measurement to a span as an exemplar, which microtel does not have. | No exemplars ([#544](https://github.com/microtel-org/microtel/issues/544)) | `metrics_instruments_shim.hpp` |
 
-## Validation
+To run the shim's own tests, which end with one over a real connection:
 
-Every claim above and in the dependency-graph diff is exercised by an
-automated test, not asserted in prose alone:
+```bash
+cmake -S . -B build -DMICROTEL_BUILD_OTELCPP_SHIM=ON -DMICROTEL_BUILD_TESTS=ON
+cmake --build build
+ctest --test-dir build -R otelcpp
+```
 
-- `tests/unit/adapters/otelcpp_*_test.cpp` — one file per shim layer
-  (attribute/context conversion, span, tracer, meter, logger, global
-  registration), against fakes.
-- `tests/integration/otelcpp_shim/wire_conformance_test.cpp` — the one that
-  matters most for this document: a real `SdkBuilder`-built `Provider`, driven
-  purely through the `opentelemetry-cpp` API via `RegisterGlobally`, over a
-  real loopback HTTP/2 connection, with the captured request bytes decoded
-  with upb and checked against exactly what the otel-cpp calls set — proving
-  the whole chain end to end, not just that calls reach an in-memory fake.
-
-Run `ctest --test-dir build -R otelcpp` after configuring with
-`-DMICROTEL_BUILD_OTELCPP_SHIM=ON` to reproduce all of it locally.
-
-## What this document does not cover
-
-- **opentelemetry-python.** Out of scope for this shim; see the Python
-  bindings milestone (M18, ICP 0013) for microtel's own Python story, which is
-  not an opentelemetry-python adapter.
-- **A Tier-1/Tier-2 compatibility matrix** against specific collector or
-  backend versions — that's [`docs/interop-matrix.md`](interop-matrix.md).
-- **Auto-instrumentation.** Both opentelemetry-cpp and microtel are manual
-  instrumentation only in v1; microtel's auto-instrumentation is planned for
-  v1.6 in the [roadmap](roadmap.md).
+More: [the shim's README](../src/adapters/otelcpp/README.md) for its options and
+counters, [ICP 0014](icps/0014-otelcpp-shim-and-rule-13.md) for its design, and
+[`interop-matrix.md`](interop-matrix.md) for collectors and backends.

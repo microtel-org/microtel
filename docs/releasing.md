@@ -41,6 +41,11 @@ them before the tag exists is safe. The project site's install snippet pins it
 once more, `GIT_TAG` in `site/index.html`, and `version_test` holds that to it
 too (from v1.4.0; v1.3.0 shipped with the site still pinning v1.2.6).
 
+[`migration-from-otel-cpp.md`](migration-from-otel-cpp.md) pins the release in
+four snippets: FetchContent, CPM, `conan create` and `conanfile.txt`. No test reads
+them. It was written for v1.5.0 before that release: at v1.5.0, remove its "not
+released yet" note.
+
 Two of those seven have a history worth knowing:
 
 - The gRPC user-agent read `microtel-cpp/0.1.0` for several milestones while
