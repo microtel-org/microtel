@@ -1,0 +1,48 @@
+# Copyright (c) 2026 The microtel Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds Traffic Server and its otel_tracer plugin from a checkout, patched with
+# trafficserver.patch or not, and sets up a reverse proxy to http://origin:8000.
+#
+# The build with the shim sets BASE=tools, so it has no opentelemetry-cpp to find.
+ARG BASE=opentelemetry
+FROM docker.io/library/ubuntu:24.04 AS tools
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+    ca-certificates cmake g++ git libcap-dev libhwloc-dev libnghttp2-dev libpcre2-dev \
+    libssl-dev ninja-build perl pkg-config python3 zlib1g-dev
+
+# opentelemetry-cpp as the plugin's documentation builds it, with Ubuntu's protobuf
+# 3.21.12 and nlohmann-json 3.11.3, the versions it names.
+FROM tools AS opentelemetry
+ARG JOBS=2
+RUN DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+    libcurl4-openssl-dev libprotobuf-dev nlohmann-json3-dev protobuf-compiler
+RUN git clone --depth 1 --branch v1.19.0 https://github.com/open-telemetry/opentelemetry-cpp /otel && \
+    cmake -S /otel -B /otel/build -G Ninja -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DWITH_EXAMPLES=OFF \
+        -DWITH_OTLP_GRPC=OFF -DWITH_OTLP_HTTP=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DWITH_ABSEIL=OFF && \
+    cmake --build /otel/build --parallel "$JOBS" && cmake --install /otel/build --prefix /usr/local
+
+FROM ${BASE} AS builder
+ARG JOBS=2
+ARG MICROTEL_GIT_TAG=master
+ARG MICROTEL_CMAKE_ARGS=
+COPY . /src
+RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/ats \
+        -DBUILD_TESTING=OFF -DENABLE_OTEL_TRACER=ON \
+        -DMICROTEL_GIT_TAG="$MICROTEL_GIT_TAG" ${MICROTEL_CMAKE_ARGS} && \
+    cmake --build /build --parallel "$JOBS" --target traffic_server otel_tracer
+RUN mkdir -p /ats/bin /ats/etc/trafficserver /ats/libexec/trafficserver \
+        /ats/var/log/trafficserver /ats/var/trafficserver && \
+    cp /build/src/traffic_server/traffic_server /ats/bin/ && \
+    cp /build/plugins/experimental/otel_tracer/otel_tracer.so /ats/libexec/trafficserver/ && \
+    find /build -name '*.so*' -path '*/lib*' ! -path '*otel*' -exec cp -a {} /ats/bin/ ';' && \
+    cmake --install /build/configs && chown -R nobody /ats/var
+
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+    libcap2 libcurl4t64 libhwloc15 libnghttp2-14 libpcre2-8-0 libprotobuf32t64 libssl3t64 \
+    python3 zlib1g && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /ats /ats
+ENV TS_ROOT=/ats LD_LIBRARY_PATH=/ats/bin
+CMD ["/ats/bin/traffic_server"]

@@ -1,0 +1,25 @@
+{
+  "dns": "server-mock",
+  "port": "8080",
+  "timeout": 2000,
+  "flow": [
+    "get1",
+    "error1"
+  ],
+  "messages": {
+    "get1": {
+      "method": "GET",
+      "url": "url/example/path?id=1",
+      "response": {
+        "code": 200
+      }
+    },
+    "error1": {
+      "method": "GET",
+      "url": "url/error/1",
+      "response": {
+        "code": 200
+      }
+    }
+  }
+}

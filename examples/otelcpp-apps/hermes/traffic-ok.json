@@ -1,0 +1,36 @@
+{
+  "dns": "server-mock",
+  "port": "8080",
+  "timeout": 2000,
+  "flow": [
+    "post1",
+    "get1",
+    "wrong_path"
+  ],
+  "messages": {
+    "post1": {
+      "method": "POST",
+      "url": "url/example/path/1",
+      "body": {
+        "field1": "some_stuff"
+      },
+      "response": {
+        "code": 200
+      }
+    },
+    "get1": {
+      "method": "GET",
+      "url": "url/example/path?id=1",
+      "response": {
+        "code": 200
+      }
+    },
+    "wrong_path": {
+      "method": "GET",
+      "url": "url/example/wrong_path/1",
+      "response": {
+        "code": 400
+      }
+    }
+  }
+}
