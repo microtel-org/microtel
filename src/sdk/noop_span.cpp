@@ -209,6 +209,8 @@ std::optional<std::size_t> ClaimSlot() noexcept
 /// @brief `SpanDeleter` for a pooled span: destroy it, then free its slot.
 void ReleaseUnsampledSpan(microtel::Span* span) noexcept
 {
+    // Set only by MakeUnsampledHandle, on a span it made.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     auto* const unsampled = static_cast<UnsampledSpan*>(span);
     const std::size_t slot = unsampled->Slot();
     std::destroy_at(unsampled);

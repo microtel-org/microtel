@@ -220,53 +220,70 @@ TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolHaveNoContext)
     EXPECT_TRUE(reused->GetContext().IsValid());
 }
 
-// Every round, each thread starts spans, hands them to its neighbour and ends
-// the ones it was handed, so slots are claimed on one thread and released on
-// another. TSAN checks the reuse; the ids check that no two spans share a slot.
+struct StartedSpan
+{
+    mt::SpanHandle handle;
+    mt::SpanId::Bytes id{};
+};
+
+/// Start @p count spans into @p mailbox, each with the id it was given.
+void StartSpans(mt::Tracer& tracer, std::vector<StartedSpan>& mailbox, std::size_t count)
+{
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto handle = tracer.StartSpan("op");
+        const auto id = handle->GetContext().span_id.AsBytes();
+        mailbox.push_back({.handle = std::move(handle), .id = id});
+    }
+}
+
+/// Destroy the spans in @p mailbox.
+/// @return how many no longer had the id they started with.
+std::size_t ReleaseSpans(std::vector<StartedSpan>& mailbox)
+{
+    std::size_t wrong = 0;
+    for (const StartedSpan& started : mailbox)
+    {
+        wrong += started.handle->GetContext().span_id.AsBytes() == started.id ? 0U : 1U;
+    }
+    mailbox.clear();
+    return wrong;
+}
+
+// Every round, each thread starts spans and releases its neighbour's, so slots
+// are claimed on one thread and released on another. TSAN checks the reuse;
+// the ids check that no two spans share a slot.
 TEST(NoopSpanTest, UnsampledSpans_StartedAndReleasedOnDifferentThreads)
 {
     constexpr std::size_t kThreads = 4;
     constexpr std::size_t kSpans = 200;
     constexpr int kRounds = 50;
 
-    struct Started
-    {
-        mt::SpanHandle handle;
-        mt::SpanId::Bytes id{};
-    };
     NoopFixture f;
-    std::array<std::vector<Started>, kThreads> mailboxes;
+    std::array<std::vector<StartedSpan>, kThreads> mailboxes;
     std::array<std::size_t, kThreads> wrong{};
     std::barrier sync{static_cast<std::ptrdiff_t>(kThreads)};
-
     const auto run = [&](std::size_t self)
     {
         for (int round = 0; round < kRounds; ++round)
         {
-            for (std::size_t i = 0; i < kSpans; ++i)
-            {
-                auto handle = f.tracer.StartSpan("op");
-                const auto id = handle->GetContext().span_id.AsBytes();
-                mailboxes.at(self).push_back({.handle = std::move(handle), .id = id});
-            }
+            StartSpans(f.tracer, mailboxes.at(self), kSpans);
             sync.arrive_and_wait();
-            const std::size_t neighbour = (self + 1) % kThreads;
-            for (const Started& started : mailboxes.at(neighbour))
-            {
-                wrong.at(self) +=
-                    started.handle->GetContext().span_id.AsBytes() == started.id ? 0U : 1U;
-            }
-            mailboxes.at(neighbour).clear();
+            wrong.at(self) += ReleaseSpans(mailboxes.at((self + 1) % kThreads));
+            // The neighbour's mailbox is empty before its owner refills it.
             sync.arrive_and_wait();
         }
     };
+
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (std::size_t t = 0; t < kThreads; ++t)
     {
-        std::vector<std::jthread> threads;
-        threads.reserve(kThreads);
-        for (std::size_t t = 0; t < kThreads; ++t)
-        {
-            threads.emplace_back(run, t);
-        }
+        threads.emplace_back(run, t);
+    }
+    for (std::thread& thread : threads)
+    {
+        thread.join();
     }
     EXPECT_EQ(wrong, (std::array<std::size_t, kThreads>{}));
 }
