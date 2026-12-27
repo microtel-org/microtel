@@ -59,4 +59,9 @@ internal::EncodedPayload ConcatenateMetricsRequests(std::span<internal::EncodedP
     return Concatenate(parts);
 }
 
+internal::EncodedPayload ConcatenateLogsRequests(std::span<internal::EncodedPayload> parts)
+{
+    return Concatenate(parts);
+}
+
 }  // namespace microtel::wire

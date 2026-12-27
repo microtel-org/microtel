@@ -141,6 +141,16 @@ verbatim from `internal/exporter.hpp` — no new enum. Retry classification,
 partial-success parsing, and drop accounting reuse the same machinery as the
 trace and metric exporters.
 
+**A leaf's logs have an exporter of their own** ([ICP 0056](icps/0056-leaf-log-requests-join.md)). A
+processor drain is one batch per `(Resource, InstrumentationScope)`: a few for
+the Provider's own logs, which `OtlpLogExporter` sends as a request each, but
+up to one per record for leaf logs. So a Provider with a leaf receiver has a
+`LeafLogRouter`, which hands each batch whose Resource is not the Provider's
+own object to an `OtlpLeafLogExporter`. That one joins what it drains
+([`leaf-concentrator-design.md`](leaf-concentrator-design.md) §3.6.1), with its
+own queue and worker, so leaf logs neither hold up nor crowd out the
+Provider's in the exporter.
+
 ## §4 Trace correlation
 
 **Decision.** On by default. When `Emit()` is called with `trace_id` left as the

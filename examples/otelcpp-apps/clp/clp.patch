@@ -1,0 +1,263 @@
+Builds clp's clp-s search with microtel's opentelemetry-cpp shim instead of
+opentelemetry-cpp's SDK and OTLP exporter.
+
+Applies to https://github.com/y-scope/clp, commit
+4365bddba526e785a6739a620cfb03bb8ce99ebb:
+
+    git apply clp.patch
+
+The files it changes are part of CLP, by its contributors, under the Apache License
+2.0. Each says what The microtel Authors changed. CLP's NOTICE file names one file of
+its web interface, which this patch does not touch.
+
+SPDX-License-Identifier: Apache-2.0
+
+diff --git a/components/core/CMakeLists.txt b/components/core/CMakeLists.txt
+index 8bb940a0..ea39e950 100644
+--- a/components/core/CMakeLists.txt
++++ b/components/core/CMakeLists.txt
+@@ -223,13 +223,17 @@ if(CLP_NEED_NLOHMANN_JSON)
+ endif()
+ 
+ if(CLP_NEED_OPENTELEMETRY_CPP)
+-    # NOTE: We don't restrict the discovery to specific `COMPONENTS` because the OTLP HTTP exporter
+-    # and trace SDK targets are required in addition to the API, and the package config exports all
+-    # built targets regardless.
+-    find_package(opentelemetry-cpp CONFIG REQUIRED)
+-    if(opentelemetry-cpp_FOUND)
+-        message(STATUS "Found opentelemetry-cpp ${opentelemetry-cpp_VERSION}")
+-    endif()
++    # Modified in 2026 by The microtel Authors: microtel replaces opentelemetry-cpp's SDK and OTLP
++    # exporter. Its shim fetches opentelemetry-cpp's header-only API and builds nothing else from it.
++    set(MICROTEL_GIT_TAG "master" CACHE STRING "microtel tag, branch or commit")
++    include(FetchContent)
++    FetchContent_Declare(
++        microtel
++        GIT_REPOSITORY https://github.com/microtel-org/microtel.git
++        GIT_TAG ${MICROTEL_GIT_TAG}
++    )
++    set(MICROTEL_BUILD_OTELCPP_SHIM ON CACHE BOOL "" FORCE)
++    FetchContent_MakeAvailable(microtel)
+ endif()
+ 
+ if(CLP_NEED_SIMDJSON)
+diff --git a/components/core/src/clp_s/search/CMakeLists.txt b/components/core/src/clp_s/search/CMakeLists.txt
+index 5d204f23..de7ae52b 100644
+--- a/components/core/src/clp_s/search/CMakeLists.txt
++++ b/components/core/src/clp_s/search/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified in 2026 by The microtel Authors: links microtel instead of opentelemetry-cpp.
+ add_subdirectory(ast)
+ add_subdirectory(kql)
+ add_subdirectory(sql)
+@@ -54,11 +55,8 @@ if(CLP_BUILD_CLP_S_SEARCH)
+                 clp::string_utils
+                 clp_s::clp_dependencies
+                 clp_s::io
+-                opentelemetry-cpp::api
+-                opentelemetry-cpp::otlp_http_exporter
+-                opentelemetry-cpp::ostream_span_exporter
+-                opentelemetry-cpp::resources
+-                opentelemetry-cpp::trace
++                microtel_otelcpp_shim
++                microtel_sdk
+                 spdlog::spdlog
+                 xxHash::xxhash
+         )
+diff --git a/components/core/src/clp_s/search/TelemetryContext.cpp b/components/core/src/clp_s/search/TelemetryContext.cpp
+index 17a6ea42..f4abbfd2 100644
+--- a/components/core/src/clp_s/search/TelemetryContext.cpp
++++ b/components/core/src/clp_s/search/TelemetryContext.cpp
+@@ -1,44 +1,35 @@
++// Modified in 2026 by The microtel Authors: exports through microtel.
+ #include "TelemetryContext.hpp"
+ 
+ #include <chrono>
+ #include <cstdlib>
+-#include <exception>
+ #include <memory>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+-#include <utility>
+ 
+-#include <opentelemetry/exporters/ostream/span_exporter_factory.h>
+-#include <opentelemetry/exporters/otlp/otlp_http_exporter_factory.h>
+-#include <opentelemetry/exporters/otlp/otlp_http_exporter_options.h>
++#include <adapters/otelcpp/tracer_shim.hpp>
++#include <microtel/provider.hpp>
++#include <microtel/sdk_builder.hpp>
+ #include <opentelemetry/nostd/shared_ptr.h>
+-#include <opentelemetry/sdk/resource/resource.h>
+-#include <opentelemetry/sdk/trace/batch_span_processor_factory.h>
+-#include <opentelemetry/sdk/trace/batch_span_processor_options.h>
+-#include <opentelemetry/sdk/trace/exporter.h>
+-#include <opentelemetry/sdk/trace/processor.h>
+-#include <opentelemetry/sdk/trace/tracer_provider.h>
+-#include <opentelemetry/sdk/trace/tracer_provider_factory.h>
+ #include <opentelemetry/trace/provider.h>
+ #include <opentelemetry/trace/tracer_provider.h>
+ #include <spdlog/spdlog.h>
+ 
+-namespace otlp = opentelemetry::exporter::otlp;
+-namespace ostream_exporter = opentelemetry::exporter::trace;
+-namespace resource = opentelemetry::sdk::resource;
+ namespace trace_api = opentelemetry::trace;
+-namespace trace_sdk = opentelemetry::sdk::trace;
+ 
+ namespace clp_s::search {
+ namespace {
+-constexpr std::string_view cServiceNameKey{"service.name"};
+ constexpr std::string_view cDefaultServiceName{"clp-search"};
+-constexpr std::string_view cTracesPath{"/v1/traces"};
++
++/**
++ * Where opentelemetry-cpp sends spans when nothing is configured; microtel has no default.
++ */
++constexpr std::string_view cDefaultEndpoint{"http://localhost:4318"};
+ 
+ /**
+  * Sentinel value for `CLP_TELEMETRY_ENDPOINT` that selects the OStream span exporter (writes spans
+- * to `std::cerr`) instead of the OTLP HTTP exporter.
++ * to `std::cerr`) instead of the OTLP HTTP exporter. microtel has no such exporter.
+  */
+ constexpr std::string_view cOStreamEndpoint{"ostream"};
+ 
+@@ -57,25 +48,17 @@ constexpr std::chrono::seconds cShutdownTimeout{1};
+  * Resolves the OTLP traces endpoint from CLP-specific configuration.
+  *
+  * The standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`/`OTEL_EXPORTER_OTLP_ENDPOINT` variables are
+- * honoured natively by `OtlpHttpExporterOptions`, so this only supplies an override derived from
++ * honoured natively by microtel, so this only supplies an override derived from
+  * CLP's `CLP_TELEMETRY_ENDPOINT` when none of the standard variables are set.
+  *
+- * If `CLP_TELEMETRY_ENDPOINT` is set to the sentinel value `cOStreamEndpoint` ("ostream"), the
+- * OStream span exporter is used instead of the OTLP HTTP exporter, writing spans to `std::cerr`.
+- * This is useful for local debugging and evaluation without an OTLP collector.
++ * If `CLP_TELEMETRY_ENDPOINT` is set to the sentinel value `cOStreamEndpoint` ("ostream"),
++ * no telemetry is sent, since microtel has no OStream span exporter.
+  *
+- * @return The fully-qualified traces URL, the sentinel `cOStreamEndpoint`, or std::nullopt if
+- * opentelemetry defaults should be used.
++ * @return The endpoint without the traces path, the sentinel `cOStreamEndpoint`, or std::nullopt if
++ * the standard variables should be used.
+  */
+ [[nodiscard]] auto resolve_clp_endpoint() -> std::optional<std::string>;
+ 
+-/**
+- * @return A resource describing this process; a default `service.name` of `clp-search`
+- * (used only when `OTEL_SERVICE_NAME` is unset) merged with the attributes detected from the
+- * environment.
+- */
+-[[nodiscard]] auto make_resource() -> resource::Resource;
+-
+ auto is_env_set(char const* name) -> bool {
+     char const* const raw{std::getenv(name)};
+     return nullptr != raw && '\0' != raw[0];
+@@ -89,7 +72,7 @@ auto resolve_clp_endpoint() -> std::optional<std::string> {
+     }
+ 
+     if (false == is_env_set("CLP_TELEMETRY_ENDPOINT")) {
+-        return std::nullopt;
++        return std::string{cDefaultEndpoint};
+     }
+ 
+     std::string endpoint{std::getenv("CLP_TELEMETRY_ENDPOINT")};
+@@ -97,56 +80,39 @@ auto resolve_clp_endpoint() -> std::optional<std::string> {
+         endpoint.pop_back();
+     }
+     if (endpoint.empty()) {
+-        return std::nullopt;
++        return std::string{cDefaultEndpoint};
+     }
+-    if (cOStreamEndpoint == endpoint) {
+-        return endpoint;
+-    }
+-    endpoint.append(cTracesPath);
+     return endpoint;
+ }
+-
+-auto make_resource() -> resource::Resource {
+-    resource::ResourceAttributes attributes{};
+-    if (false == is_env_set("OTEL_SERVICE_NAME")) {
+-        attributes.SetAttribute(std::string{cServiceNameKey}, std::string{cDefaultServiceName});
+-    }
+-    return resource::Resource::Create(attributes);
+-}
+ }  // namespace
+ 
+ class TelemetryContext::Impl {
+ public:
+     // Constructors
+     Impl() {
+-        try {
+-            std::unique_ptr<trace_sdk::SpanExporter> exporter;
+-            auto const endpoint{resolve_clp_endpoint()};
+-            if (endpoint.has_value() && cOStreamEndpoint == *endpoint) {
+-                exporter = ostream_exporter::OStreamSpanExporterFactory::Create(std::cerr);
+-            } else {
+-                otlp::OtlpHttpExporterOptions exporter_options{};
+-                if (endpoint.has_value()) {
+-                    exporter_options.url = *endpoint;
+-                }
+-                exporter_options.content_type = otlp::HttpRequestContentType::kBinary;
+-                exporter = otlp::OtlpHttpExporterFactory::Create(exporter_options);
+-            }
+-
+-            trace_sdk::BatchSpanProcessorOptions const processor_options{};
+-            auto processor{trace_sdk::BatchSpanProcessorFactory::Create(
+-                    std::move(exporter),
+-                    processor_options
+-            )};
+-            std::shared_ptr<trace_api::TracerProvider> const provider{
+-                    trace_sdk::TracerProviderFactory::Create(std::move(processor), make_resource())
+-            };
+-
+-            m_provider = provider;
+-            trace_api::Provider::SetTracerProvider(provider);
+-        } catch (std::exception const& e) {
+-            SPDLOG_WARN("Failed to initialize the telemetry exporter - {}", e.what());
++        auto const endpoint{resolve_clp_endpoint()};
++        if (endpoint.has_value() && cOStreamEndpoint == *endpoint) {
++            SPDLOG_WARN("Telemetry is off - microtel cannot write spans to stderr");
++            return;
++        }
++
++        microtel::SdkBuilder builder;
++        if (endpoint.has_value()) {
++            builder.WithEndpoint(*endpoint);
+         }
++        if (false == is_env_set("OTEL_SERVICE_NAME")) {
++            builder.WithServiceName(std::string{cDefaultServiceName});
++        }
++        auto provider{builder.Build()};
++        if (false == provider.has_value()) {
++            SPDLOG_WARN("Failed to initialize the telemetry exporter - {}", provider.error().message);
++            return;
++        }
++
++        m_provider = *provider;
++        trace_api::Provider::SetTracerProvider(
++                microtel::adapters::otelcpp::MakeTracerProvider(m_provider)
++        );
+     }
+ 
+     // Delete copy constructor and assignment operator
+@@ -162,15 +128,14 @@ public:
+         if (nullptr == m_provider) {
+             return;
+         }
+-        auto* const sdk_provider{static_cast<trace_sdk::TracerProvider*>(m_provider.get())};
+-        sdk_provider->Shutdown(cShutdownTimeout);
++        m_provider->Shutdown(cShutdownTimeout);
+         std::shared_ptr<trace_api::TracerProvider> const none{};
+         trace_api::Provider::SetTracerProvider(none);
+     }
+ 
+ private:
+     // Data members
+-    std::shared_ptr<trace_api::TracerProvider> m_provider;
++    std::shared_ptr<microtel::Provider> m_provider;
+ };
+ 
+ TelemetryContext::TelemetryContext() : m_impl{std::make_unique<Impl>()} {}

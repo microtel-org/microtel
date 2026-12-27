@@ -14,6 +14,7 @@
 #include "common/config/config_validator.hpp"
 #include "common/deadline.hpp"
 #include "common/internal_log.hpp"
+#include "common/lifecycle.hpp"
 #include "common/scope_exit.hpp"
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/batch_span_processor.hpp"
@@ -332,52 +333,6 @@ Expected<void, Error> SdkProvider::ConnectTransport()
     return m_transport->Connect(m_connect_opts);
 }
 
-namespace
-{
-
-/// @brief Combine two lifecycle statuses, worst-outcome-wins: `Shutdown`
-///        and, since ICP 0041, `ForceFlush`.
-///
-/// `Provider::Shutdown` promises a structured status (CLAUDE.md rule 17), but
-/// it drove six components and reported only the span processor's, discarding
-/// the rest with `(void)`. A transport or exporter that timed out was
-/// invisible to the caller — which made `Close`'s timeout unobservable even
-/// once it was honoured.
-[[nodiscard]] Status WorseOf(Status a, Status b) noexcept
-{
-    // Failed is the strongest signal, then TimedOut. AlreadyShutDown only
-    // survives if nothing else had anything to report.
-    if (a == Status::Failed || b == Status::Failed)
-    {
-        return Status::Failed;
-    }
-    if (a == Status::TimedOut || b == Status::TimedOut)
-    {
-        return Status::TimedOut;
-    }
-    if (a == Status::Completed || b == Status::Completed)
-    {
-        return Status::Completed;
-    }
-    return a;
-}
-
-/// @brief The time left until @p deadline, never negative.
-///
-/// `ForceFlush` and `Shutdown` hand each stage this rather than the caller's
-/// whole timeout, so the call as a whole is bounded by that one timeout
-/// (ICP 0041). A stage reached after the deadline gets 0 ms: it is still
-/// signalled, just not waited for.
-[[nodiscard]] std::chrono::milliseconds Remaining(
-    std::chrono::steady_clock::time_point deadline) noexcept
-{
-    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-        deadline - std::chrono::steady_clock::now());
-    return std::max(left, std::chrono::milliseconds{0});
-}
-
-}  // namespace
-
 Status SdkProvider::ForceFlush(std::chrono::milliseconds timeout) noexcept
 {
     // Every stage runs now, so without this a flush after Shutdown would reach
@@ -406,23 +361,23 @@ Status SdkProvider::FlushPipeline(std::chrono::milliseconds timeout) noexcept
     // trace stage must not stop the logs being flushed. Saturated, so a
     // caller's milliseconds::max() means no deadline (issue #572).
     const auto deadline = common::DeadlineAfter<std::chrono::steady_clock>(timeout);
-    Status status = m_trace->processor->ForceFlush(Remaining(deadline));
-    status = WorseOf(status, m_exporter->ForceFlush(Remaining(deadline)));
+    Status status = m_trace->processor->ForceFlush(common::Remaining(deadline));
+    status = common::WorseOf(status, m_exporter->ForceFlush(common::Remaining(deadline)));
     // Metric reader ForceFlush: collect a snapshot then flush the exporter.
     // Read through the accessor: GetMeter publishes this pointer from another
     // thread under m_meter_mu, and Provider is documented thread-safe.
     if (auto* const reader = MetricReaderPtr(); reader != nullptr)
     {
-        status = WorseOf(status, reader->ForceFlush(Remaining(deadline)));
+        status = common::WorseOf(status, reader->ForceFlush(common::Remaining(deadline)));
     }
     // Log pipeline: drain the processor queue into the exporter, then flush it.
     if (auto* const processor = LogProcessorPtr(); processor != nullptr)
     {
-        status = WorseOf(status, processor->ForceFlush(Remaining(deadline)));
+        status = common::WorseOf(status, processor->ForceFlush(common::Remaining(deadline)));
     }
     if (m_log_exporter != nullptr)
     {
-        status = WorseOf(status, m_log_exporter->ForceFlush(Remaining(deadline)));
+        status = common::WorseOf(status, m_log_exporter->ForceFlush(common::Remaining(deadline)));
     }
     return status;
 }
@@ -465,44 +420,44 @@ Status SdkProvider::Shutdown(std::chrono::milliseconds timeout) noexcept
     StopLeafReceiver();
     CloseLeafMetrics();
 
-    Status status = m_trace->processor->Shutdown(Remaining(deadline));
+    Status status = m_trace->processor->Shutdown(common::Remaining(deadline));
     // Every component below still runs even if an earlier one timed out: a
     // partial teardown would leak threads and sockets. Their statuses are
     // folded in rather than discarded.
     // Metric reader shutdown (also shuts down the metric exporter internally).
     if (auto* const reader = MetricReaderPtr(); reader != nullptr)
     {
-        const Status reader_status = reader->Shutdown(Remaining(deadline));
+        const Status reader_status = reader->Shutdown(common::Remaining(deadline));
         if (reader_status != Status::AlreadyShutDown)
         {
             // This call ran the final collection; one still running in another
             // Shutdown has yet to take what is queued.
             DiscardLeafMetrics();
         }
-        status = WorseOf(status, reader_status);
+        status = common::WorseOf(status, reader_status);
     }
     else if (m_metric_exporter != nullptr)
     {
-        status = WorseOf(status, m_metric_exporter->Shutdown(Remaining(deadline)));
+        status = common::WorseOf(status, m_metric_exporter->Shutdown(common::Remaining(deadline)));
     }
     // Log pipeline: stop the processor (halts emits to the exporter), then the
     // exporter, before the shared transport is closed.
     if (auto* const processor = LogProcessorPtr(); processor != nullptr)
     {
-        status = WorseOf(status, processor->Shutdown(Remaining(deadline)));
+        status = common::WorseOf(status, processor->Shutdown(common::Remaining(deadline)));
     }
     if (m_log_exporter != nullptr)
     {
-        status = WorseOf(status, m_log_exporter->Shutdown(Remaining(deadline)));
+        status = common::WorseOf(status, m_log_exporter->Shutdown(common::Remaining(deadline)));
     }
-    status = WorseOf(status, m_exporter->Shutdown(Remaining(deadline)));
+    status = common::WorseOf(status, m_exporter->Shutdown(common::Remaining(deadline)));
     if (m_transport_shutdown != nullptr)
     {
-        status = WorseOf(status, m_transport_shutdown->Close(Remaining(deadline)));
+        status = common::WorseOf(status, m_transport_shutdown->Close(common::Remaining(deadline)));
     }
     else if (m_transport != nullptr)
     {
-        status = WorseOf(status, m_transport->Close(Remaining(deadline)));
+        status = common::WorseOf(status, m_transport->Close(common::Remaining(deadline)));
     }
     if (m_export_channel != nullptr)
     {

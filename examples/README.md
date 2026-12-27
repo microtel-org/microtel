@@ -69,6 +69,7 @@ in `build/examples/microtel_example_<name>`, whichever directory defined it.
 | [`demo-edge-trace/`](demo-edge-trace/) | Experimental. One trace from a Linux service (C++ SDK) into Cortex-M4 firmware (C11 leaf) on QEMU mps2-an386 over a serial line, back through the concentrator, and into Tempo, all from one `docker compose up`. A CI smoke job checks the trace. | Available |
 | [`leaf_mqtt/`](leaf_mqtt/) | Experimental. The leaf example over MQTT: a C leaf publishes each payload to `microtel/<device-id>/traces` with coreMQTT, and a C++ concentrator subscribed with libmosquitto takes the leaf id from the topic. Needs the leaf build options and libmosquitto, and brings its own Mosquitto broker as an opt-in overlay. | Available |
 | [`otel-demo-currency/`](otel-demo-currency/) | Migrating from opentelemetry-cpp. The OpenTelemetry Demo's C++ service built with the opentelemetry-cpp shim: the patch, and scripts that compare its traces, metrics and logs with the original's. Needs Podman. | Available |
+| [`otelcpp-apps/`](otelcpp-apps/) | Open-source applications built with the opentelemetry-cpp shim, with scripts that compare what they export with the originals'. Needs Podman. | Available |
 | `metrics_exemplars/` | Metrics with exemplars. | Planned, optional (adds Prometheus to the stack) |
 
 The planned set mirrors the v1.1 public surface; issue

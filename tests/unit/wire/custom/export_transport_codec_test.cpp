@@ -19,10 +19,15 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -98,6 +103,31 @@ public:
 
 private:
     std::vector<std::string> m_warns;
+};
+
+/// Records the most `Send` calls it ever saw at once.
+class OverlapTransport final : public mt::ExportTransport
+{
+public:
+    std::atomic<int> sends{0};
+    std::atomic<int> max_overlap{0};
+
+    [[nodiscard]] mt::SendResult Send(const mt::ExportRequest& /*request*/) override
+    {
+        const int now = ++m_inside;
+        int seen = max_overlap.load();
+        while (seen < now && !max_overlap.compare_exchange_weak(seen, now))
+        {
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+        --m_inside;
+        ++sends;
+        return mt::SendResult{.outcome = mt::SendOutcome::Success};
+    }
+    void Cancel() noexcept override {}
+
+private:
+    std::atomic<int> m_inside{0};
 };
 
 }  // namespace
@@ -386,6 +416,173 @@ TEST(ExportTransportCodecTest, ConnectionState_FollowsSendOutcomes)
     EXPECT_EQ(rig.channel->State(), mt::ConnectionState::Closed);
 }
 
+// Two workers send logs when there is a leaf receiver (ICP 0056).
+// ExportTransport promises its implementer one Send per signal at a time.
+TEST(ExportTransportChannelTest, SendsOfOneSignalTakeTurns)
+{
+    constexpr int kSendsPerThread = 50;
+    auto owner = std::make_unique<OverlapTransport>();
+    const OverlapTransport* const transport = owner.get();
+    mtw::ExportTransportChannel channel{std::move(owner)};
+    const auto send_many = [&channel](mt::ExportSignal signal)
+    {
+        mtw::ExportTransportCodec codec{&channel, signal};
+        for (int i = 0; i < kSendsPerThread; ++i)
+        {
+            EXPECT_TRUE(codec.Send(PayloadOf(4), kPerExport).success);
+        }
+    };
+    std::thread first{send_many, mt::ExportSignal::Logs};
+    std::thread second{send_many, mt::ExportSignal::Logs};
+    first.join();
+    second.join();
+    EXPECT_EQ(transport->sends.load(), 2 * kSendsPerThread);
+    EXPECT_EQ(transport->max_overlap.load(), 1);
+}
+
+namespace
+{
+
+/// Holds every logs `Send` until `Open` or `Cancel`; answers the other signals
+/// at once. Records the size of each logs request, in order.
+class GatedLogsTransport final : public mt::ExportTransport
+{
+public:
+    [[nodiscard]] mt::SendResult Send(const mt::ExportRequest& request) override
+    {
+        if (request.signal != mt::ExportSignal::Logs)
+        {
+            return mt::SendResult{.outcome = mt::SendOutcome::Success};
+        }
+        std::unique_lock lock{m_mu};
+        m_log_sizes.push_back(request.bytes.size());
+        m_cv.notify_all();
+        m_cv.wait(lock, [this] { return m_open || m_cancelled; });
+        return mt::SendResult{.outcome = m_cancelled ? mt::SendOutcome::NonRetryable
+                                                     : mt::SendOutcome::Success};
+    }
+    void Cancel() noexcept override
+    {
+        const std::scoped_lock lock{m_mu};
+        m_cancelled = true;
+        m_cv.notify_all();
+    }
+    void Open()
+    {
+        const std::scoped_lock lock{m_mu};
+        m_open = true;
+        m_cv.notify_all();
+    }
+    [[nodiscard]] bool WaitForALogsSend()
+    {
+        std::unique_lock lock{m_mu};
+        return m_cv.wait_for(lock, 10s, [this] { return !m_log_sizes.empty(); });
+    }
+    [[nodiscard]] std::vector<std::size_t> LogSizes()
+    {
+        const std::scoped_lock lock{m_mu};
+        return m_log_sizes;
+    }
+
+private:
+    std::mutex m_mu;
+    std::condition_variable m_cv;
+    std::vector<std::size_t> m_log_sizes;
+    bool m_open = false;
+    bool m_cancelled = false;
+};
+
+/// A channel over a gated transport, and `Send`s on threads of their own.
+struct GatedRig
+{
+    GatedRig() : owner(std::make_unique<GatedLogsTransport>()), transport(owner.get()) {}
+
+    [[nodiscard]] std::future<bool> SendAsync(mt::ExportSignal signal, std::size_t size)
+    {
+        return std::async(std::launch::async,
+                          [this, signal, size]
+                          {
+                              mtw::ExportTransportCodec codec{&channel, signal};
+                              return codec.Send(PayloadOf(size), kPerExport).success;
+                          });
+    }
+
+    /// Whether @p n logs sends are in progress or waiting, within a bound.
+    [[nodiscard]] bool WaitForLogsSends(std::uint64_t n) const
+    {
+        const auto give_up = std::chrono::steady_clock::now() + 10s;
+        while (channel.SendsForTesting(mt::ExportSignal::Logs) != n)
+        {
+            if (std::chrono::steady_clock::now() > give_up)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return true;
+    }
+
+    std::unique_ptr<GatedLogsTransport> owner;
+    GatedLogsTransport* transport;
+    mtw::ExportTransportChannel channel{std::move(owner)};
+};
+
+}  // namespace
+
+TEST(ExportTransportChannelTest, ABlockedLogsSendDoesNotBlockTheOtherSignals)
+{
+    GatedRig rig;
+    auto logs = rig.SendAsync(mt::ExportSignal::Logs, 1);
+    ASSERT_TRUE(rig.transport->WaitForALogsSend());
+
+    auto traces = rig.SendAsync(mt::ExportSignal::Traces, 1);
+    auto metrics = rig.SendAsync(mt::ExportSignal::Metrics, 1);
+    EXPECT_EQ(traces.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(metrics.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(logs.wait_for(0s), std::future_status::timeout) << "still held";
+
+    rig.transport->Open();
+    EXPECT_TRUE(logs.get());
+    EXPECT_TRUE(traces.get());
+    EXPECT_TRUE(metrics.get());
+}
+
+TEST(ExportTransportChannelTest, SendsOfOneSignalAreServedInTheOrderTheyCame)
+{
+    constexpr std::size_t kSends = 8;
+    GatedRig rig;
+    std::vector<std::future<bool>> sends;
+    std::vector<std::size_t> expected;
+    for (std::size_t i = 1; i <= kSends; ++i)
+    {
+        sends.push_back(rig.SendAsync(mt::ExportSignal::Logs, i));
+        expected.push_back(i);
+        // In the queue before the next one starts.
+        EXPECT_TRUE(rig.WaitForLogsSends(i));
+    }
+    rig.transport->Open();
+    for (auto& send : sends)
+    {
+        EXPECT_TRUE(send.get());
+    }
+    EXPECT_EQ(rig.transport->LogSizes(), expected);
+}
+
+TEST(ExportTransportChannelTest, CancelLetsTheSendInFlightAndTheOneWaitingReturn)
+{
+    GatedRig rig;
+    auto in_flight = rig.SendAsync(mt::ExportSignal::Logs, 1);
+    ASSERT_TRUE(rig.transport->WaitForALogsSend());
+    auto waiting = rig.SendAsync(mt::ExportSignal::Logs, 2);
+    EXPECT_TRUE(rig.WaitForLogsSends(2));
+
+    rig.channel.CancelInFlight();
+    EXPECT_FALSE(in_flight.get());
+    EXPECT_FALSE(waiting.get());
+    EXPECT_EQ(rig.transport->LogSizes(), (std::vector<std::size_t>{1}))
+        << "the one waiting never reached the transport";
+}
+
 // ---------------------------------------------------------------------------
 // max_request_bytes
 // ---------------------------------------------------------------------------
@@ -414,7 +611,7 @@ TEST(ExportTransportCodecTest, OversizedRequest_IsSentWholeWithOneRateLimitedWar
     EXPECT_EQ(capture.Warns().size(), 2U) << "the next interval warns again";
 }
 
-// Metric requests are joined under the same cap (ICP 0054): the Warn names
+// Metric and log requests are joined under the same cap (ICP 0054, ICP 0056): the Warn names
 // the signal it is about, so an operator can tell which exporter it was.
 TEST(ExportTransportCodecTest, OversizedRequest_TheWarnNamesItsSignal)
 {
@@ -425,11 +622,17 @@ TEST(ExportTransportCodecTest, OversizedRequest_TheWarnNamesItsSignal)
 
     (void)metrics.Send(PayloadOf(17), kPerExport);
     (void)traces.Send(PayloadOf(17), kPerExport);
+    mtw::ExportTransportCodec logs{rig.channel.get(), mt::ExportSignal::Logs, 16, &rig.clock};
+    (void)logs.Send(PayloadOf(17), kPerExport);
 
-    ASSERT_EQ(capture.Warns().size(), 2U) << "one rate limit per codec";
+    ASSERT_EQ(capture.Warns().size(), 3U) << "one rate limit per codec";
     EXPECT_NE(capture.Warns()[0].find("metrics request"), std::string::npos) << capture.Warns()[0];
     EXPECT_EQ(capture.Warns()[0].find("trace"), std::string::npos) << capture.Warns()[0];
     EXPECT_NE(capture.Warns()[1].find("trace request"), std::string::npos) << capture.Warns()[1];
+    EXPECT_NE(capture.Warns()[2].find("logs request"), std::string::npos) << capture.Warns()[2];
+    EXPECT_EQ(capture.Warns()[0].find("max_export_batch_size"), std::string::npos)
+        << "the batch options do not cut metric batches";
+    EXPECT_NE(capture.Warns()[2].find("max_export_batch_size"), std::string::npos);
 }
 
 TEST(ExportTransportCodecTest, NoCap_NeverWarns)

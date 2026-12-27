@@ -117,6 +117,8 @@ public:
 
 private:
     struct Payload;
+    struct PreparedResource;
+    struct PreparedMetrics;
     struct Budget
     {
         std::uint32_t bytes = 0;
@@ -174,9 +176,15 @@ private:
     /// threw anything but `std::bad_alloc`, which propagates.
     [[nodiscard]] std::optional<LeafConfig> AskResolver(std::string_view leaf_id) const;
     /// The leaf's Resource for the payload's ResourceSpans @p index, from the
-    /// table or resolved; the first's was looked up by `Identify`.
+    /// table, or resolved and cached; the first's was looked up by `Identify`.
     [[nodiscard]] std::shared_ptr<const Resource> ResourceFor(const Payload& payload,
                                                               std::size_t index);
+    /// The Resource of the payload's ResourceSpans or ResourceMetrics @p index,
+    /// resolved; touches neither the leaf table nor a counter.
+    [[nodiscard]] ResolvedLeafResource Resolve(const Payload& payload, std::size_t index) const;
+    /// Count the attributes a Resource lost to its budget and, when @p kept
+    /// says the table took it, warn.
+    void ReportResourceDrops(const Payload& payload, std::uint64_t dropped, bool kept) noexcept;
     /// How one ResourceSpans' or ResourceMetrics' timestamps become Unix
     /// times (§5), given the boot-relative @p anchor the leaf table returned
     /// (none for a previous boot's payload, corrected as concentrator-stamped);
@@ -196,14 +204,35 @@ private:
     /// sample. @return the anchor, unset when there is none to use.
     [[nodiscard]] std::optional<std::int64_t> ObserveTraceBoot(const Payload& payload,
                                                                std::size_t index);
-    /// Sequence, time correction and hand-off of an admitted metrics payload;
-    /// a batch with no point is not offered. Moves the leaf id out.
+    /// Sequence, time correction and hand-off of an admitted metrics payload,
+    /// all of it in one offer, so the sink takes it whole or not at all; a
+    /// batch with no point is not offered. Moves the leaf id out.
     /// @return false when the payload was dropped whole as a duplicate, late
     ///         or stale one.
     [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
+    /// Everything `EnqueueMetrics` does that can throw but the sequence: finds
+    /// or resolves the Resource of each ResourceMetrics that has a point.
+    /// Counts nothing and caches nothing.
+    [[nodiscard]] PreparedMetrics PrepareMetrics(Payload& payload);
+    /// The Resource of ResourceMetrics @p index; @p last is the one prepared
+    /// before it, or null.
+    [[nodiscard]] PreparedResource PrepareResource(const Payload& payload,
+                                                   std::size_t index,
+                                                   const PreparedResource* last);
+    /// Cache an accepted payload's Resources, count what resolving them
+    /// dropped, and put the kept ones in @p prepared.
+    void CommitResources(const Payload& payload,
+                         const BootUpdate& boot,
+                         PreparedMetrics& prepared) noexcept;
     /// The leaf's boot and sequence state for a metrics payload from a leaf,
     /// counted; false when the payload is to be dropped.
-    [[nodiscard]] bool SequenceMetrics(const Payload& payload, BootUpdate& boot);
+    /// @param start the metrics start it would fix.
+    /// @param offer its Resource, cached if it is accepted; null for none.
+    [[nodiscard]] bool Sequence(LeafSignal signal,
+                                const Payload& payload,
+                                std::optional<std::int64_t> start,
+                                const ResourceOffer* offer,
+                                BootUpdate& boot);
     /// The metrics start the payload would fix for its boot (ICP 0050
     /// Decision 2), by its time mode.
     [[nodiscard]] std::optional<std::int64_t> StartCandidate(const Payload& payload) const;
@@ -242,7 +271,7 @@ private:
     /// `max_leaf_resource_bytes` (ICP 0036, §4.5).
     [[nodiscard]] Budget BudgetFor(const LeafSettings& settings) const noexcept;
     /// Count a payload that declares an id other than the transport's (§4.4).
-    void CountIdConflict(const IngestRequest& request, const Payload& payload) noexcept;
+    void CountIdConflict(const Payload& payload) noexcept;
     /// Count a rejected payload once, against @p reason.
     [[nodiscard]] IngestResult Reject(IngestStatus status, DropReason reason) noexcept;
     /// Whether the transport id alone refuses the payload as an unknown

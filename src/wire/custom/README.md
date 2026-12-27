@@ -14,7 +14,7 @@ The third implementation of `IWireCodec`, for a Provider built with
   `Send`, calls `Cancel` at most once when a shutdown wait expires with a
   `Send` in flight, and keeps the "sends are succeeding" connection state.
 - `ExportTransportCodec`, one per enabled signal. Refuses an empty encoding
-  without calling the transport, logs a rate-limited `Warn` for a trace
+  without calling the transport, logs a rate-limited `Warn` for a
   request above `max_request_bytes`, and maps `SendResult` to `WireResult`
   (`docs/error-model.md` §7.3).
 

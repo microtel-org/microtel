@@ -50,13 +50,14 @@ This section said "exactly three thread roles" until ICP 0021 checked it. Both h
 | Exporter worker | `OtlpExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | traces |
 | Exporter worker | `OtlpMetricExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | metrics |
 | Exporter worker | `OtlpLogExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | logs |
+| Exporter worker, only with a leaf receiver | `OtlpLeafLogExporter::m_worker` (from `OtlpExporterBase`) | `WorkerLoop` | leaf logs |
 | I/O | `Http2Transport::m_io_thread` (an `IoThreadRunner`) | `IoThreadTurn`, called until `Close` | all (one shared transport) |
 
-Seven, not eight: the producer row is the application's own thread, not one microtel creates. The metric reader is grouped with the processor workers because it plays their part in the metrics pipeline — it collects and hands off to an exporter — but it is woken by an interval rather than by an enqueue, which is why it is called out.
+Seven, not nine: the producer row is the application's own thread, not one microtel creates, and the leaf log worker exists only in a Provider with a leaf receiver, which so runs eight ([ICP 0056](icps/0056-leaf-log-requests-join.md)). The metric reader is grouped with the processor workers because it plays their part in the metrics pipeline — it collects and hands off to an exporter — but it is woken by an interval rather than by an enqueue, which is why it is called out.
 
 The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger` call has only the trace pipeline's two workers plus the I/O thread: the metrics and logs pipelines are built lazily (`SdkProvider::GetMeter`, `SdkProvider::GetLogger`) and spawn nothing until they are. One exception: a concentrator with a metric exporter builds its metric reader at construction, because the leaf metrics queue is drained by nothing else ([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.2).
 
-**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once. The call must return promptly. A `Send` that ignores both its deadline and `Cancel` can block the eventual join in the `Provider` destructor forever.
+**With an application `ExportTransport`** (`SdkBuilder::WithExportTransport`, [ICP 0036](icps/0036-custom-export-transport.md)) there is **no I/O thread**: no `Http2Transport` is built. The metric and log exporter workers exist only for the signals `ExportTransportOptions` enables (traces only by default), so the default custom-transport Provider runs two threads, the span processor's and the trace exporter's. **Application code runs on the exporter workers**: each calls `ExportTransport::Send` for its own signal, so `Send` has up to three concurrent callers, one per enabled signal. With a leaf receiver, logs have two workers, and the channel in front of the transport makes them take turns. `Send` may block until its deadline and stalls only its own signal. If an exporter's `Shutdown` wait expires while a `Send` is in flight, the thread running `Provider::Shutdown` calls `ExportTransport::Cancel` once. The call must return promptly. A `Send` that ignores both its deadline and `Cancel` can block the eventual join in the `Provider` destructor forever.
 
 ### 2.1 Caller thread (any application thread)
 
@@ -72,7 +73,7 @@ The inventory is the maximum. A `Provider` with no `GetMeter` and no `GetLogger`
 
 ### 2.2 Pipeline worker threads — processor workers and exporter workers
 
-**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_processor_base.hpp:WorkerLoop`, `src/exporter/otlp_exporter_base.hpp:WorkerLoop`), of which a fully-configured `Provider` has **five**: a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
+**One worker per pipeline, and every pipeline belongs to one `Provider`** (LOCKED — cites `src/sdk/batch_processor_base.hpp:WorkerLoop`, `src/exporter/otlp_exporter_base.hpp:WorkerLoop`), of which a fully-configured `Provider` has **five**, or six with a leaf receiver, whose logs have an exporter worker of their own ([ICP 0056](icps/0056-leaf-log-requests-join.md)): a processor worker and an exporter worker each for traces and logs, and an exporter worker for metrics (whose producer side is the reader thread of §2, not a queue drain). The count is **per `Provider`, not per process**: a process running N named profiles runs N such sets, sharing no thread, queue, or transport between them.
 
 This section said "v1 always has exactly one worker per process", justified by multi-profile being a v1.1 feature. The justification was a non-sequitur even when it was written: the multiplicity comes from **three signals inside one `Provider`**, not from multiple `Provider` instances. One `Provider` was v1.0's supported configuration; from v1.1 a process may run several named ones ([ICP 0027](icps/0027-multi-profile-threading.md), shipped — `SdkBuilder::WithProfileName`, `microtel::GetProvider`). Neither fact touches the per-pipeline rule, which was always a statement about one `Provider`'s internals.
 
@@ -85,7 +86,7 @@ The two roles are separated by a queue, and conflating them is what the old text
 - **Calls into:** `IExporter::Export` / `ILogExporter::Export`, which **enqueues** to the exporter's own queue and returns (`BatchSpanProcessor::ExportBatch`). The hand-off is where this thread's work ends.
 - **Sleep state.** Waits on a condition variable when the queue is short of `max_export_batch_size` and no batch deadline is pending. Wake sources: the enqueue that brings the queue to exactly `max_export_batch_size` (notified after the processor's lock is released), batch-deadline timer, `ForceFlush` request, `SetOptions` (ICP 0026), `Shutdown` request.
 
-**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction. `Shutdown` waits for the worker to finish under the same deadline as the drain. The exporter joins a finished worker immediately and retains a late worker until destruction ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
+**Exporter worker.** Owned by an `OtlpExporter` / `OtlpMetricExporter` / `OtlpLogExporter` / `OtlpLeafLogExporter`, through the `OtlpExporterBase` they share. Created at exporter construction. `Shutdown` waits for the worker to finish under the same deadline as the drain. The exporter joins a finished worker immediately and retains a late worker until destruction ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
 
 - **Owns:** retry orchestration state for the in-flight batch, the per-thread randomness source for backoff jitter.
 - **Drains:** the exporter's batch queue, filled by the processor worker (or, for metrics, by the reader thread).
@@ -172,8 +173,9 @@ The exact data-structure choice (lock-free atomic ring vs. mutex-protected ring 
 ### 3.2 Exporter worker → I/O thread — the transport request queue
 
 **Producers:** the exporter workers — **three of them** since M12/M14 (traces,
-metrics, logs), each driving its own `IWireCodec` over the one shared
-transport.
+metrics, logs), or four with a leaf receiver (leaf logs,
+[ICP 0056](icps/0056-leaf-log-requests-join.md)), each driving its own
+`IWireCodec` over the one shared transport.
 **Consumer:** the I/O thread, in its reactor loop.
 
 **Shape.** MPSC (multi-producer, single-consumer), per ICP 0009. This section
@@ -200,8 +202,8 @@ the push, so concurrent submitters (ICP 0009) cannot both claim the last slot.
 
 The bound exists for the case where the I/O thread is the thing that is stuck —
 a peer that stopped reading, a reconnect in backoff. A healthy process never
-approaches it: each of the three exporter workers blocks on its own completion,
-so the steady-state depth is at most three. `Send` refusing is not a latch —
+approaches it: each of the three exporter workers (four with a leaf receiver)
+blocks on its own completion, so the steady-state depth is at most that many. `Send` refusing is not a latch —
 once the I/O thread drains, the next `Send` is accepted (issue #181).
 
 ### 3.3 I/O thread → exporter worker — request completion
@@ -230,7 +232,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_error_mu` | `DiagnosticsCounters` | last-error timestamp + message write |
 | `m_mu` | `BatchSpanProcessor` | span queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
 | `m_mu` | `BatchLogRecordProcessor` | log queue enqueue / drain, flush bookkeeping, **`m_opts` read or write** |
-| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter` (from `OtlpExporterBase`) | batch queue enqueue / drain, flush bookkeeping |
+| `m_mu` | `OtlpExporter`, `OtlpMetricExporter`, `OtlpLogExporter`, `OtlpLeafLogExporter` (from `OtlpExporterBase`) | batch queue enqueue / drain, flush bookkeeping |
 | `m_mu`, `m_collect_mu` | `PeriodicExportingMetricReader` | wake flag **and `m_interval` read or write**; one collect+export cycle (`CollectSlot`) |
 | `m_mu` | `MetricProducer` | snapshot of the scope / stream structure |
 | `m_mu` | `SumStorage`, `GaugeStorage`, `HistogramStorage`, `ExponentialHistogramStorage` | one point update, or one collect |
@@ -239,6 +241,7 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_ratio_mu` | `TraceIdRatioSampler` | one `TrySetRatio`: the same-value check, the threshold store, the description publish |
 | `m_mu` | `CallbackAuthProvider` | cached-token read / refresh |
 | `m_mu` | `EpollReactor` | `m_callbacks` register / unregister / dispatch lookup |
+| `m_mu` | `ExportTransportChannel` (with an application `ExportTransport`) | the in-flight count, the cancelled flag, the shutdown deadline, and the turns that keep one signal's `Send` calls apart; a leaf lock, never held across `ExportTransport::Send` or `Cancel`. A log worker waiting its turn waits on `m_turn_cv`, which releases it |
 | `m_pending_mu`, `m_cancel_mu` | `Http2Transport` | request-queue push / drain; cancel-queue push / drain |
 | `m_mu` | `ConnectGate` (one in each transport) | starting, joining, ending or closing a connect attempt; a leaf, not held during the attempt or while a caller waits for it |
 | `m_mu` | `TransportShutdown` | counting the transport's users in and out, and `Shutdown`'s wait for them; a leaf, released before the transport is closed |
@@ -255,7 +258,7 @@ There is **no completion lock and no shutdown lock**: request completion is a `s
 2. **A thread holds at most one non-leaf lock at a time** (LOCKED — cites `src/sdk/metric_producer.cpp:SnapshotScopes`, `src/exporter/otlp_exporter_base.hpp:DrainQueue`, `src/sdk/batch_span_processor.cpp:ExportBatch`). v1 intentionally has no nested locks, and the code is written to keep it that way: `MetricProducer::Collect` snapshots the structure under `m_mu` and releases it before calling `IMetricStream::Collect`, which takes its own; `OtlpExporterBase::DrainQueue` unlocks before the signal's `ProcessBatches` (`FanOutAndProcess` for traces); `BatchSpanProcessor` releases `m_mu` when `WaitAndCollect` returns, before `ExportBatch`. Any future code that wants to break this needs an ICP.
 
     The four hot-reload setters (ICP 0026) are written to the same rule, and it is what shapes them. `SdkProvider::SetBatchOptions` is **two phases, never nested**: it retunes the span processor, then takes `m_logger_mu` only long enough to store the seed and read back the borrowed log processor, releases it, and retunes that — the price being that the change is not atomic across the two pipelines. `SetMetricInterval` does the same around `m_meter_mu`. `SetSamplerRatio` takes no provider lock at all, and a composite sampler recomposes its description *after* forwarding to its delegates rather than around the call, so a chain never holds two setter locks at once. `SetLogLevel` takes no lock: it is one atomic store.
-3. **The transport's queue locks are leaves** (LOCKED — cites `src/transport/http2_transport.cpp:Send`, `src/transport/http2_transport.cpp:DrainPendingRequests`). Per ICP 0009, `m_pending_mu` is a leaf *any* submitting thread may take — three exporter workers do. `m_cancel_mu` is the same shape for cancellations. Both are held only for a push or a drain, never across a call-out.
+3. **The transport's queue locks are leaves** (LOCKED — cites `src/transport/http2_transport.cpp:Send`, `src/transport/http2_transport.cpp:DrainPendingRequests`). Per ICP 0009, `m_pending_mu` is a leaf *any* submitting thread may take — three exporter workers do, or four with a leaf receiver. `m_cancel_mu` is the same shape for cancellations. Both are held only for a push or a drain, never across a call-out.
 4. **Completion and shutdown take no lock** (LOCKED — cites `src/transport/http2_transport.hpp:StreamState`, `src/sdk/sdk_provider.hpp:m_shut_down`). The I/O thread fulfils a `std::promise` and the waiting worker is parked in `future::wait_for`; `SdkProvider::m_shut_down`, `OtlpExporterBase::m_shutdown` and `Http2Transport::m_state` are atomics, read and written without a mutex. The old rules 3 and 4 governed a `m_completion` and an `m_shutdown` mutex that have never existed.
 
 ---
@@ -302,7 +305,7 @@ m_shut_down = true
   once it has passed ([ICP 0041](icps/0041-flush-and-shutdown-deadlines.md)).
   The statuses fold worst-first — `Failed` >
   `TimedOut` > `Completed` > `AlreadyShutDown` — into the single `Status` the
-  caller sees (`WorseOf` in `sdk_provider.cpp`), and a `TimedOut` fold records
+  caller sees (`common::WorseOf`), and a `TimedOut` fold records
   exactly one `ShutdownTimeout` drop however many components ran out of time.
 - **Ordering is the explicit call order above**, plus member declaration order in
   `SdkProvider` for destruction. Nothing consults a state enum to decide what to
@@ -318,7 +321,7 @@ m_shut_down = true
   (`src/exporter/transport_shutdown.hpp`). This keeps teardown from racing
   connection setup or request submission.
 
-`Shutdown` is **idempotent** (LOCKED — cites `src/sdk/sdk_provider.cpp:WorseOf`) — but by composition, not by a
+`Shutdown` is **idempotent** (LOCKED — cites `src/common/lifecycle.hpp:WorseOf`) — but by composition, not by a
 Provider-level short-circuit. A second call re-runs the whole sequence; each
 component observes its own already-shut-down state and returns
 `AlreadyShutDown`, and the fold above turns six of them back into one.
@@ -509,7 +512,7 @@ These three seams collectively make every cross-thread contract in this document
 | `ScopedContext` | **Thread-confined** — constructed and destroyed on one thread, never shared. Restore is positional: destroy scopes in reverse order of creation (LOCKED — cites `src/api/context.cpp:ScopedContext`) | `@threadsafety Thread-confined` |
 | `ScopedSpan` | **Thread-confined**, for the `ScopedContext` it holds. Ends its span before restoring the context (LOCKED — cites `include/microtel/span.hpp:ScopedSpan`) | `@threadsafety Thread-confined` |
 | `LeafReceiver` | Thread-safe: `Ingest` and `Stats` may be called concurrently from any application thread, and `Ingest` never blocks. It runs on the caller's thread; microtel starts no thread for it ([ICP 0034](icps/0034-leaf-receiver-api.md)) | `@threadsafety Thread-safe` |
-| `ExportTransport` (application-supplied) | **Must be thread-safe when metrics or logs are on**: `Send` is called from one exporter worker per enabled signal (at most three at once), never concurrently for one signal; `Cancel` from the thread running `Provider::Shutdown`, concurrently with `Send` ([ICP 0036](icps/0036-custom-export-transport.md)) | `@threadsafety` in `export_transport.hpp` |
+| `ExportTransport` (application-supplied) | **Must be thread-safe when metrics or logs are on**: `Send` is called concurrently for different signals (at most three at once), never concurrently for one signal. Each signal has one calling thread, except logs with a leaf receiver, which have two, one call at a time ([ICP 0056](icps/0056-leaf-log-requests-join.md)); `Cancel` from the thread running `Provider::Shutdown`, concurrently with `Send` ([ICP 0036](icps/0036-custom-export-transport.md)) | `@threadsafety` in `export_transport.hpp` |
 | `LogSink` (callback) | Caller-supplied; microtel makes no thread-safety assumption beyond "may be called from any internal thread" | documented in `log_sink.hpp` |
 | `microtel::GetProvider` | Thread-safe, **lock-free and allocation-free** — `kMaxProfiles` acquire-loads and at most that many short string compares. Returns a **borrowed** pointer: valid across that provider's `Shutdown`, dangling after its destruction, `nullptr` in a forked child until it re-builds (LOCKED — cites `src/sdk/provider_registry.cpp:FindProvider`) | `@threadsafety Thread-safe` |
 

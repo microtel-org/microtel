@@ -8,6 +8,7 @@
 
 #include "microtel/error.hpp"
 #include "microtel/export_transport.hpp"
+#include "microtel/leaf_receiver.hpp"
 #include "microtel/log_record.hpp"
 #include "microtel/log_sink.hpp"
 #include "microtel/logger.hpp"
@@ -413,6 +414,52 @@ TEST(ExportTransportBuilderTest, MaxRequestBytes_StopsJoiningMetricBatchesToo)
     EXPECT_EQ(capture.WarnsContaining("metrics request exceeds max_request_bytes"), 1U)
         << "the metrics codec has the cap too";
 }
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+
+// ICP 0056: only a leaf's log batches are joined. The Provider's own are told
+// apart by its Resource and sent as without a leaf receiver: a request each.
+// The cap has room for them all, so only that keeps them apart.
+TEST(ExportTransportBuilderTest, WithALeafReceiver_TheProvidersOwnLogBatchesAreNotJoined)
+{
+    Owned t;
+    t.fake->send_delay.at(static_cast<std::size_t>(mt::ExportSignal::Logs)) = 50ms;
+    auto result = mt::SdkBuilder()
+                      .WithServiceName("full-node")
+                      .WithExportTransport(
+                          std::move(t.owner),
+                          mt::ExportTransportOptions{.logs = true, .max_request_bytes = 1U << 20U})
+                      .WithLeafReceiver(mt::LeafReceiverOptions{})
+                      .Build();
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    const auto provider = *result;
+
+    for (const char* const scope : {"l1", "l2", "l3"})
+    {
+        provider->GetLogger(scope)->Emit(mt::LogRecord{});
+    }
+    ASSERT_EQ(provider->ForceFlush(5s), mt::Status::Completed);
+    EXPECT_EQ(CountOf(t.fake->Sent(), mt::ExportSignal::Logs), 3U);
+    EXPECT_EQ(provider->Shutdown(5s), mt::Status::Completed);
+}
+
+TEST(ExportTransportBuilderTest, ALeafReceiverAddsOneWorkerForLeafLogs)
+{
+    const auto threads_with = [](bool leaf_receiver)
+    {
+        const auto before = mtt::ThreadIds();
+        mt::SdkBuilder builder;
+        builder.WithExportTransport(std::make_unique<mtt::MockExportTransport>(),
+                                    mt::ExportTransportOptions{.logs = true});
+        builder.WithLeafReceiver(mt::LeafReceiverOptions{.enabled = leaf_receiver});
+        const auto provider = builder.Build();
+        EXPECT_TRUE(provider.has_value());
+        return mtt::ThreadsStartedSince(before);
+    };
+    EXPECT_EQ(threads_with(true), threads_with(false) + 1U);
+}
+
+#endif
 
 TEST(ExportTransportBuilderTest, MaxRequestBytesZero_JoinsBySpanCountOnly)
 {

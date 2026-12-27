@@ -117,6 +117,16 @@ std::vector<std::byte> NodePayload(std::int64_t value)
                    Sum(value, mti::AggregationTemporality::Delta));
 }
 
+/// A full node's delta payload of two ResourceMetrics, one point each.
+std::vector<std::byte> TwoScopeNodePayload(std::int64_t first, std::int64_t second)
+{
+    auto bytes = NodePayload(first);
+    const auto more = NodePayload(second);
+    // OTLP requests join by concatenation: the one field is repeated.
+    bytes.insert(bytes.end(), more.begin(), more.end());
+    return bytes;
+}
+
 mt::IngestResult Ingest(mt::LeafReceiver& rx,
                         std::string_view id,
                         const std::vector<std::byte>& payload)
@@ -396,6 +406,22 @@ TEST(LeafMetricsPipelineTest, TheQueueIsBoundedByTheOptions)
     EXPECT_EQ(c.Drops(mt::DropReason::QueueFull), 1U);
 }
 
+TEST(LeafMetricsPipelineTest, APayloadOfSeveralResourceMetricsIsQueuedWholeOrNotAtAll)
+{
+    auto options = Options();
+    options.max_queued_leaf_metric_points = 3;
+    const Concentrator c{{.leaf = std::move(options)}};
+    EXPECT_EQ(Ingest(*c.receiver, "node", TwoScopeNodePayload(1, 2)).status,
+              mt::IngestStatus::Accepted);
+    const auto r = Ingest(*c.receiver, "node", TwoScopeNodePayload(3, 4));
+    EXPECT_EQ(r.status, mt::IngestStatus::PartiallyAccepted);
+    EXPECT_EQ(r.metric_points_accepted, 0U) << "one of its two points would have fitted";
+    EXPECT_EQ(r.metric_points_dropped, 2U);
+    EXPECT_EQ(c.Drops(mt::DropReason::QueueFull), 2U);
+    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
+    EXPECT_EQ(c.LeafValues(), (V{1, 2}));
+}
+
 TEST(LeafMetricsPipelineTest, AnEvictedLeafsSnapshotIsDroppedAndCounted)
 {
     auto options = Options();
@@ -469,6 +495,161 @@ TEST(LeafMetricsPipelineTest, ABuiltProviderTakesMetricsWithMetricsOnAndRefusesT
     EXPECT_EQ(Ingest(*off.receiver, "a", LeafPayload(1, 1)).status, mt::IngestStatus::Disabled);
 }
 
+// ---------------------------------------------------------------------------
+// From another Provider's ExportTransport (issue #640)
+// ---------------------------------------------------------------------------
+
+/// Long enough to collect and queue; a flush this short then gives up on a
+/// held request.
+constexpr auto kQueueOnly = 50ms;
+
+/// Collect into the exporter's queue behind @p from's held request.
+void QueueBehindHeldSend(const Built& from)
+{
+    ASSERT_EQ(from.provider->ForceFlush(kQueueOnly), mt::Status::TimedOut);
+}
+
+/// Release @p from's held first request and wait for the one that joined all
+/// that queued behind it.
+std::vector<std::byte> JoinedRequest(const Built& from)
+{
+    from.transport->Release();
+    EXPECT_TRUE(from.transport->WaitForSends(mt::ExportSignal::Metrics, 2, kTimeout));
+    const auto sent = from.transport->Sent();
+    return sent.size() < 2 ? std::vector<std::byte>{} : sent.at(1).bytes;
+}
+
+/// How many ResourceMetrics @p request holds.
+std::size_t ResourceMetricsIn(const std::vector<std::byte>& request)
+{
+    const auto decoded = mt::wire::OtlpMetricsDecoder{}.Decode(
+        request, mti::MetricsDecodeLimits{.max_points = 512, .max_arena_bytes = 1U << 20U});
+    return decoded.has_value() ? decoded->size() : 0;
+}
+
+/// Ingest @p request as "node" and collect it.
+void IngestAndFlush(const Concentrator& c, const std::vector<std::byte>& request)
+{
+    const auto r = Ingest(*c.receiver, "node", request);
+    EXPECT_EQ(r.status, mt::IngestStatus::Accepted);
+    EXPECT_EQ(r.metric_points_dropped, 0U);
+    EXPECT_EQ(c.provider->ForceFlush(kTimeout), mt::Status::Completed);
+}
+
+/// Add @p metric's points to @p points, each value after @p prefix.
+void AppendPoints(std::vector<std::string>& points,
+                  const std::string& prefix,
+                  const mti::MetricRecord& metric)
+{
+    for (const auto& point : std::get<mti::SumData>(metric.data).points)
+    {
+        points.push_back(prefix + std::to_string(std::get<std::int64_t>(point.value)));
+    }
+}
+
+/// Every exported point as "<@p attribute of its Resource>/<scope>=<value>".
+std::vector<std::string> ExportedPoints(const Concentrator& c, std::string_view attribute)
+{
+    const std::scoped_lock lk{c.exporter->scopes_mu};
+    std::vector<std::string> points;
+    for (const auto& handle : c.exporter->exported_batches)
+    {
+        const auto& attrs = handle.ResourceRef().Attributes();
+        const auto id = std::ranges::find(attrs, attribute, &mt::KeyValue::key);
+        const std::string prefix =
+            (id == attrs.end() ? std::string{"none"} : std::get<std::string>(id->value)) + "/" +
+            handle.Scope().name + "=";
+        for (const auto& metric : handle.Metrics())
+        {
+            AppendPoints(points, prefix, metric);
+        }
+    }
+    std::ranges::sort(points);
+    return points;
+}
+
+/// A full node with one recorded counter in each of @p scopes, valued 1, 2...;
+/// @return the request that joined them.
+std::vector<std::byte> NodeRequest(const std::vector<std::string_view>& scopes)
+{
+    const Built node = Build(true, mt::LeafReceiverOptions{.enabled = false});
+    if (node.provider == nullptr)
+    {
+        return {};
+    }
+    // The held request is a first collection of the first scope alone.
+    node.transport->Hold();
+    std::int64_t value = 1;
+    for (const std::string_view scope : scopes)
+    {
+        node.provider->GetMeter(scope)->CreateCounter<std::int64_t>("events")->Add(value++, {});
+        if (scope == scopes.front())
+        {
+            QueueBehindHeldSend(node);
+            EXPECT_TRUE(node.transport->WaitForSends(mt::ExportSignal::Metrics, 1, kTimeout));
+        }
+    }
+    QueueBehindHeldSend(node);
+    return JoinedRequest(node);
+}
+
+TEST(LeafMetricsPipelineTest, AFullNodesTwoMeterScopesArriveUnderTheirScopes)
+{
+    const auto request = NodeRequest({"net", "disk"});
+    ASSERT_EQ(ResourceMetricsIn(request), 2U);
+    const Concentrator c;
+    IngestAndFlush(c, request);
+    EXPECT_EQ(ExportedPoints(c, "device.id"),
+              (std::vector<std::string>{"node/disk=2", "node/net=1"}));
+    EXPECT_EQ(c.Drops(mt::DropReason::LeafPayloadMalformed), 0U);
+}
+
+TEST(LeafMetricsPipelineTest, AFullNodesThreeMeterScopesArriveUnderTheirScopes)
+{
+    const auto request = NodeRequest({"net", "disk", "app"});
+    ASSERT_EQ(ResourceMetricsIn(request), 3U);
+    const Concentrator c;
+    IngestAndFlush(c, request);
+    EXPECT_EQ(ExportedPoints(c, "device.id"),
+              (std::vector<std::string>{"node/app=3", "node/disk=2", "node/net=1"}));
+}
+
+// A concentrator forwarding its leaves is a full node to the next one, which
+// writes one transport id over every Resource, so the leaves' series look the
+// same (design §4.1). With no leaf_id_attribute it writes none, and they keep
+// their own ids.
+TEST(LeafMetricsPipelineTest, AChainedConcentratorsLeavesArriveAndCanKeepTheirIds)
+{
+    const Built edge = Build(true, Options());
+    ASSERT_NE(edge.provider, nullptr);
+    edge.transport->Hold();
+    ASSERT_EQ(Ingest(*edge.receiver, "first", LeafPayload(1, 9)).status,
+              mt::IngestStatus::Accepted);
+    QueueBehindHeldSend(edge);
+    ASSERT_TRUE(edge.transport->WaitForSends(mt::ExportSignal::Metrics, 1, kTimeout));
+    std::int64_t value = 1;
+    for (const std::string_view leaf : {"a", "b", "c"})
+    {
+        ASSERT_EQ(Ingest(*edge.receiver, leaf, LeafPayload(1, value++)).status,
+                  mt::IngestStatus::Accepted);
+    }
+    QueueBehindHeldSend(edge);
+    const auto request = JoinedRequest(edge);
+    ASSERT_EQ(ResourceMetricsIn(request), 3U);
+
+    auto options = Options();
+    options.leaf_id_attribute = "";
+    const Concentrator keeps{{.leaf = std::move(options)}};
+    IngestAndFlush(keeps, request);
+    EXPECT_EQ(ExportedPoints(keeps, "device.id"),
+              (std::vector<std::string>{"a/leaf-lib=1", "b/leaf-lib=2", "c/leaf-lib=3"}));
+
+    const Concentrator restamps;
+    IngestAndFlush(restamps, request);
+    EXPECT_EQ(ExportedPoints(restamps, "device.id"),
+              (std::vector<std::string>{"node/leaf-lib=1", "node/leaf-lib=2", "node/leaf-lib=3"}));
+}
+
 // One collection of a fleet is one export batch per leaf, so the exporter's
 // queue must hold as many batches as the leaf table allows leaves, not the 256
 // that bound a Provider's own scopes. How they are joined into requests
@@ -498,10 +679,11 @@ TEST(LeafMetricsPipelineTest, AFleetOfManyLeavesIsExportedWhole)
 
 constexpr int kPayloads = 400;
 
-/// Ingest `kPayloads` delta payloads of one point; how many were accepted.
+/// Ingest `kPayloads` delta payloads of two ResourceMetrics, one point each;
+/// how many points were accepted.
 void IngestNodePayloads(const Concentrator& c, std::atomic<std::uint64_t>& accepted)
 {
-    const auto payload = NodePayload(-1);
+    const auto payload = TwoScopeNodePayload(-1, -1);
     for (int i = 0; i < kPayloads; ++i)
     {
         accepted.fetch_add(Ingest(*c.receiver, "node", payload).metric_points_accepted);

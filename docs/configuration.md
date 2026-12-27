@@ -476,7 +476,7 @@ a factory in [`microtel/sampler.hpp`](../include/microtel/sampler.hpp):
 | `MakeAlwaysOnSampler()` | sample every span (the builder's default) |
 | `MakeAlwaysOffSampler()` | sample nothing |
 | `MakeTraceIdRatioSampler(r)` | sample a deterministic fraction `r` ∈ [0.0, 1.0] of trace IDs |
-| `MakeParentBasedSampler(root)` | follow the parent's decision; use `root` when there is no parent |
+| `MakeParentBasedSampler(root)` | sample when the parent is sampled; otherwise ask `root`, **also when the parent is not sampled**. OpenTelemetry's default is not to sample then ([#643](https://github.com/microtel-org/microtel/issues/643)) |
 
 `MakeTraceIdRatioSampler` clamps `r` into `[0.0, 1.0]` and normalises NaN to
 `0.0`, so a NaN ratio samples nothing (#247). `Provider::SetSamplerRatio`
@@ -639,8 +639,9 @@ time_mode = "unix"
 **Leaf metrics** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
 [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4).
 `max_metric_points_per_payload` bounds the data points one metrics payload
-may decode to, across every metric and `Summary` points included; a payload
-over it is rejected as `TooLarge` and counted `leaf_payload_too_large`.
+may decode to, across every metric and `Summary` points included, and also how
+many ResourceMetrics it may hold, whether they have points or not; a payload
+over either is rejected as `TooLarge` and counted `leaf_payload_too_large`.
 `max_queued_leaf_metric_points` bounds the leaf points held between two
 metric collections, across every leaf (design §4.2): a leaf's newest payload
 replaces its earlier one, and a payload that does not fit is dropped whole and
@@ -726,7 +727,7 @@ table (design §4.5).
 | `traces` | `true` | Off: the sampler is replaced by always-off, so no span is recorded; one `Warn` at `Build()`. |
 | `metrics` | `false` | Off: `GetMeter` returns a no-op meter and no metrics pipeline or worker is built; one `Warn` the first time. |
 | `logs` | `false` | Off: `GetLogger` returns a no-op logger and no logs pipeline or worker is built; one `Warn` the first time. |
-| `max_request_bytes` | `65536` | Cap, in encoded uncompressed bytes, on joining trace batches, and metric batches ([ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md)), into one request; logs are not joined. `0` for no cap. A single batch above it is sent whole with a rate-limited `Warn`. Keep it at or below the receiver's limit (a concentrator's `max_payload_bytes`) and, to avoid fragmenting, the link's frame size (UDP: under 65,507). |
+| `max_request_bytes` | `65536` | Cap, in encoded uncompressed bytes, on joining trace batches, metric batches ([ICP 0054](icps/0054-metric-requests-join-under-max-request-bytes.md)) and, from a leaf receiver, leaves' log batches ([ICP 0056](icps/0056-leaf-log-requests-join.md)) into one request of their signal; the Provider's own log batches are not joined. `0` for no cap. A single batch above it is sent whole with a rate-limited `Warn`. Keep it at or below the receiver's limit (a concentrator's `max_payload_bytes`) and, to avoid fragmenting, the link's frame size (UDP: under 65,507). |
 
 The other exporter settings have no meaning on this path:
 

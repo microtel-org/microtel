@@ -32,8 +32,8 @@
 namespace microtel::exporter
 {
 
-/// @brief The export pipeline `OtlpExporter`, `OtlpMetricExporter` and
-///        `OtlpLogExporter` share.
+/// @brief The export pipeline `OtlpExporter`, `OtlpMetricExporter`,
+///        `OtlpLogExporter` and `OtlpLeafLogExporter` share.
 ///
 /// Owns the batch queue, its lock and condition variables, the flush tracker,
 /// the retry engine, the shutdown flag and the worker thread, and implements

@@ -68,6 +68,15 @@ struct AnchorSample
     std::int64_t window = 0;  ///< `boot_anchor_window`, in nanoseconds
 };
 
+/// @brief The Resource of a payload whose sequence is not decided yet: cached
+///        only if it is accepted, so that a stale or duplicate one changes
+///        nothing (`docs/leaf-metrics-logs-design.md` §4.3).
+struct ResourceOffer
+{
+    std::uint64_t declared_hash = 0;
+    std::shared_ptr<const Resource> resource;
+};
+
 /// @brief What `LeafTable::ObserveBoot` decided about one payload.
 struct BootUpdate
 {
@@ -78,6 +87,8 @@ struct BootUpdate
     /// The anchor `B` after the payload's sample, when it brought one and was
     /// taken; unset for a stale or dropped payload, which touches no anchor.
     std::optional<std::int64_t> anchor;
+    /// The leaf's Resource, when the payload brought one and was accepted.
+    std::shared_ptr<const Resource> resource;
 };
 
 /// @brief A leaf-table entry that was evicted.
@@ -186,6 +197,15 @@ public:
         TimePoint now = {},
         std::vector<EvictedLeaf>* evicted = nullptr);
 
+    /// @brief `Insert` for an accepted payload, which must not fail: caches
+    ///        @p offer's Resource only if @p id still has an entry, so nothing
+    ///        is allocated or evicted. An entry evicted meanwhile is left to
+    ///        the leaf's next payload.
+    /// @return the Resource now cached for @p id, or @p offer's own.
+    [[nodiscard]] std::shared_ptr<const Resource> Cache(std::string_view id,
+                                                        const ResourceOffer& offer,
+                                                        TimePoint now) noexcept;
+
     /// @brief Decide what one payload is against @p id's boot and sequence
     ///        state (`docs/leaf-metrics-logs-design.md` §4.3), update it, and
     ///        add the payload's boot-relative @p sample to the anchor (§5.4),
@@ -200,13 +220,16 @@ public:
     ///
     /// @param start_candidate the metrics start the payload sets if it is the
     ///        first accepted of its boot epoch to offer one.
+    /// @param offer the payload's Resource, cached as `Insert` would if the
+    ///        payload is accepted; borrowed, null for none.
     /// @throws std::bad_alloc if the entry cannot be allocated.
     [[nodiscard]] BootUpdate ObserveBoot(std::string_view id,
                                          const BootObservation& observation,
                                          std::optional<std::int64_t> start_candidate,
                                          const std::optional<AnchorSample>& sample,
                                          TimePoint now,
-                                         std::vector<EvictedLeaf>* evicted = nullptr);
+                                         std::vector<EvictedLeaf>* evicted = nullptr,
+                                         const ResourceOffer* offer = nullptr);
 
     /// @brief How many leaves the table holds now.
     [[nodiscard]] std::uint64_t Size() const noexcept;
@@ -231,6 +254,12 @@ private:
         TimePoint last_seen{};
     };
     using Recency = std::list<Entry>;  ///< front = most recently seen
+
+    /// `Insert`'s rule for one entry. Lock held.
+    [[nodiscard]] static const std::shared_ptr<const Resource>& Adopt(
+        Entry& entry,
+        std::uint64_t declared_hash,
+        std::shared_ptr<const Resource> resource) noexcept;
 
     /// The entry for @p id marked seen at @p now, or nullptr. Lock held.
     [[nodiscard]] Entry* Touch(std::string_view id, TimePoint now);
