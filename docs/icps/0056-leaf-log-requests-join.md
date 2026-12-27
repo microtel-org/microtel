@@ -1,6 +1,6 @@
 # ICP 0056: leaf log requests are joined, and `max_request_bytes` caps them
 
-**Status:** Draft
+**Status:** Accepted — signed off 2026-12-26, at review of #641.
 **Affected interfaces / docs:**
 - [ICP 0036](0036-custom-export-transport.md) ("Traces only", under `max_request_bytes`) and [ICP 0054](0054-metric-requests-join-under-max-request-bytes.md) Decision 2, which says logs are not joined
 - `include/microtel/export_transport.hpp` (**public API**): the doc comment of `ExportTransportOptions::max_request_bytes`, and the thread-safety contract of `ExportTransport::Send`: log requests can come from two threads (below). No signature, type or default change
