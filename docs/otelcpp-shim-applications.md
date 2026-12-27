@@ -90,9 +90,6 @@ What else the runs showed:
 - microtel does not set the W3C flag for a random trace id on root spans, and
   opentelemetry-cpp 1.27 does
   ([#632](https://github.com/microtel-org/microtel/issues/632)).
-- [#629](https://github.com/microtel-org/microtel/issues/629) loses metrics and
-  logs when `Shutdown` is what makes the first connection. clp-s has only traces,
-  which arrive.
 - clp-s asks for a shutdown within 1 second. When a collector accepts the
   connection and never answers, the process takes 10 seconds to end, **in both
   builds**. microtel's `Shutdown` returns after 1 second, but destroying the
