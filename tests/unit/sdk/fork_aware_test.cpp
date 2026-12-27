@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -139,6 +140,23 @@ TEST(ForkAwareTest, ChildAbandonsWhatItInheritedAndDestroysItsOwn)
 
     object.reset();
     EXPECT_EQ(destroyed, 1);
+}
+
+// An abandoned object stays reachable, so LSan, which runs as the child exits
+// normally, has nothing to report.
+TEST(ForkAwareTest, AbandonedObjectIsNotALeak)
+{
+    auto first = mts::MakeForkAware<std::string>(1000, 'x');
+    auto second = mts::MakeForkAware<std::string>(1000, 'y');
+
+    EXPECT_EQ(RunInForkedChild(
+                  [&]() -> int
+                  {
+                      first.reset();
+                      second.reset();
+                      std::exit(0);  // NOLINT(concurrency-mt-unsafe) — the leak check is the test
+                  }),
+              kChildSucceeded);
 }
 
 // The process id has not changed here, as in a child that was given an

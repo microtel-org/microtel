@@ -89,7 +89,7 @@ The child may destroy the inherited `Provider`, replace it with one of its own, 
 
 **The child does not destroy the inherited pipeline: it abandons it.** The last reference runs no destructor in a process that only inherited it. The threads do not exist, so they can be neither joined nor waited for, and what they were changing at the fork (a queue, an nghttp2 or OpenSSL session) may be half changed. `src/sdk/fork_aware.hpp` gives the details. So, until the child exits or execs:
 
-- the `Provider`'s memory stays allocated: queues with their records, metric series, buffers and TLS state. It stays reachable, so a leak checker does not report it;
+- the `Provider`'s memory stays allocated: queues with their records, metric series, buffers and TLS state. It stays reachable, so a leak checker does not report it. What only a missing thread's stack pointed to, such as a batch it was sending, is lost, as in any fork of a process with threads, and may be reported;
 - the child's copies of the sockets stay open, unused. The parent's connection is not touched, but if the parent closes it, the collector may see that only once the child has gone as well;
 - what the application handed to the builder (a sampler, an `ExportTransport`, an auth or metric callback and what it captured) is not destroyed in the child. An object that must release something there has to be reachable by other means.
 

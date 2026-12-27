@@ -32,7 +32,7 @@ namespace otel_metrics = opentelemetry::metrics;
 using mt::testing::kChildSucceeded;
 using mt::testing::RunInForkedChild;
 
-MICROTEL_TSAN_ALLOW_THREADS_AFTER_FORK();
+MICROTEL_SANITIZERS_AFTER_THREADED_FORK();
 
 namespace
 {
@@ -75,6 +75,7 @@ struct SlowCallback
     std::atomic<bool> finish{false};
 };
 
+// NOLINTNEXTLINE(performance-unnecessary-value-param) — the signature is the API's
 void Observe(otel_metrics::ObserverResult /*result*/, void* state)
 {
     auto* const callback = static_cast<SlowCallback*>(state);

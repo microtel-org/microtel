@@ -55,7 +55,7 @@ using mt::testing::kChildSucceeded;
 using mt::testing::PathRecordingServer;
 using mt::testing::RunInForkedChild;
 
-MICROTEL_TSAN_ALLOW_THREADS_AFTER_FORK();
+MICROTEL_SANITIZERS_AFTER_THREADED_FORK();
 
 namespace
 {
@@ -249,7 +249,7 @@ int Destroy(Handles& handles)
 
 int Replace(Handles& handles)
 {
-    SilentServer server;
+    const SilentServer server;
     mt::SdkBuilder builder;
     Configure(builder, server.Port(), mt::Protocol::Http);
     // The same profile name as the inherited one's.
@@ -345,17 +345,7 @@ public:
     {
         for (int i = 0; i < kThreads; ++i)
         {
-            m_threads.emplace_back(
-                [&handles, this]
-                {
-                    // Several series, so that a fork can catch the map changing.
-                    for (std::int64_t n = 0; !m_stop.load(); ++n)
-                    {
-                        RecordOneOfEach(handles);
-                        const mt::KeyValue series{.key = "n", .value = n};
-                        handles.counter->Add(1, {&series, 1});
-                    }
-                });
+            m_threads.emplace_back([&handles, this] { Run(handles); });
         }
     }
     ~Recorders()
@@ -373,6 +363,17 @@ public:
 
 private:
     static constexpr int kThreads = 3;
+
+    void Run(const Handles& handles) const
+    {
+        // Several series, so that a fork can catch the map changing.
+        for (std::int64_t n = 0; !m_stop.load(); ++n)
+        {
+            RecordOneOfEach(handles);
+            const mt::KeyValue series{.key = "n", .value = n};
+            handles.counter->Add(1, {&series, 1});
+        }
+    }
 
     std::atomic<bool> m_stop{false};
     std::vector<std::thread> m_threads;
@@ -433,6 +434,7 @@ TEST(ForkDestroyTest, ForkWhileAnotherThreadShutsDown)
                       return shut_down + Destroy(state.handles);
                   }),
               kChildSucceeded);
+    EXPECT_NE(shutdown.get(), mt::Status::AlreadyShutDown);
 }
 
 TEST(ForkDestroyTest, ForkWhileAnotherThreadDestroysTheProvider)

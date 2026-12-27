@@ -17,6 +17,10 @@
 namespace microtel::testing
 {
 
+/// 1 in a child that `RunInForkedChild` made, and in its descendants.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+inline int g_in_forked_child = 0;
+
 /// How `RunInForkedChild` reports a child that ended as it should.
 inline constexpr const char* kChildSucceeded = "exited with 0";
 
@@ -30,6 +34,7 @@ inline std::string RunInForkedChild(const std::function<int()>& body,
     const pid_t pid = ::fork();
     if (pid == 0)
     {
+        g_in_forked_child = 1;
         (void)::signal(SIGALRM, SIG_DFL);
         ::alarm(static_cast<unsigned>(limit.count()));
         ::_exit(body());
@@ -53,12 +58,20 @@ inline std::string RunInForkedChild(const std::function<int()>& body,
 
 }  // namespace microtel::testing
 
-/// A child of a process with threads may start threads of its own. TSAN ends
-/// such a child unless it is told not to. In the one source file of a test
-/// binary that includes this header and needs it.
-#define MICROTEL_TSAN_ALLOW_THREADS_AFTER_FORK()                                                   \
+/// What the sanitizers have to be told about children of a process with
+/// threads. In the one source file of a test binary that needs it.
+///
+/// - Such a child may start threads of its own; TSAN would end it.
+/// - What was reachable only from the stacks of the threads the child does not
+///   have is lost, whoever wrote them; LSan would report it as the child exits.
+///   The parent is still checked.
+#define MICROTEL_SANITIZERS_AFTER_THREADED_FORK()                                                  \
     extern "C" const char* __tsan_default_options()                                                \
     {                                                                                              \
         return "die_after_fork=0";                                                                 \
+    }                                                                                              \
+    extern "C" int __lsan_is_turned_off()                                                          \
+    {                                                                                              \
+        return microtel::testing::g_in_forked_child;                                               \
     }                                                                                              \
     static_assert(true)
