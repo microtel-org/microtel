@@ -41,6 +41,7 @@
 #include <opentelemetry/trace/scope.h>
 #include <opentelemetry/trace/span_context.h>
 #include <opentelemetry/trace/span_startoptions.h>
+#include <opentelemetry/trace/trace_state.h>
 
 // clang-tidy does not model gtest's ASSERT_* macros, which `return` on
 // failure. Every optional access below is guarded by a preceding
@@ -554,6 +555,32 @@ TEST(OtelCppTracerShim, AChildInAnUnsampledScopeIsUnsampledInTheSameTrace)
 
     f.shim.StartSpan("next root")->End();
     EXPECT_EQ(f.processor.received_spans.size(), 1U);
+}
+
+TEST(OtelCppTracerShim, AnUnsampledScopeCarriesTheCallersTraceState)
+{
+    SdkShimFixture f{microtel::MakeParentBasedSampler(microtel::MakeAlwaysOnSampler())};
+    const auto caller = MakeOtelContext(1);
+    otel_trace::StartSpanOptions options;
+    options.parent =
+        otel_trace::SpanContext{caller.trace_id(),
+                                caller.span_id(),
+                                otel_trace::TraceFlags{},
+                                /*is_remote=*/true,
+                                otel_trace::TraceState::FromHeader("vendor=value,other=1")};
+    const auto server = f.shim.StartSpan("server", options);
+    const otel_trace::Scope scope{server};
+    const auto child = f.shim.StartSpan("child");
+
+    MapCarrier carrier;
+    otel_trace::propagation::HttpTraceContext{}.Inject(
+        carrier, opentelemetry::context::RuntimeContext::GetCurrent());
+
+    EXPECT_FALSE(child->GetContext().IsSampled());
+    EXPECT_EQ(carrier.headers["tracestate"], "vendor=value,other=1");
+    EXPECT_EQ(child->GetContext().trace_state()->ToHeader(), "vendor=value,other=1");
+    // A span's context never changes, so its trace state is converted once.
+    EXPECT_EQ(server->GetContext().trace_state().get(), server->GetContext().trace_state().get());
 }
 
 // ── Global registration ───────────────────────────────────────────────────────

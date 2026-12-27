@@ -18,9 +18,11 @@
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/common/timestamp.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/trace/span.h>
 #include <opentelemetry/trace/span_context.h>
 #include <opentelemetry/trace/span_metadata.h>
+#include <opentelemetry/trace/trace_state.h>
 
 /// @file
 /// `SpanShim` — implements `opentelemetry::trace::Span` (ABI v1) over a
@@ -51,7 +53,9 @@ public:
     ///                which `Tracer::StartSpan` guarantees; a null handle is UB.
     /// @param options the shim options, normally the creating tracer's.
     explicit SpanShim(microtel::SpanHandle span, ShimOptions options = {}) noexcept
-        : m_span{std::move(span)}, m_options{options}
+        : m_span{std::move(span)},
+          m_trace_state{ToOtelTraceState(m_span->GetContext().trace_state)},
+          m_options{options}
     {
     }
 
@@ -125,7 +129,7 @@ public:
 
     [[nodiscard]] opentelemetry::trace::SpanContext GetContext() const noexcept override
     {
-        return ToOtelSpanContext(m_span->GetContext());
+        return ToOtelSpanContext(m_span->GetContext(), m_trace_state);
     }
 
     [[nodiscard]] bool IsRecording() const noexcept override
@@ -156,6 +160,9 @@ private:
     }
 
     microtel::SpanHandle m_span;
+    /// Converted once: a span's context never changes, and the conversion
+    /// allocates when the trace state is not empty.
+    opentelemetry::nostd::shared_ptr<opentelemetry::trace::TraceState> m_trace_state;
     ShimOptions m_options;
 };
 
