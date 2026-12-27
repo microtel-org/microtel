@@ -71,7 +71,8 @@ void Generate(TraceIds& ids)
 
 }  // namespace
 
-// The first outputs of the authors' reference implementation from {1, 2, 3, 4}.
+// The first outputs from the state {1, 2, 3, 4} of the authors' own source,
+// https://prng.di.unimi.it/xoshiro256plusplus.c.
 TEST(IdEngineTest, MatchesTheReferenceImplementation)
 {
     constexpr std::array<std::uint64_t, 10> kExpected{41943041U,
@@ -125,6 +126,14 @@ TEST(IdSeedTest, FailingEntropySourceStillGivesDistinctSeeds)
     seeds.insert(mts::MakeIdSeed(&ShortRead));
     std::thread{[&seeds] { seeds.insert(mts::MakeIdSeed(&WouldBlock)); }}.join();
     EXPECT_EQ(seeds.size(), 4U);
+}
+
+// The caller of StartSpan may be between a system call and its errno check.
+TEST(IdSeedTest, ErrnoIsLeftAlone)
+{
+    errno = EBADF;
+    (void)mts::MakeIdSeed(&WouldBlock);
+    EXPECT_EQ(errno, EBADF);
 }
 
 // The engine never leaves the all-zero state, and an id must not be zero.

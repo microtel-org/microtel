@@ -57,7 +57,9 @@ Traces:
   xoshiro256++ engine per thread, seeded with 256 bits from `getrandom` on the
   thread's first id and again after a `fork()`, which it notices through
   `ForkGeneration` in [`provider_registry.hpp`](provider_registry.hpp) (issue
-  #655). An id is never all zeroes. No allocation, lock or system call per span.
+  #655). An id is never all zeroes. No allocation, lock or system call per span,
+  except that every id costs a `getpid` while the fork handler is not installed:
+  before its static initialiser has run, or if installing it failed.
 - `microtel::Tracer` and `microtel::Span` as `SdkTracer` and `SdkSpan`
   ([`sdk_tracer.cpp`](sdk_tracer.cpp), [`sdk_span.cpp`](sdk_span.cpp)).
   They reach the sampler, span processor and diagnostics sink through raw
@@ -212,7 +214,8 @@ left the structure as an M3 implementation choice.
   the multi-provider case the old single slot could not serve.
 - `tests/unit/sdk/id_generator_test.cpp` covers the id engine, its seeding and
   the fallback seed; `fork_ids_test.cpp` forks, and checks that ids are unique
-  across the parent, its children and their children.
+  across the parent, its children and their children; `id_static_init_test.cpp`
+  generates ids on a thread while the fork handler is being installed.
 - `tests/unit/sdk/hot_reload_hammer_test.cpp` and `provider_setters_test.cpp`
   cover the setters; `tests/fuzz/provider_setters_fuzz.cpp` fuzzes their
   validation.

@@ -426,14 +426,21 @@ Concretely:
   first id, not in the handler. It covers a child that forks again, a fork from
   any thread, and a tracer obtained before the fork. If the handler could not be
   installed, or a static initialiser starts a span before it is, the process id
-  is compared instead, at one system call per id.
+  is compared instead, at one system call per id. Process ids repeat, so that
+  comparison can miss a fork: a double fork whose intermediate process generated
+  no id, once the grandparent's id has been given out again, or a child in a new
+  pid namespace.
 
   Up to v1.4 the engine was seeded once per thread, so all children of a parent
   that had started a span on the forking thread generated the same ids.
 
   Not covered: a child made by a raw `clone()` or by `_Fork()`, which run no
   `pthread_atfork` handler, and an application's own child handler that starts a
-  span and was registered before microtel's.
+  span and runs before microtel's. Child handlers run in the order in which they
+  were registered. With microtel linked statically, a handler that the
+  application registers during static initialisation usually runs first, because
+  the application's objects normally come before the archive on the link line and
+  are initialised in that order. Register it from `main`, or start no span in it.
 - There is **no parent and no prepare handler.** The rule previously asked the
   parent handler to "record a diagnostic that fork was observed"; there is
   nothing to record it to. `LogImpl` has no production call sites and is not

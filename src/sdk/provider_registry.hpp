@@ -139,6 +139,12 @@ void MarkForkedChildProviders() noexcept;
 /// @brief `ForkGeneration` without the child handler: the process id, tagged so
 ///        that it never equals a count of handler runs. Costs a system call.
 ///
+/// Weaker than the count, because process ids repeat. A process can inherit
+/// state from an ancestor with its own id and not notice: after a double fork
+/// whose intermediate process never used the state, if the ancestor has exited
+/// and its id was given out again, or in a new pid namespace, where ids start
+/// again at 1.
+///
 /// @threadsafety Thread-safe.
 [[nodiscard]] std::uint64_t ForkGenerationFromPid() noexcept;
 

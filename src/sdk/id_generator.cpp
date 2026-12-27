@@ -10,11 +10,13 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <limits>
 
 #include <sys/random.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace microtel::sdk
@@ -50,15 +52,19 @@ template <typename Clock>
 /// No address and no `AT_RANDOM` goes in, though both hold random bits: an
 /// engine's state can be worked out from its ids, and ids are public. They
 /// would give away the address-space layout and the stack canary.
+///
+/// Never all zeroes, the one state an `IdEngine` cannot leave.
 [[nodiscard]] IdSeed MakeFallbackSeed() noexcept
 {
-    static std::atomic<std::uint64_t> s_count{0};
+    constinit static std::atomic<std::uint64_t> s_count{0};
     constexpr unsigned kPidShift = 32;
+    // By number: glibc has the `gettid` function only since 2.30, and RHEL 8 has
+    // 2.28. Through `uint32_t`, so that no id is sign-extended over the other.
+    const auto tid = static_cast<std::uint32_t>(::syscall(SYS_gettid));
     IdSeed seed{
         Ticks<std::chrono::system_clock>(),
         Ticks<std::chrono::steady_clock>(),
-        (static_cast<std::uint64_t>(::getpid()) << kPidShift) |
-            static_cast<std::uint64_t>(::gettid()),
+        (std::uint64_t{static_cast<std::uint32_t>(::getpid())} << kPidShift) | tid,
         s_count.fetch_add(1, std::memory_order_relaxed),
     };
     // Spread every input over every word of the seed.
@@ -72,6 +78,7 @@ template <typename Clock>
         all += kGoldenGamma;
         word = Mix(word + all);
     }
+    seed.front() |= 1U;
     return seed;
 }
 
@@ -128,11 +135,18 @@ std::uint64_t IdEngine::Next() noexcept
 
 IdSeed MakeIdSeed(EntropySource source) noexcept
 {
+    // Starting a span must not change the caller's errno.
+    const int saved_errno = errno;
     IdSeed seed{};
     // The kernel answers a request this small in full or not at all.
     const bool filled =
         source(seed.data(), sizeof(seed), GRND_NONBLOCK) == static_cast<ssize_t>(sizeof(seed));
-    return filled && seed != IdSeed{} ? seed : MakeFallbackSeed();
+    if (!filled || seed == IdSeed{})
+    {
+        seed = MakeFallbackSeed();
+    }
+    errno = saved_errno;
+    return seed;
 }
 
 TraceId DrawTraceId(IdEngine& engine) noexcept

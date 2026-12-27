@@ -484,6 +484,15 @@ microtel_add_test(
 target_include_directories(id_generator_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# Issue #655: ids generated while the fork handler is being installed. Its own
+# binary, because that happens once, before main. TSAN is the point.
+microtel_add_test(
+    NAME    id_static_init_test
+    SOURCES id_static_init_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(id_static_init_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
 # Issue #655: ids stay unique across fork(). Forks, like fork_safety_test.
 microtel_add_test(
     NAME    fork_ids_test

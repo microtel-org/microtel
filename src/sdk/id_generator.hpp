@@ -46,10 +46,12 @@ using EntropySource = ssize_t (*)(void* buffer, std::size_t length, unsigned int
 /// @brief A fresh seed: 256 bits from @p source.
 ///
 /// @p source is asked not to block. If it cannot answer (early in boot, an old
-/// kernel, a seccomp filter) or answers all zeroes, the seed is made from the wall and monotonic
-/// clocks, the process and thread ids and a per-process count. Such seeds still
-/// differ between the processes and threads of a host, but hold far fewer than
-/// 256 random bits.
+/// kernel, a seccomp filter) or answers all zeroes, the seed is made from the
+/// wall and monotonic clocks, the process and thread ids and a per-process
+/// count. Such seeds still differ between the processes and threads of a host,
+/// but hold far fewer than 256 random bits.
+///
+/// @return a seed that is never all zeroes. `errno` is left as it was.
 ///
 /// @threadsafety Thread-safe. Allocates nothing and never throws.
 [[nodiscard]] IdSeed MakeIdSeed(EntropySource source) noexcept;
@@ -64,8 +66,11 @@ using EntropySource = ssize_t (*)(void* buffer, std::size_t length, unsigned int
 /// @brief A new trace id from the calling thread's engine.
 ///
 /// The engine is seeded on the thread's first id, and again on its first id in
-/// a forked child (issue #655; `docs/threading-model.md` §7). Those are the
-/// only calls that make a system call; none allocates or takes a lock.
+/// a forked child (issue #655; `docs/threading-model.md` §7). No call allocates
+/// or takes a lock, and only those that seed make a system call, with one
+/// exception: while the `pthread_atfork` child handler is not installed (before
+/// its static initialiser has run, or if installing it failed), every id costs
+/// a `getpid`, and `ForkGenerationFromPid`'s limits apply.
 ///
 /// @threadsafety Thread-safe.
 [[nodiscard]] TraceId GenerateTraceId() noexcept;
