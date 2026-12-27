@@ -80,10 +80,16 @@ private:
 
 /// @brief Parent-based sampler.
 ///
-/// If the parent context exists and is sampled, samples; otherwise falls back
-/// to `root`. The four standard variants are constructed by passing
-/// `MakeAlwaysOnSampler()`, `MakeAlwaysOffSampler()`, `MakeTraceIdRatioSampler(r)`,
-/// or another sampler as `root`.
+/// Follows the parent's decision, whether the parent is local or remote: a
+/// sampled parent samples, and one that is not sampled drops. Asks `root` only
+/// when there is no valid parent. These are OpenTelemetry's defaults for its
+/// four parent cases; per-case samplers are not offered (ICP 0058).
+///
+/// Up to v1.4 a parent that was not sampled asked `root` as well (#643). With
+/// an always-on root, that behaviour is `MakeAlwaysOnSampler()` alone.
+///
+/// @param root sampler for spans that start a trace, for example
+///        `MakeAlwaysOnSampler()` or `MakeTraceIdRatioSampler(r)`.
 [[nodiscard]] SamplerHandle MakeParentBasedSampler(SamplerHandle root);
 
 // --- Rule combinators ---------------------------------------------------

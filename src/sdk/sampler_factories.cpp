@@ -285,10 +285,10 @@ namespace
 
 /// @brief Composite sampler that delegates based on the parent context.
 ///
-/// v1 simplification (per `include/microtel/sampler.hpp`): if the parent
-/// context is valid (non-zero TraceId + SpanId) and marked sampled, the
-/// result is `RecordAndSample` regardless of the root sampler's view.
-/// Otherwise the decision is delegated to the configured `root` sampler.
+/// A valid parent context (non-zero TraceId + SpanId), remote or local,
+/// decides: `RecordAndSample` if it is sampled and `Drop` if it is not. These
+/// are OpenTelemetry's defaults for its four parent cases (ICP 0058). Without
+/// a valid parent the configured `root` sampler decides.
 ///
 /// Description includes the root sampler's description so traces of
 /// `ParentBasedSampler{AlwaysOnSampler}` etc. are self-describing.
@@ -308,10 +308,12 @@ public:
     [[nodiscard]] internal::SamplingResult ShouldSample(
         const internal::SamplingContext& ctx) const noexcept override
     {
-        if (ctx.parent.IsValid() && ctx.parent.trace_flags.IsSampled())
+        if (ctx.parent.IsValid())
         {
             return internal::SamplingResult{
-                .decision = internal::SamplingDecision::RecordAndSample,
+                .decision = ctx.parent.trace_flags.IsSampled()
+                                ? internal::SamplingDecision::RecordAndSample
+                                : internal::SamplingDecision::Drop,
                 .additional_attributes = {},
                 .trace_state = std::nullopt,
             };

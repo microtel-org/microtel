@@ -487,11 +487,13 @@ public:
 };
 ```
 
-`SamplingContext` carries: parent context (TraceId, SpanId, sampled flag, TraceState), span kind, span name, initial attributes, links.
+`SamplingContext` carries: parent context (TraceId, SpanId, sampled flag, TraceState), span kind, span name, initial attributes, links, and the TraceId the new span will have, which is the one it propagates whether or not it is sampled.
 
 **Preconditions.** `ctx` is well-formed.
 
-**Postconditions.** Returns a `SamplingResult` with a definite decision. The sampler does not mutate any state observable to other callers.
+**Postconditions.** Returns a `SamplingResult` with a definite decision. The sampler does not mutate any state observable to other callers. `trace_state` applies whatever the decision: the context of a dropped span carries it too.
+
+**`ParentBased`** follows a valid parent context, remote or local: sampled gives `RecordAndSample` and not sampled gives `Drop`. It asks its root only when there is no valid parent ([ICP 0058](icps/0058-unsampled-parents-and-contexts.md)).
 
 **Invariants.** `ShouldSample` is a pure function of its input plus optional sampler-internal state (e.g., `TraceIdRatio`'s threshold). Concurrent calls are safe.
 
