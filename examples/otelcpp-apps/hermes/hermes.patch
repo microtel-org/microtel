@@ -13,7 +13,7 @@ Authors changed. The changes are under the same licence.
 SPDX-License-Identifier: MIT
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c693d56..5464846 100644
+index c693d56..0d131a7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1,13 +1,27 @@
@@ -41,7 +41,7 @@ index c693d56..5464846 100644
 +FetchContent_MakeAvailable(microtel)
 +# Every hermes library includes opentelemetry-cpp's headers, and all of them must
 +# see the definitions that the shim target carries.
-+link_libraries(microtel_sdk microtel_otelcpp_shim)
++link_libraries(microtel_otelcpp_shim)
 +
  add_compile_options(
      "-Wall"
@@ -119,6 +119,21 @@ index 365747f..060f3a1 100644
      ssl
      crypto
      dl
+diff --git a/src/o11y/CMakeLists.txt b/src/o11y/CMakeLists.txt
+index 2b6349f..bb13928 100644
+--- a/src/o11y/CMakeLists.txt
++++ b/src/o11y/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified in 2026 by The microtel Authors: links microtel, which it sets up.
+ add_library(hermes-o11y
+ STATIC
+     observability.cpp
+@@ -12,3 +13,5 @@ PRIVATE
+ INTERFACE
+     ${CMAKE_CURRENT_SOURCE_DIR}
+ )
++
++target_link_libraries(hermes-o11y PRIVATE microtel::microtel)
 diff --git a/src/o11y/metrics.cpp b/src/o11y/metrics.cpp
 index 21f4e09..1d710d9 100644
 --- a/src/o11y/metrics.cpp

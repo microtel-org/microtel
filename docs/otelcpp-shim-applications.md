@@ -8,12 +8,7 @@ scripts and the commands are in
 [`examples/otelcpp-apps`](../examples/otelcpp-apps/) and
 [`examples/otel-demo-currency`](../examples/otel-demo-currency/).
 
-**Two faults in microtel's SDK made sampling wrong** in these runs for an application that
-uses a parent-based sampler or records fewer than all traces: see [two sampling
-faults](#two-sampling-faults). Both are fixed since; Traffic Server has not been run
-again yet. They showed up in Traffic Server, the only one of these
-applications that configures a sampler. Everything else that the original builds
-exported, the microtel builds exported too.
+Everything that the original builds exported, the microtel builds exported too.
 
 ## Results
 
@@ -22,26 +17,11 @@ exported, the microtel builds exported too.
 | OpenTelemetry Demo, currency service | 3.2.0, `a099e92` | Traces, metrics, logs | See its [README](../examples/otel-demo-currency/README.md#results) | Same | Same |
 | [hermes](https://github.com/jgomezselles/hermes), an HTTP/2 load generator, MIT | `f39acb0`, opentelemetry-cpp 1.23.0 | Traces, metrics | Everything the application records: 286 fields equal, 35 known differences, none unexpected. Every request that reached the server carried a `traceparent`, and those whose span was exported matched it. The counters and the histogram's count equal the totals hermes prints. hermes's own 194 unit tests pass | [Below](#hermes) | TLS to the server; runs longer than about 5 seconds; more than 20 requests a second |
 | [CLP](https://github.com/y-scope/clp)'s `clp-s`, a search tool for compressed logs, Apache-2.0 | `4365bdd`, opentelemetry-cpp 1.27.0 | Traces | A process that ends in about 0.2 seconds and exports only while it shuts down: the span of each of 12 searches arrived. 566 fields equal, 60 known differences, none unexpected. Service name and endpoint from the OpenTelemetry variables; the search results and exit status are the same with no collector | A newer compiler; [below](#clp-s) | Its option to write spans to stderr, which microtel does not have; `clp-s` started by CLP's own services; its unit tests |
-| [Traffic Server](https://github.com/apache/trafficserver)'s `otel_tracer` plugin, a caching proxy, Apache-2.0 | `cb2fd21`, opentelemetry-cpp 1.19.0 | Traces | **Sampling does not work correctly**: see the next column. What does: the shim inside a plugin that the server loads; every field of the spans that should be sent; B3 headers read in both forms, and written for spans that are sampled; the share of traces sampled; the span of a request made just before the server stops. 417 fields equal, 75 known differences, none unexpected; 10 of the 75 are the sampling faults | **Nothing in the plugin can fix [two sampling faults](#two-sampling-faults)**: traces that the caller left out are recorded, and unsampled ones lose their B3 headers. The plugin's own changes are [below](#traffic-servers-otel_tracer-plugin) | Whether both SDKs sample the same trace ids at one ratio; HTTP/2 and TLS; the server's own process manager; load |
+| [Traffic Server](https://github.com/apache/trafficserver)'s `otel_tracer` plugin, a caching proxy, Apache-2.0 | `cb2fd21`, opentelemetry-cpp 1.19.0 | Traces | The shim inside a plugin that the server loads; every field of the spans; B3 headers read in both forms and written for every request; a parent-based sampler that follows the caller, and samples about half of the new traces at a ratio of 0.5; the span of a request made just before the server stops. 424 fields equal, 65 known differences, none unexpected | [Below](#traffic-servers-otel_tracer-plugin) | Whether both SDKs sample the same trace ids at one ratio; HTTP/2 and TLS; the server's own process manager; load |
 
 "Known differences" are the ones listed on this page, faults in microtel included, so
 "none unexpected" does not mean "none". Each comparison ends with the faults it met.
 It fails if a capture is empty or incomplete, or if any other field differs.
-
-## Two sampling faults
-
-**Fixed by [ICP 0058](icps/0058-unsampled-parents-and-contexts.md).** This section
-describes the versions up to v1.4 and the results on this page, which are from before
-the fix. Both were in microtel's SDK, not in the shim, so native code was affected too.
-
-| What goes wrong | Effect |
-|---|---|
-| [#643](https://github.com/microtel-org/microtel/issues/643): `MakeParentBasedSampler` asks its root sampler when the parent is not sampled. OpenTelemetry's default is not to sample then | A trace that the caller chose not to sample, or said nothing about, can be recorded all the same, and the next service is told to sample it. This happens at any root ratio above zero, as often as the ratio says, and always with a root that samples everything. The original does neither |
-| [#644](https://github.com/microtel-org/microtel/issues/644): a span that is not sampled has no trace or span id | No trace context is passed on, so the next service starts another trace and decides for itself. A span started inside the unsampled span's `trace::Scope` also becomes a root of its own and can be sampled. A log written inside that scope has no trace or span id. The original passes the ids on, marked as not sampled |
-
-In Traffic Server at the default ratio of 1.0, all three requests whose B3 headers said
-not to sample, or did not say, got a span and were passed on with `X-B3-Sampled: 1`. At
-a ratio of 0.5, 213 of 400 requests were passed on without B3 headers.
 
 ## Differences in every application
 
@@ -53,8 +33,8 @@ a ratio of 0.5, 213 of 400 requests were passed on without B3 headers.
 ## What each application needed
 
 All of them replace the code that builds the SDK, compile as C++20, and link
-`microtel_sdk` and `microtel_otelcpp_shim` where they linked opentelemetry-cpp's
-libraries. (`microtel_sdk` is the library behind `microtel::microtel`, the supported name.) No call that starts a span or records a measurement changed. What
+`microtel_otelcpp_shim` and `microtel::microtel` where they linked opentelemetry-cpp's
+libraries. No call that starts a span or records a measurement changed. What
 else came up:
 
 ### hermes
@@ -69,6 +49,7 @@ nghttp2, 1.45.1 from hermes's build image, serves both hermes and microtel.
 | Uses `http://localhost:4318` when the URL is empty | microtel has no default endpoint. Only hermes's unit tests pass an empty URL |
 | `stats.hpp` includes two API headers instead of `sdk/metrics/sync_instruments.h` | It used the SDK header only for what that includes |
 | Links the shim to every target | Each hermes library includes API headers, and all must see the same `OPENTELEMETRY_STL_VERSION` |
+| Links `microtel::microtel` to `hermes-o11y` only | That library builds the providers |
 | Calls `Shutdown` on microtel's provider | hermes cast the global provider to the SDK's class to flush it |
 
 One known difference is specific to metrics: microtel sends an instrument that
@@ -109,10 +90,18 @@ What else the runs showed:
 Patch:
 [`trafficserver.patch`](../examples/otelcpp-apps/trafficserver/trafficserver.patch).
 
-The plugin uses a parent-based sampler over a ratio sampler, so it meets both
-[sampling faults](#two-sampling-faults). The share of traces sampled is right: 187 of 400,
-against 208 in the original, at a ratio of 0.5. Every one of those requests was passed
-on with the ids of its span.
+The plugin uses a parent-based sampler over a ratio sampler. At a ratio of 0.5, 174 of
+400 new traces were sampled, against 208 in the original; both are chance. Every
+request, sampled or not, was passed on with B3 headers that carry its ids and the
+decision.
+
+**History.** The first comparison, with a build from before v1.5.0, found two sampling
+faults in microtel's SDK: a request that the caller had chosen not to sample was sampled
+([#643](https://github.com/microtel-org/microtel/issues/643)), and one that was not
+sampled was passed on without headers
+([#644](https://github.com/microtel-org/microtel/issues/644)).
+[ICP 0058](icps/0058-unsampled-parents-and-contexts.md) fixed both, and `compare.py`
+fails if either comes back.
 
 | Change | Why |
 |---|---|
