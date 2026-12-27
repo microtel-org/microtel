@@ -48,7 +48,7 @@ The shim is **not for you yet** if you depend on any of these:
 |---|---|
 | opentelemetry-cpp's ABI v2, synchronous gauges (`CreateInt64Gauge`, `CreateDoubleGauge`) or `Span::AddLink()` | The shim implements ABI v1 only. For a gauge, an observable gauge works |
 | Bound instruments (`Counter::Bind()`) | Not implemented |
-| Histogram buckets, an aggregation or a description set with a **view** | `WithView` can rename a metric, keep only some attributes, or drop it, nothing more ([#298](https://github.com/microtel-org/microtel/issues/298)). Every histogram gets OpenTelemetry's 15 default boundaries, 0 to 10,000, which suit milliseconds and not seconds |
+| Histogram buckets, an aggregation or a description set with a **view** | `WithView` can rename a metric, keep only some attributes, or drop it, nothing more ([#661](https://github.com/microtel-org/microtel/issues/661), [#298](https://github.com/microtel-org/microtel/issues/298)). Every histogram gets OpenTelemetry's 15 default boundaries, 0 to 10,000, which suit milliseconds and not seconds |
 | An HTTP proxy to reach the collector | `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are **ignored without a warning**. opentelemetry-cpp honours them |
 | OTLP as JSON (`http/json`) | microtel sends protobuf only, and `Build()` fails |
 | Your own `SpanProcessor`, `SpanExporter`, `LogRecordProcessor`, `MetricReader` or other SDK subclass | They belong to the SDK that you are removing |
@@ -115,6 +115,7 @@ and microtel's `Build()` fails instead.
 > either, and microtel **logs no failed export**: look at
 > `GetExporterHealth().last_error_message`, such as `connection refused`, which does
 > not name the port. To fail at startup instead, call `Connect()` and check its result.
+> ([#659](https://github.com/microtel-org/microtel/issues/659))
 
 `RegisterGlobally` keeps the provider alive until the process ends. To build another
 one, in a test or a reload, shut the first one down, call `UnregisterGlobally()` and
@@ -210,8 +211,8 @@ target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microte
 
 ### vcpkg and Conan: define the shim target once
 
-A package has microtel's libraries and the shim's headers, but **no shim target**:
-the shim has to be compiled in your build, against your settings
+A package has microtel's libraries and the shim's headers, but **no shim target**
+([#662](https://github.com/microtel-org/microtel/issues/662)): the shim has to be compiled in your build, against your settings
 ([ICP 0014](icps/0014-otelcpp-shim-and-rule-13.md)). Save this as
 `cmake/MicrotelOtelcppShim.cmake`. It defines the target that the other two ways give
 you:
@@ -339,7 +340,8 @@ with the matching `SdkBuilder` calls and `microtel.toml` keys, is in
 | `OTEL_TRACES_SAMPLER` | Not read. opentelemetry-cpp does not read it either |
 
 **Values are strict.** Write them in lower case: `GRPC` or `DELTA` makes `Build()`
-fail, and `GZIP` sends uncompressed without a warning. A list with a broken entry, such as
+fail, and `GZIP` sends uncompressed without a warning
+([#660](https://github.com/microtel-org/microtel/issues/660)). A list with a broken entry, such as
 `OTEL_RESOURCE_ATTRIBUTES=a=1,b`, or a header that microtel sets itself, such as
 `host`, also makes `Build()` fail. Print the error, as the startup code above does:
 otherwise all telemetry is gone without a trace.
@@ -458,7 +460,7 @@ is absent.
 | `Tracer::ForceFlush` | Flushes all three signals, not only spans |
 | Flush or close with a timeout of 0 | Does not wait. opentelemetry-cpp waits without limit |
 | `RemoveCallback`, or destroy an observable instrument | Waits for a callback that is running, as opentelemetry-cpp does. **Do not hold a lock that the callback takes**: both would wait forever |
-| Flush or shut down from inside an observable callback | Hangs, or ends the process. Do it elsewhere |
+| Flush or shut down from inside an observable callback | Hangs, or ends the process ([#663](https://github.com/microtel-org/microtel/issues/663)). Do it elsewhere |
 | Use a parent-based sampler | It follows the caller's decision, and asks the root sampler only when there is no caller, as opentelemetry-cpp does by default. Separate samplers for each parent case are not available |
 | Sample fewer than all traces | A span that is not sampled still has ids and passes its context on, marked as not sampled. Such a span costs no allocation until 65,536 of them are alive at once |
 | Give a sampler or a span limit | Set it on `SdkBuilder`. A log record keeps at most 128 attributes, which cannot be changed. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
@@ -481,13 +483,16 @@ Open issues that a migration can meet:
 | [#647](https://github.com/microtel-org/microtel/issues/647): GCC 11 fails on `<format>`, without a clear message | Use GCC 13 or Clang 18 |
 | [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds. After `RegisterGlobally` that is when the process exits, after `main` | Lower `TimeoutOptions::per_export` for a command-line tool |
 | [#649](https://github.com/microtel-org/microtel/issues/649): code cannot give one signal's full URL | Give `WithEndpoint` the base URL, or use the environment variable |
+| [#655](https://github.com/microtel-org/microtel/issues/655): if a process starts a span and then forks, its children all generate the same trace and span ids | Fork before the first span |
+| [#666](https://github.com/microtel-org/microtel/issues/666): in a forked child, destroying the provider inherited from the parent hangs. After `RegisterGlobally` that includes a normal exit | Fork before you build a provider. Otherwise build a new one in the child, keep the old one alive, and leave with `_exit` ([how](sequences/fork-survival.md)) |
+| [#663](https://github.com/microtel-org/microtel/issues/663): a flush or shutdown from inside an observable callback hangs or ends the process | Do it elsewhere |
+| [#664](https://github.com/microtel-org/microtel/issues/664): calling `Observe` on an `ObserverResult` kept after its callback returned is a use after free | Do not keep it |
+| [#659](https://github.com/microtel-org/microtel/issues/659), [#660](https://github.com/microtel-org/microtel/issues/660): a URL without a port, and values not in lower case | Write the port; use lower case |
 
 ## Worked examples
 
 Real applications, each built both ways and compared field by field. None needed a
 change to a call that starts a span, records a measurement or writes a log.
-Their patches name `microtel_sdk`, the library behind `microtel::microtel`. Use
-`microtel::microtel`, which is the supported name.
 [`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results.
 
 | Application | Signals | What it needed besides the startup code and the build | Patch |
