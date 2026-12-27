@@ -38,6 +38,7 @@
 #include "exporter/otlp_metric_exporter.hpp"
 #include "exporter/transport_shutdown.hpp"
 #include "sdk/batch_span_processor.hpp"
+#include "sdk/fork_aware.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
 #include "sdk/leaf_options.hpp"
 #endif
@@ -1412,7 +1413,7 @@ Expected<std::shared_ptr<Provider>, ConfigError> SdkBuilder::Impl::Assemble(
         args.EnableLeafReceiver(cfg.concentrator);
     }
 #endif
-    auto provider = std::make_shared<sdk::SdkProvider>(std::move(args));
+    auto provider = sdk::MakeForkAware<sdk::SdkProvider>(std::move(args));
 
     // --- Step 12: claim the profile -----------------------------------------
     // After construction, because the name is compared against providers that

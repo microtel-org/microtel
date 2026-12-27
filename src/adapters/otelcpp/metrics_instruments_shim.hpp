@@ -23,6 +23,8 @@
 #include <opentelemetry/metrics/observer_result.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/unique_ptr.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 /// @file
 /// Instrument shims: otel-cpp sync and observable metric instruments (ABI v1)
@@ -265,8 +267,16 @@ public:
     ///          the lock and this waits for the callback. Nor may callbacks of
     ///          two instruments of different providers, which collect on their
     ///          own threads, each remove from the other.
+    ///
+    /// In a forked child this does nothing. The threads that collect do not
+    /// exist there, so no callback runs again, and one that was running at the
+    /// fork never ends (issue #666).
     void Remove(opentelemetry::metrics::ObservableCallbackPtr callback, void* state)
     {
+        if (InForkedChild())
+        {
+            return;
+        }
         const std::scoped_lock cycle{m_cycle_mu};
         const std::scoped_lock lock{m_mu};
         std::erase_if(m_callbacks,
@@ -277,6 +287,10 @@ public:
     /// @brief Remove every callback, with `Remove`'s guarantee and warning.
     void Clear()
     {
+        if (InForkedChild())
+        {
+            return;
+        }
         const std::scoped_lock cycle{m_cycle_mu};
         const std::scoped_lock lock{m_mu};
         m_callbacks.clear();
@@ -335,6 +349,11 @@ private:
         [[nodiscard]] bool operator==(const Entry&) const = default;
     };
 
+    [[nodiscard]] bool InForkedChild() const noexcept
+    {
+        return ::getpid() != m_pid;
+    }
+
     [[nodiscard]] bool Contains(const Entry& entry)
     {
         const std::scoped_lock lock{m_mu};
@@ -345,6 +364,7 @@ private:
     std::mutex m_mu;                  ///< guards m_callbacks
     std::vector<Entry> m_callbacks;
     ShimOptions m_options;
+    pid_t m_pid = ::getpid();  ///< the process whose threads collect
 };
 
 /// @brief otel `ObservableInstrument` fronting a registry; the paired

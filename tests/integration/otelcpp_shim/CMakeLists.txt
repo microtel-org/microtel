@@ -26,4 +26,12 @@ if(MICROTEL_BUILD_OTELCPP_SHIM)
     target_compile_options(otelcpp_wire_conformance_test PRIVATE
         -include ${MICROTEL_UPB_RENAME_HEADER}
         -Wno-missing-field-initializers)
+
+    # Issue #666: a forked child with a globally registered Provider.
+    microtel_add_integration_test(
+        NAME    otelcpp_fork_test
+        SOURCES fork_test.cpp
+        LIBS    microtel_otelcpp_shim microtel_sdk)
+    target_include_directories(otelcpp_fork_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
 endif()

@@ -25,6 +25,7 @@
 
 #include "exporter/transport_shutdown.hpp"
 #include "sdk/diagnostics_counters.hpp"
+#include "sdk/fork_aware.hpp"
 #include "sdk/log_pipeline.hpp"
 #include "sdk/metric_attribute_set.hpp"
 #include "sdk/trace_pipeline.hpp"
@@ -177,6 +178,12 @@ struct SdkProviderArgs
 /// shared with the tracers this provider hands out (`TracePipeline`), so they
 /// go last — here, or later with the last tracer or span still holding them.
 ///
+/// **In a forked child none of that happens.** `SdkBuilder::Build` creates the
+/// provider with `MakeForkAware`, and the provider the pipelines it shares, so
+/// a child that lets go of an inherited one abandons it, whole, without running
+/// `~SdkProvider`; and `Shutdown` there returns `AlreadyShutDown` at once
+/// (issue #666, `docs/sequences/fork-survival.md`).
+///
 /// @threadsafety Thread-safe. All methods may be called from any thread.
 class SdkProvider final : public microtel::Provider
 {
@@ -296,9 +303,13 @@ public:
     /// that check it drop instead of touching that state
     /// (`docs/threading-model.md` §7).
     ///
+    /// It also closes the span processor, whose mutex such a thread may hold,
+    /// so that a span ending in the child cannot block on it.
+    ///
     /// @note Runs in the child of `fork()`, where only async-signal-safe
-    ///       operations are permitted: this does nothing but a relaxed-release
-    ///       store to an atomic. It takes no lock and allocates nothing.
+    ///       operations are permitted: this does nothing but stores to memory
+    ///       (`BatchProcessorBase::CloseInForkedChild`). It takes no lock and
+    ///       allocates nothing.
     void MarkForkedChild() noexcept;
 
 private:
@@ -329,6 +340,8 @@ private:
     ///        the timeout counter is recorded once for the whole call rather
     ///        than once per arm.
     [[nodiscard]] Status FlushPipeline(std::chrono::milliseconds timeout) noexcept;
+    /// @brief `Shutdown`, in the process that built this provider.
+    [[nodiscard]] Status ShutdownPipeline(std::chrono::milliseconds timeout) noexcept;
     /// @brief Build the metric producer and, with a metric exporter and
     ///        @p with_reader, the reader that collects from it: from the
     ///        composite of it and the leaf metrics queue when there is one
@@ -393,6 +406,9 @@ private:
     /// the same one every other component here has (see `OtlpExporter::
     /// m_shutdown`); it does not eliminate it.
     std::atomic<bool> m_shut_down{false};
+    /// Tells `Shutdown` that it runs in a forked child. Apart from the flag
+    /// above, which says no more than that `Shutdown` has begun.
+    ProcessMark m_process;
     // Encoder is stateless; no teardown order concern.
     std::unique_ptr<internal::IOtlpEncoder> m_encoder;
     std::unique_ptr<internal::IAuthProvider> m_auth;

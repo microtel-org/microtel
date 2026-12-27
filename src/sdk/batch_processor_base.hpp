@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -159,6 +160,23 @@ public:
         {
             m_worker.join();
         }
+    }
+
+    /// @brief Refuse every later record, from the fork child handler.
+    ///
+    /// Another thread of the parent may have held `m_mu` at the fork, and no
+    /// thread of the child will ever release it. So it is not locked but made
+    /// anew: with it, a span that ends in the child, as its handle is released
+    /// if not before, drops as `PostShutdown` instead of blocking for ever
+    /// (issue #666). What the lock guards is not looked at again: every entry
+    /// point reads `m_shutdown` first.
+    ///
+    /// @pre The calling thread is the only one, and does not hold `m_mu`.
+    /// @note Async-signal-safe: two stores, in effect. No lock, no allocation.
+    void CloseInForkedChild() noexcept
+    {
+        std::construct_at(&m_mu);
+        m_shutdown = true;
     }
 
 protected:
