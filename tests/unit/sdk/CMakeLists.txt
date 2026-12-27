@@ -693,6 +693,15 @@ if(MICROTEL_WITH_CONCENTRATOR)
         -Wno-missing-field-initializers)
 
     microtel_add_test(
+        NAME    leaf_logs_pipeline_test
+        SOURCES leaf_logs_pipeline_test.cpp
+        LIBS    microtel_sdk microtel_encoder)
+    target_include_directories(leaf_logs_pipeline_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(leaf_logs_pipeline_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
         NAME    leaf_boot_test
         SOURCES leaf_boot_test.cpp
         LIBS    microtel_sdk)

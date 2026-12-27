@@ -281,8 +281,8 @@ struct LeafReceiverOptions
 };
 
 /// @brief Receives OTLP payloads from leaves and feeds their spans, and their
-///        metric points, when the Provider has a metrics pipeline, into the
-///        Provider's pipelines (§3; `docs/leaf-metrics-logs-design.md` §4).
+///        metric points and log records, when the Provider has a pipeline for
+///        that signal, into the Provider's pipelines (§3; `docs/leaf-metrics-logs-design.md` §4).
 ///
 /// Obtained from `Provider::GetLeafReceiver()`. microtel opens no socket: the
 /// application owns the transport and hands each payload to `Ingest`.

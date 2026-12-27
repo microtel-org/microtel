@@ -443,7 +443,9 @@ TEST(ExportTransportBuilderTest, WithALeafReceiver_TheProvidersOwnLogBatchesAreN
     EXPECT_EQ(provider->Shutdown(5s), mt::Status::Completed);
 }
 
-TEST(ExportTransportBuilderTest, ALeafReceiverAddsOneWorkerForLeafLogs)
+// The leaf log exporter's worker, and the log processor's: the receiver takes
+// logs from the start, so it does not wait for a GetLogger.
+TEST(ExportTransportBuilderTest, ALeafReceiverAddsTheLeafLogExporterAndTheLogProcessor)
 {
     const auto threads_with = [](bool leaf_receiver)
     {
@@ -456,7 +458,7 @@ TEST(ExportTransportBuilderTest, ALeafReceiverAddsOneWorkerForLeafLogs)
         EXPECT_TRUE(provider.has_value());
         return mtt::ThreadsStartedSince(before);
     };
-    EXPECT_EQ(threads_with(true), threads_with(false) + 1U);
+    EXPECT_EQ(threads_with(true), threads_with(false) + 2U);
 }
 
 #endif

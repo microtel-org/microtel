@@ -33,6 +33,7 @@
 #include "sdk/sdk_meter.hpp"
 #include "sdk/sdk_tracer.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
+#include "wire/encoder/otlp_logs_decoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
@@ -87,12 +88,23 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
                                .max_leaves = options->max_leaves});
 }
 
+/// Whether a live receiver can take logs, given whether there is a log
+/// exporter to send them to.
+[[nodiscard]] bool TakesLeafLogs(SdkProviderArgs& args, bool logs) noexcept
+{
+    return logs && LiveReceiverOptions(args) != nullptr && args.leaf_logs_decoder != nullptr;
+}
+
 /// The live receiver, when the args ask for one and it can be built.
+/// @param logs the log pipeline, and @p blp its processor, when the receiver
+///        takes logs; else null.
 [[nodiscard]] std::shared_ptr<SdkLeafReceiver> MakeLeafReceiver(
     SdkProviderArgs& args,
     const std::shared_ptr<TracePipeline>& trace,
     BatchSpanProcessor* bsp,
-    const std::shared_ptr<LeafPipeline>& leaves)
+    const std::shared_ptr<LeafPipeline>& leaves,
+    const std::shared_ptr<LogPipeline>& logs,
+    BatchLogRecordProcessor* blp)
 {
     LeafReceiverOptions* const options = LiveReceiverOptions(args);
     if (options == nullptr)
@@ -113,6 +125,14 @@ constexpr auto kProviderDestructorTimeout = std::chrono::milliseconds(5000);
         deps.owner = leaves;
         deps.metrics_decoder = std::move(args.leaf_metrics_decoder);
         deps.metrics_sink = &leaves->metrics;
+    }
+    if (logs != nullptr)
+    {
+        // An owner of its own: `owner` keeps the other two signals alive.
+        deps.logs_decoder = std::move(args.leaf_logs_decoder);
+        deps.log_owner = logs;
+        deps.log_processor = blp;
+        deps.batch_log_processor = blp;
     }
     return std::make_shared<SdkLeafReceiver>(std::move(*options), std::move(deps));
 }
@@ -145,6 +165,10 @@ void SdkProviderArgs::EnableLeafReceiver(const LeafReceiverOptions& options)
     if (metric_exporter != nullptr)
     {
         leaf_metrics_decoder = std::make_unique<wire::OtlpMetricsDecoder>();
+    }
+    if (log_exporter != nullptr)
+    {
+        leaf_logs_decoder = std::make_unique<wire::OtlpLogsDecoder>();
     }
 }
 #endif
@@ -181,7 +205,21 @@ SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
 {
 #ifdef MICROTEL_WITH_CONCENTRATOR
     m_leaf_pipeline = MakeLeafPipeline(args, m_trace, m_metric_exporter != nullptr);
-    if (auto live = MakeLeafReceiver(args, m_trace, m_batch_span_processor, m_leaf_pipeline);
+    {
+        const std::scoped_lock lk{m_logger_mu};
+        if (TakesLeafLogs(args, m_log_exporter != nullptr))
+        {
+            // Not left to the first GetLogger: the receiver hands records to
+            // it from the first payload on, and may run before any logger.
+            BuildLogPipelineLocked();
+        }
+    }
+    if (auto live = MakeLeafReceiver(args,
+                                     m_trace,
+                                     m_batch_span_processor,
+                                     m_leaf_pipeline,
+                                     m_log_pipeline,
+                                     m_log_batch_processor);
         live != nullptr)
     {
         m_sdk_leaf_receiver = live.get();
@@ -549,6 +587,22 @@ std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
     return entry;
 }
 
+void SdkProvider::BuildLogPipelineLocked()
+{
+    auto pipeline = std::make_shared<LogPipeline>();
+    // The aliasing constructor shares m_trace's ownership, so the sink
+    // lives while any logger does (issue #417) — as for tracers (#285).
+    pipeline->diagnostics =
+        std::shared_ptr<internal::IDiagnosticsSink>{m_trace, m_trace->diagnostics.get()};
+    auto built = std::make_unique<BatchLogRecordProcessor>(
+        m_log_exporter.get(), m_resource, m_log_batch_opts, pipeline->diagnostics.get());
+    // Published here, under m_logger_mu, where the owning unique_ptr is
+    // assigned — the borrowed pointer SetBatchOptions retunes (ICP 0026 §4).
+    m_log_batch_processor = built.get();
+    pipeline->processor = std::move(built);
+    m_log_pipeline = std::move(pipeline);
+}
+
 std::shared_ptr<microtel::Logger> SdkProvider::GetLogger(std::string_view name,
                                                          std::string_view version)
 {
@@ -566,28 +620,15 @@ std::shared_ptr<microtel::Logger> SdkProvider::GetLogger(std::string_view name,
         return m_noop_logger;
     }
     const std::scoped_lock lk{m_logger_mu};
-    BatchLogRecordProcessor* batch_processor = m_log_batch_processor;
     if (!m_log_pipeline)
     {
-        auto pipeline = std::make_shared<LogPipeline>();
-        // The aliasing constructor shares m_trace's ownership, so the sink
-        // lives while any logger does (issue #417) — as for tracers (#285).
-        pipeline->diagnostics =
-            std::shared_ptr<internal::IDiagnosticsSink>{m_trace, m_trace->diagnostics.get()};
-        auto built = std::make_unique<BatchLogRecordProcessor>(
-            m_log_exporter.get(), m_resource, m_log_batch_opts, pipeline->diagnostics.get());
-        batch_processor = built.get();
-        pipeline->processor = std::move(built);
-        m_log_pipeline = std::move(pipeline);
+        BuildLogPipelineLocked();
     }
     std::string key;
     key.reserve(name.size() + 1 + version.size());
     key.append(name);
     key += '\0';
     key.append(version);
-    // Published here, under m_logger_mu, where the owning unique_ptr is
-    // assigned — the borrowed pointer SetBatchOptions retunes (ICP 0026 §4).
-    m_log_batch_processor = batch_processor;
     auto& entry = m_loggers[key];
     if (!entry)
     {
