@@ -208,7 +208,11 @@ BootUpdate LeafTable::ObserveBoot(std::string_view id,
     }
     // Keyed on the epoch, so a reboot starts a fresh anchor (§5.4).
     const auto epoch = static_cast<std::int64_t>(update.decision.epoch);
-    if (sample.has_value())
+    if (sample.has_value() && update.decision.late)
+    {
+        update.anchor = entry.anchor.Current(epoch);
+    }
+    else if (sample.has_value())
     {
         update.anchor = entry.anchor.Update(
             BootSample{.boot_id = epoch, .offset = sample->offset, .at = sample->at},

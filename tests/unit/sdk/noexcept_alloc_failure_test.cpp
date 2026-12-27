@@ -22,6 +22,7 @@
 #include "microtel/internal/sampler.hpp"
 #include "microtel/leaf_receiver.hpp"
 #include "microtel/log_record.hpp"
+#include "microtel/log_sink.hpp"
 #include "microtel/provider.hpp"
 #include "microtel/resource.hpp"
 #include "microtel/sampler.hpp"
@@ -40,6 +41,7 @@
 #include "sdk/leaf_metrics_sink.hpp"
 #include "sdk/leaf_receiver.hpp"
 #include "wire/encoder/otlp_encoder.hpp"
+#include "wire/encoder/otlp_logs_decoder.hpp"
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
@@ -59,7 +61,9 @@
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -476,6 +480,68 @@ std::uint64_t QueueFullCount(const mts::DiagnosticsCounters& counters)
         static_cast<std::size_t>(mt::DropReason::QueueFull));
 }
 
+#ifdef MICROTEL_WITH_CONCENTRATOR
+
+/// A logs request of one record under @p resource.
+std::vector<std::byte> EncodedLog(std::vector<mt::KeyValue> resource)
+{
+    mt::LogRecord record;
+    record.body = std::string{"x"};
+    record.observed_time = std::chrono::system_clock::time_point{std::chrono::seconds{1}};
+    // A scope name too long to be inline, so that queueing the record
+    // allocates.
+    mt::wire::OtlpEncoder encoder;
+    const auto encoded = encoder.Encode(
+        mti::LogBatchHandle{std::vector<mt::LogRecord>{record},
+                            std::make_shared<const mt::Resource>(std::move(resource)),
+                            mti::InstrumentationScope{.name = LongValue(), .version = "1"}});
+    return {encoded.Bytes().begin(), encoded.Bytes().end()};
+}
+
+/// One leaf's logs payload of one record, over its Resource budget by one
+/// attribute.
+///
+/// Every string value is short enough to be stored inline. Copying an
+/// `AttributeValue` whose copy throws is undefined in libstdc++ (13 to 16):
+/// its variant counts these alternatives as never valueless, so it destroys the
+/// one it never built. That is the library's fault, and not what is tested.
+std::vector<std::byte> OneLogPayload()
+{
+    return EncodedLog({{.key = "microtel.leaf.proto", .value = std::int64_t{2}},
+                       {.key = "microtel.leaf.signal", .value = std::int64_t{2}},
+                       {.key = "microtel.leaf.seq", .value = std::int64_t{1}},
+                       {.key = "microtel.leaf.time_mode", .value = std::int64_t{0}},
+                       {.key = "microtel.leaf.boot_id", .value = std::int64_t{1}},
+                       {.key = "over", .value = std::string{"twelve bytes"}}});
+}
+
+/// A full node's: two ResourceLogs of one record, each over the budget and
+/// declaring an id that is not the sender's.
+std::vector<std::byte> TwoNodeLogsPayload()
+{
+    std::vector<std::byte> payload;
+    for (const char* const id : {"other a", "other b"})
+    {
+        const auto one = EncodedLog({{.key = "device.id", .value = std::string{id}},
+                                     {.key = "over", .value = std::string{"twelve bytes"}}});
+        payload.insert(payload.end(), one.begin(), one.end());
+    }
+    return payload;
+}
+
+mts::LeafReceiverDeps LogsDeps(mts::BatchLogRecordProcessor& processor,
+                               mts::DiagnosticsCounters& counters)
+{
+    mts::LeafReceiverDeps deps;
+    deps.diagnostics = &counters;
+    deps.logs_decoder = std::make_unique<mt::wire::OtlpLogsDecoder>();
+    deps.log_processor = &processor;
+    deps.batch_log_processor = &processor;
+    return deps;
+}
+
+#endif
+
 // The ring cannot grow: its first push allocates it, and a later one doubles it.
 TEST(NoexceptAllocFailureTest, LogEnqueueCountsTheRecordTheQueueCannotGrowFor)
 {
@@ -510,6 +576,118 @@ TEST(NoexceptAllocFailureTest, LogEnqueueCountsTheRecordTheQueueCannotGrowFor)
     EXPECT_EQ(exporter.records, kFirstCapacity + 1);
     EXPECT_EQ(leaf.use_count(), 1);
 }
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+
+// A leaf's logs payload, each of its allocations failed in turn. OutOfMemory
+// means nothing was queued and the sequence number is still free: the same
+// payload, handed in again, is accepted and not called a duplicate. A failure
+// past that point costs the record at most, and never the Warn's payload.
+TEST(NoexceptAllocFailureTest, ALogsPayloadThatRanOutOfMemoryMayBeHandedInAgain)
+{
+    const std::vector<std::byte> payload = OneLogPayload();
+    const mt::IngestRequest request{.leaf_id = "can0:1",
+                                    .payload = payload,
+                                    .received_at = std::nullopt,
+                                    .signal = mt::LeafSignal::Logs};
+    mt::SetLogSink([](mt::LogLevel, std::string_view) {});
+    int out_of_memory = 0;
+    int record_lost = 0;
+    int warned = 0;
+    for (int n = 0;; ++n)
+    {
+        ASSERT_LT(n, 1000);
+        mts::DiagnosticsCounters counters;
+        CountingLogExporter exporter;
+        mts::BatchLogRecordProcessor processor{
+            &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
+        mt::LeafReceiverOptions options;
+        options.max_leaf_resource_bytes = 48;  // so that the payload is warned about
+        mts::SdkLeafReceiver receiver{options, LogsDeps(processor, counters)};
+
+        g_allocations_before_failure.store(n, std::memory_order_release);
+        const auto first = receiver.Ingest(request);
+        const bool failed = g_allocations_before_failure.exchange(-1) < 0;
+        if (!failed)
+        {
+            EXPECT_EQ(first.status, mt::IngestStatus::Accepted);
+            break;
+        }
+        if (first.status == mt::IngestStatus::OutOfMemory)
+        {
+            ++out_of_memory;
+            EXPECT_EQ(first.log_records_accepted + first.log_records_dropped, 0U) << n;
+            EXPECT_EQ(receiver.Stats().payloads_out_of_memory, 1U) << n;
+            const auto again = receiver.Ingest(request);
+            EXPECT_EQ(again.status, mt::IngestStatus::Accepted) << n;
+            EXPECT_EQ(again.log_records_accepted, 1U) << n;
+        }
+        else if (first.status == mt::IngestStatus::PartiallyAccepted)
+        {
+            ++record_lost;
+            EXPECT_EQ(first.log_records_dropped, 1U) << n;
+            EXPECT_EQ(QueueFullCount(counters), 1U) << n;
+        }
+        else
+        {
+            ++warned;
+            EXPECT_EQ(first.status, mt::IngestStatus::Accepted) << n;
+        }
+        EXPECT_EQ(receiver.Stats().payloads_duplicate, 0U) << n;
+    }
+    mt::ResetLogSink();
+    EXPECT_GT(out_of_memory, 0);
+    EXPECT_GT(record_lost, 0);
+    EXPECT_GT(warned, 0) << "the Warn's own line";
+}
+
+// A full node's, whose second Resource can fail after the first's: nothing of
+// the payload is counted or queued.
+TEST(NoexceptAllocFailureTest, AFullNodesLogsIngestOutOfMemoryCountsNothingElse)
+{
+    const std::vector<std::byte> payload = TwoNodeLogsPayload();
+    const mt::IngestRequest request{.leaf_id = "node",
+                                    .payload = payload,
+                                    .received_at = std::nullopt,
+                                    .signal = mt::LeafSignal::Logs};
+    mt::SetLogSink([](mt::LogLevel, std::string_view) {});
+    int out_of_memory = 0;
+    bool failed = true;
+    for (int n = 0; failed; ++n)
+    {
+        ASSERT_LT(n, 1000);
+        mts::DiagnosticsCounters counters;
+        CountingLogExporter exporter;
+        mts::BatchLogRecordProcessor processor{
+            &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
+        mt::LeafReceiverOptions options;
+        options.default_time_mode = mt::LeafTimeMode::Unix;
+        options.max_node_resource_bytes = 48;
+        mts::SdkLeafReceiver receiver{options, LogsDeps(processor, counters)};
+
+        g_allocations_before_failure.store(n, std::memory_order_release);
+        const auto first = receiver.Ingest(request);
+        failed = g_allocations_before_failure.exchange(-1) < 0;
+        if (first.status != mt::IngestStatus::OutOfMemory)
+        {
+            continue;
+        }
+        ++out_of_memory;
+        const auto stats = receiver.Stats();
+        EXPECT_EQ(first.log_records_accepted + first.log_records_dropped +
+                      stats.log_payloads_accepted + stats.leaf_id_conflicts +
+                      stats.resource_attributes_dropped,
+                  0U)
+            << n;
+        EXPECT_EQ(receiver.Ingest(request).log_records_accepted, 2U) << n;
+        EXPECT_EQ(receiver.Stats().leaf_id_conflicts, 1U) << n;
+        EXPECT_EQ(receiver.Stats().resource_attributes_dropped, 2U) << n;
+    }
+    mt::ResetLogSink();
+    EXPECT_GT(out_of_memory, 10);
+}
+
+#endif
 
 // The scope copy comes before the lock, so a record lost to it evicts nothing
 // from a full DropOldest queue: one record lost, one counted.

@@ -17,6 +17,7 @@ Test doubles that carry logic, for the cases where a mock isn't enough.
 | `fake_span_processor.hpp`         | `internal::ISpanProcessor`      | Stores received spans in a vector for inspection. |
 | `fake_exporter.hpp`               | `internal::IExporter`           | Records batches in memory and exposes them. |
 | `fake_log_record_processor.hpp`   | `internal::ILogRecordProcessor` | Records every emitted `LogRecord` with its scope, for `SdkLogger` tests. |
+| `fake_leaf_log_processor.hpp`     | `internal::ILogRecordProcessor` | Records every record with its scope and its own Resource, for the leaf receiver's logs. |
 | `fake_log_exporter.hpp`           | `internal::ILogExporter`        | Captures every exported batch for assertions on record counts, scope grouping and `Resource`. |
 | `fake_blocking_exporter.hpp`      | `internal::IExporter`, `internal::ILogExporter` | Each `Export` parks on an `ExportGate` until the test releases it: the stalled exporter a batch processor's `Shutdown` timeout exists for. |
 | `fake_logger.hpp`                 | `microtel::Logger`              | Captures every emitted `LogRecord` for inspection. |

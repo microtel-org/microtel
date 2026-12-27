@@ -38,6 +38,8 @@ constexpr std::string_view kDroppedItemsKey = "microtel.leaf.dropped_items";
 constexpr std::string_view kSignalKey = "microtel.leaf.signal";
 constexpr std::string_view kSeqKey = "microtel.leaf.seq";
 constexpr std::string_view kDroppedMeasurementsKey = "microtel.leaf.dropped_measurements";
+constexpr std::string_view kDroppedLogsKey = "microtel.leaf.dropped_logs";
+constexpr std::string_view kTruncatedBodiesKey = "microtel.leaf.truncated_bodies";
 
 constexpr std::string_view kServiceNameKey = "service.name";
 /// What the OTel SDK specification requires for a missing service name.
@@ -71,6 +73,8 @@ constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
         {kSignalKey, &info.signal},
         {kSeqKey, &info.seq},
         {kDroppedMeasurementsKey, &info.dropped_measurements},
+        {kDroppedLogsKey, &info.dropped_logs},
+        {kTruncatedBodiesKey, &info.truncated_bodies},
     };
     for (const auto& [name, slot] : slots)
     {
@@ -310,7 +314,7 @@ std::optional<LeafTimeMode> CheckWireInfo(const LeafWireInfo& info, LeafSignal s
             }
             return LeafTimeMode::SyncRelative;
         case static_cast<std::int64_t>(LeafTimeMode::BootRelative):
-            // A metrics payload carries its boot_id only when it is non-zero
+            // A metrics or logs payload carries its boot_id only when it is non-zero
             // (ICP 0050 Decision 4).
             if (!info.encode_time.has_value() ||
                 (signal == LeafSignal::Traces && !info.boot_id.has_value()))

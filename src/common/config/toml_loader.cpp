@@ -611,6 +611,10 @@ constexpr std::string_view kConcentrator = "concentrator";
     }
     if (!err)
     {
+        err = ReadCount(at("max_log_records_per_payload"), o.max_log_records_per_payload);
+    }
+    if (!err)
+    {
         err = ReadCount(at("max_leaves"), o.max_leaves);
     }
     if (!err)
@@ -763,6 +767,7 @@ constexpr std::string_view kConcentrator = "concentrator";
                                  "max_spans_per_payload",
                                  "max_metric_points_per_payload",
                                  "max_queued_leaf_metric_points",
+                                 "max_log_records_per_payload",
                                  "max_leaves",
                                  "max_leaf_resource_bytes",
                                  "max_node_resource_bytes",

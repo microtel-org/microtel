@@ -74,6 +74,7 @@ namespace
         {"concentrator.max_spans_per_payload", o.max_spans_per_payload},
         {"concentrator.max_metric_points_per_payload", o.max_metric_points_per_payload},
         {"concentrator.max_queued_leaf_metric_points", o.max_queued_leaf_metric_points},
+        {"concentrator.max_log_records_per_payload", o.max_log_records_per_payload},
         {"concentrator.max_leaves", o.max_leaves},
     };
     for (const auto& [field, value] : counts)

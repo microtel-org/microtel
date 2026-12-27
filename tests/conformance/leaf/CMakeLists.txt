@@ -40,4 +40,18 @@ foreach(backend upb wire)
         target_compile_definitions(${name} PRIVATE
             MICROTEL_LEAF_E2E_BACKEND_${backend_upper}=1)
     endforeach()
+
+    # Logs, the same way: the logs-only and the all-on profile.
+    foreach(profile logs all_on)
+        set(name conformance_leaf_logs_${backend}_test)
+        if(profile STREQUAL "all_on")
+            set(name conformance_leaf_logs_all_on_${backend}_test)
+        endif()
+        microtel_add_conformance_test(
+            NAME    ${name}
+            SOURCES leaf_logs_e2e_test.cpp
+            LIBS    microtel_sdk microtel_leaf_${profile}_${backend})
+        target_compile_definitions(${name} PRIVATE
+            MICROTEL_LEAF_E2E_BACKEND_${backend_upper}=1)
+    endforeach()
 endforeach()

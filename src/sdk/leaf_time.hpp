@@ -7,6 +7,7 @@
 #include "microtel/leaf_receiver.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -64,6 +65,10 @@ struct SyncLimits
 ///        correction, else `t + offset` clamped to `[0, INT64_MAX]`.
 [[nodiscard]] std::int64_t CorrectedTime(std::int64_t t, const TimeCorrection& correction) noexcept;
 
+/// @brief @p tp, a leaf's timestamp, corrected as `CorrectedTime` says.
+void CorrectTime(std::chrono::system_clock::time_point& tp,
+                 const TimeCorrection& correction) noexcept;
+
 /// @brief Rewrite a span's start, end and event timestamps (§3.6 step 1).
 void ApplyTimeCorrection(internal::SpanRecord& span, const TimeCorrection& correction) noexcept;
 
@@ -90,7 +95,7 @@ struct BootSample
 /// 16 samples of two 8-byte values: 256 bytes per leaf, kept in the leaf
 /// table entry.
 ///
-/// @threadsafety Not thread-safe; `LeafTable` holds its lock around `Update`.
+/// @threadsafety Not thread-safe; `LeafTable` holds its lock around every call.
 class BootAnchor
 {
 public:
@@ -101,6 +106,10 @@ public:
     ///        @p sample (dropping the oldest when all 16 are in use), and
     ///        return the anchor.
     [[nodiscard]] std::int64_t Update(const BootSample& sample, std::int64_t window) noexcept;
+
+    /// @brief The anchor of @p boot_id as it stands, adding no sample and
+    ///        ageing none out; nullopt when it holds none of that boot's.
+    [[nodiscard]] std::optional<std::int64_t> Current(std::int64_t boot_id) const noexcept;
 
     /// @brief How many samples count now.
     [[nodiscard]] std::size_t Size() const noexcept;

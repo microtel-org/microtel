@@ -32,6 +32,15 @@ mts::BootObservation Metrics(std::uint64_t seq,
                                 .uptime = std::nullopt};
 }
 
+mts::BootObservation Logs(std::uint64_t seq,
+                          std::optional<std::int64_t> boot_id = std::nullopt,
+                          std::optional<std::int64_t> encode_time = std::nullopt)
+{
+    auto o = Metrics(seq, boot_id, encode_time);
+    o.signal = mt::LeafSignal::Logs;
+    return o;
+}
+
 mts::BootObservation Uptime(std::uint64_t seq, std::int64_t uptime)
 {
     return mts::BootObservation{.signal = mt::LeafSignal::Metrics,
@@ -276,6 +285,142 @@ TEST(LeafBootStateTest, APayloadFromTwoBootsBackLooksLikeANewBoot)
     (void)See(state, Metrics(1, 8));
     (void)See(state, Metrics(1, 9));
     EXPECT_TRUE(See(state, Metrics(5, 7)).rebooted);
+}
+
+// ---------------------------------------------------------------------------
+// Logs: a late payload is accepted once within the window (§4.3)
+// ---------------------------------------------------------------------------
+
+constexpr std::int64_t kBoot = 7;
+
+TEST(LeafBootStateTest, ALateLogsPayloadIsAcceptedOnceAndNoLongerLost)
+{
+    mts::LeafBootState state;
+    (void)See(state, Logs(1));
+    EXPECT_EQ(See(state, Logs(4)).lost, 2U);
+    const auto late = See(state, Logs(2));
+    EXPECT_EQ(late.verdict, mts::BootVerdict::Accept);
+    EXPECT_TRUE(late.late);
+    EXPECT_TRUE(late.recovered);
+    EXPECT_EQ(late.lost, 0U);
+    EXPECT_EQ(See(state, Logs(2)).verdict, mts::BootVerdict::Duplicate);
+    EXPECT_EQ(See(state, Logs(4)).verdict, mts::BootVerdict::Duplicate);
+    const auto next = See(state, Logs(5));
+    EXPECT_EQ(next.lost, 0U) << "the highest is still 4";
+    EXPECT_FALSE(next.late);
+    EXPECT_TRUE(See(state, Logs(3)).recovered) << "still tracked after the window moved";
+}
+
+// The leaf's first payload seen counts no gap, so an older one that follows
+// was never counted lost and has nothing to take back.
+TEST(LeafBootStateTest, APayloadOlderThanTheFirstSeenRecoversNothing)
+{
+    mts::LeafBootState state;
+    (void)See(state, Logs(10));
+    const auto older = See(state, Logs(9));
+    EXPECT_EQ(older.verdict, mts::BootVerdict::Accept);
+    EXPECT_TRUE(older.late);
+    EXPECT_FALSE(older.recovered);
+    EXPECT_EQ(See(state, Logs(12)).lost, 1U);
+    EXPECT_TRUE(See(state, Logs(11)).recovered);
+    EXPECT_FALSE(See(state, Logs(8)).recovered);
+}
+
+// After a reboot the count starts at 0, so what comes before the first
+// payload was counted.
+TEST(LeafBootStateTest, AfterARebootAnOlderPayloadIsRecovered)
+{
+    mts::LeafBootState state;
+    (void)See(state, Logs(5, 1));
+    const auto reboot = See(state, Logs(3, 2));
+    ASSERT_TRUE(reboot.rebooted);
+    EXPECT_EQ(reboot.lost, 2U);
+    EXPECT_TRUE(See(state, Logs(1, 2)).recovered);
+    EXPECT_TRUE(See(state, Logs(2, 2)).recovered);
+    EXPECT_EQ(See(state, Logs(1, 2)).verdict, mts::BootVerdict::Duplicate);
+}
+
+// The old highest lands on bit `step - 1`: 62, 63, then off the end.
+TEST(LeafBootStateTest, TheWindowIsExactAtItsEdge)
+{
+    for (const std::uint64_t step : {63U, 64U, 65U, 66U, 1000U})
+    {
+        mts::LeafBootState state;
+        (void)See(state, Logs(1, kBoot));
+        (void)See(state, Logs(2, kBoot));
+        (void)See(state, Logs(2 + step, kBoot));
+        const bool two_in_window = step <= mts::kLeafReorderWindow;
+        const bool one_in_window = step + 1 <= mts::kLeafReorderWindow;
+        EXPECT_EQ(See(state, Logs(2, kBoot)).verdict,
+                  two_in_window ? mts::BootVerdict::Duplicate : mts::BootVerdict::Late)
+            << step;
+        EXPECT_EQ(See(state, Logs(1, kBoot)).verdict,
+                  one_in_window ? mts::BootVerdict::Duplicate : mts::BootVerdict::Late)
+            << step;
+        // One the leaf never had accepted, at the window's last place and past
+        // it.
+        const std::uint64_t highest = 2 + step;
+        if (highest - mts::kLeafReorderWindow > 2)
+        {
+            EXPECT_EQ(See(state, Logs(highest - mts::kLeafReorderWindow, kBoot)).verdict,
+                      mts::BootVerdict::Accept)
+                << step;
+        }
+    }
+}
+
+// Seq 0 is not a payload: neither the first one of a leaf nor the first after
+// a reboot marks it as accepted.
+TEST(LeafBootStateTest, TheFirstPayloadMarksNothingBelowItAsAccepted)
+{
+    mts::LeafBootState fresh;
+    (void)See(fresh, Logs(64, kBoot));
+    mts::LeafBootState rebooted;
+    (void)See(rebooted, Logs(1, 1));
+    (void)See(rebooted, Logs(64, kBoot));
+    for (std::uint64_t seq = 1; seq < 64; ++seq)
+    {
+        EXPECT_EQ(See(fresh, Logs(seq, kBoot)).verdict, mts::BootVerdict::Accept) << seq;
+        EXPECT_EQ(See(rebooted, Logs(seq, kBoot)).verdict, mts::BootVerdict::Accept) << seq;
+    }
+}
+
+// Without a boot_id, a second seq 1 is the reboot. A first seq 1 that came
+// late has to be remembered for it.
+TEST(LeafBootStateTest, ALateSeqOneIsRememberedForTheRebootThatFollows)
+{
+    mts::LeafBootState state;
+    (void)See(state, Logs(2, std::nullopt, 200));
+    EXPECT_TRUE(See(state, Logs(1, std::nullopt, 100)).late);
+    const auto duplicate = See(state, Logs(1, std::nullopt, 100));
+    EXPECT_EQ(duplicate.verdict, mts::BootVerdict::Duplicate);
+    EXPECT_FALSE(duplicate.rebooted);
+    const auto reboot = See(state, Logs(1, std::nullopt, 50));
+    EXPECT_EQ(reboot.verdict, mts::BootVerdict::Accept);
+    EXPECT_TRUE(reboot.rebooted);
+    EXPECT_FALSE(reboot.late);
+}
+
+TEST(LeafBootStateTest, LogsAndMetricsCountApartAndRebootTogether)
+{
+    mts::LeafBootState state;
+    (void)See(state, Metrics(10, 1), 1000);
+    EXPECT_EQ(See(state, Logs(3, 1), 2000).metric_start, 1000) << "logs set no start";
+    EXPECT_EQ(See(state, Metrics(11, 1)).lost, 0U);
+    EXPECT_EQ(See(state, Logs(4, 1)).lost, 0U);
+    EXPECT_TRUE(See(state, Logs(1, 2)).rebooted);
+    const auto metrics = See(state, Metrics(1, 2));
+    EXPECT_EQ(metrics.verdict, mts::BootVerdict::Accept);
+    EXPECT_FALSE(metrics.rebooted);
+    EXPECT_EQ(See(state, Logs(5, 1)).verdict, mts::BootVerdict::Stale);
+}
+
+TEST(LeafBootStateTest, ALogsSeqFarBelowTheHighestIsARebootWithoutABootId)
+{
+    mts::LeafBootState state;
+    (void)See(state, Logs(100));
+    EXPECT_FALSE(See(state, Logs(36)).rebooted);
+    EXPECT_TRUE(See(state, Logs(35)).rebooted);
 }
 
 // ---------------------------------------------------------------------------

@@ -105,6 +105,7 @@ max_payload_bytes     = "32KiB"
 max_spans_per_payload = 256
 max_metric_points_per_payload = 128
 max_queued_leaf_metric_points = 2048
+max_log_records_per_payload = 64
 max_leaves            = 64
 max_leaf_resource_bytes = "1KiB"
 leaf_idle_timeout     = "30m"
@@ -212,6 +213,7 @@ TEST(ConcentratorTomlTest, EveryKeyOfTheTableIsRead)
     EXPECT_EQ(o.max_spans_per_payload, 256U);
     EXPECT_EQ(o.max_metric_points_per_payload, 128U);
     EXPECT_EQ(o.max_queued_leaf_metric_points, 2048U);
+    EXPECT_EQ(o.max_log_records_per_payload, 64U);
     EXPECT_EQ(o.max_leaves, 64U);
     EXPECT_EQ(o.max_leaf_resource_bytes, 1024U);
     EXPECT_EQ(o.leaf_idle_timeout, std::chrono::minutes{30});
@@ -272,6 +274,8 @@ TEST(ConcentratorTomlTest, AWrongTypeOrValueIsInvalidAndNamesTheKey)
                   "concentrator.max_metric_points_per_payload");
     ExpectInvalid("[concentrator]\nmax_queued_leaf_metric_points = -1\n",
                   "concentrator.max_queued_leaf_metric_points");
+    ExpectInvalid("[concentrator]\nmax_log_records_per_payload = \"x\"\n",
+                  "concentrator.max_log_records_per_payload");
     ExpectInvalid("[concentrator]\nmax_leaves = -1\n", "concentrator.max_leaves");
     ExpectInvalid("[concentrator]\nmax_leaves = 4294967296\n", "concentrator.max_leaves");
     ExpectInvalid("[concentrator]\nmax_leaf_resource_bytes = -2\n",
