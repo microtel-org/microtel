@@ -10,7 +10,13 @@
 
 #include "microtel/error.hpp"
 #include "microtel/protocol.hpp"
+#include "microtel/provider.hpp"
+#include "microtel/sdk_builder.hpp"
+#include "microtel/span.hpp"
+#include "microtel/status.hpp"
+#include "microtel/tracer.hpp"
 
+#include "helpers/forked_child.hpp"
 #include "transport/epoll_reactor.hpp"
 #include "transport/http2_transport.hpp"
 
@@ -27,12 +33,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <memory>
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -44,6 +52,8 @@
 
 namespace mtt = microtel::transport;
 namespace mti = microtel::internal;
+
+MICROTEL_SANITIZERS_AFTER_THREADED_FORK();
 
 namespace
 {
@@ -1183,4 +1193,45 @@ TEST(Http2TlsConnectTest, PeerResetsUnderTlsExportBurst_ProcessSurvives)
     }
 
     server.Stop();
+}
+
+// Issue #666 over TLS: the child has a copy of a session in mid-export, and
+// OpenSSL's own exit handler runs in it.
+TEST(Http2TlsForkTest, ChildExitsNormallyWithAnInheritedProviderInMidExport)
+{
+    const Credential server_cred = MakeSelfSignedCert("localhost", "DNS:localhost");
+    ASSERT_TRUE(server_cred.cert);
+    const TempPemFile trust{server_cred.cert.get()};
+    TlsHttp2Server server;  // Completes the handshake and answers no request.
+    const int port = server.Start(server_cred);
+    ASSERT_GT(port, 0);
+    microtel::TlsOptions tls;
+    tls.ca_bundle = trust.Path();
+    microtel::TimeoutOptions timeouts;
+    timeouts.per_export = std::chrono::seconds{2};
+    microtel::SdkBuilder builder;
+    builder.WithEndpoint("https://localhost:" + std::to_string(port))
+        .WithTls(tls)
+        .WithTimeouts(timeouts);
+    auto built = builder.Build();
+    ASSERT_TRUE(built.has_value()) << built.error().message;
+    // The child's `exit` destroys it, and so does the end of this test.
+    static std::shared_ptr<microtel::Provider> s_provider;
+    s_provider = std::move(*built);
+    s_provider->GetTracer("t")->StartSpan("op")->End();
+    ASSERT_EQ(s_provider->ForceFlush(std::chrono::milliseconds{300}), microtel::Status::TimedOut);
+    ASSERT_TRUE(server.WaitForHandshake(kConnectTimeout));
+
+    EXPECT_EQ(microtel::testing::RunInForkedChild(
+                  // NOLINTNEXTLINE(concurrency-mt-unsafe) — the exit handlers are the test
+                  []() -> int { std::exit(0); }),
+              microtel::testing::kChildSucceeded);
+    EXPECT_EQ(microtel::testing::RunInForkedChild(
+                  []
+                  {
+                      s_provider.reset();
+                      return 0;
+                  }),
+              microtel::testing::kChildSucceeded);
+    s_provider.reset();
 }

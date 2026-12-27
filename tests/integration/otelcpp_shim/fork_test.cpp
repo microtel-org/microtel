@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -125,6 +126,45 @@ TEST_F(ShimForkTest, ObservableReleasedWhileItsCallbackRunsInTheParent)
               kChildSucceeded);
     callback.finish.store(true);
     m_gauge->RemoveCallback(&Observe, &callback);
+}
+
+// The instrument holds the last reference to its callbacks, because the
+// Provider went first, and another thread is changing them at the fork.
+TEST_F(ShimForkTest, ObservableOutlivesItsProviderWhileCallbacksChange)
+{
+    shim::UnregisterGlobally();
+    std::atomic<bool> stop{false};
+    std::thread changer{[&]
+                        {
+                            std::array<SlowCallback, 64> states;
+                            while (!stop.load())
+                            {
+                                for (auto& state : states)
+                                {
+                                    m_gauge->AddCallback(&Observe, &state);
+                                }
+                                for (auto& state : states)
+                                {
+                                    m_gauge->RemoveCallback(&Observe, &state);
+                                }
+                            }
+                        }};
+    constexpr int kForks = 100;
+    for (int i = 0; i < kForks; ++i)
+    {
+        EXPECT_EQ(RunInForkedChild(
+                      [&]
+                      {
+                          m_gauge->AddCallback(&Observe, nullptr);
+                          m_gauge->RemoveCallback(&Observe, nullptr);
+                          m_gauge = {};
+                          return 0;
+                      },
+                      std::chrono::seconds{2}),
+                  kChildSucceeded);
+    }
+    stop.store(true);
+    changer.join();
 }
 
 }  // namespace

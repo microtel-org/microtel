@@ -5,6 +5,7 @@
 
 #include "sdk/provider_registry.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 
@@ -21,21 +22,44 @@ namespace
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 constinit std::atomic<Abandonable*> g_abandoned{nullptr};  // NOSONAR(cpp:S5421) mutable by design
 
-/// Atomic slots and nothing else, for the reasons `Registry` in
+/// A registration. `inherited` says that a fork child handler closed the object
+/// in this process; it is not kept in the object, which may be gone by the time
+/// another thread looks for a slot to take.
+struct ClosableSlot
+{
+    std::atomic<ForkClosable*> closable{nullptr};
+    std::atomic<bool> inherited{false};
+};
+
+/// Atomics and nothing else, for the reasons `Registry` in
 /// provider_registry.hpp gives: a fork child handler walks it.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-constinit std::array<std::atomic<ForkClosable*>, kMaxForkClosables> g_closables{};
+constinit std::array<ClosableSlot, kMaxForkClosables> g_closables{};
 
-/// Replace the first slot that holds @p from by @p to, if there is one.
-void ReplaceFirst(ForkClosable* from, ForkClosable* to) noexcept
+/// Put @p closable in a free slot. @return false if there is none.
+[[nodiscard]] bool TakeFreeSlot(ForkClosable& closable) noexcept
 {
-    for (auto& slot : g_closables)
+    return std::ranges::any_of(g_closables,
+                               [&closable](ClosableSlot& slot)
+                               {
+                                   ForkClosable* expected = nullptr;
+                                   return slot.closable.compare_exchange_strong(expected,
+                                                                                &closable);
+                               });
+}
+
+/// Put @p closable in the place of an inherited one, if there is one.
+///
+/// Clearing the mark claims the slot, so two threads cannot take the same one.
+/// A fork between the two steps finds the old object unmarked; the handler
+/// closes it once more and marks it again.
+void TakeInheritedSlot(ForkClosable& closable) noexcept
+{
+    const auto claimed = std::ranges::find_if(
+        g_closables, [](ClosableSlot& slot) { return slot.inherited.exchange(false); });
+    if (claimed != g_closables.end())
     {
-        ForkClosable* expected = from;
-        if (slot.compare_exchange_strong(expected, to))
-        {
-            return;
-        }
+        claimed->closable.store(&closable);
     }
 }
 
@@ -43,21 +67,33 @@ void ReplaceFirst(ForkClosable* from, ForkClosable* to) noexcept
 
 void RegisterForkClosable(ForkClosable& closable) noexcept
 {
-    ReplaceFirst(nullptr, &closable);
+    if (!TakeFreeSlot(closable))
+    {
+        TakeInheritedSlot(closable);
+    }
 }
 
 void DeregisterForkClosable(ForkClosable& closable) noexcept
 {
-    ReplaceFirst(&closable, nullptr);
+    const auto slot = std::ranges::find_if(g_closables,
+                                           [&closable](const ClosableSlot& candidate)
+                                           { return candidate.closable.load() == &closable; });
+    if (slot != g_closables.end())
+    {
+        // The mark first: a free slot must not carry one.
+        slot->inherited.store(false);
+        slot->closable.store(nullptr);
+    }
 }
 
 void CloseForkClosables() noexcept
 {
-    for (const auto& slot : g_closables)
+    for (ClosableSlot& slot : g_closables)
     {
-        if (auto* const closable = slot.load(); closable != nullptr)
+        if (auto* const closable = slot.closable.load(); closable != nullptr)
         {
             closable->CloseInForkedChild();
+            slot.inherited.store(true);
         }
     }
 }

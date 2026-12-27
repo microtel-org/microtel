@@ -61,9 +61,15 @@ protected:
 /// that a tracer or logger keeps alive after its Provider counts as well.
 inline constexpr std::size_t kMaxForkClosables = 64;
 
-/// @brief Have the fork child handler close @p closable from now on. Once
-///        `kMaxForkClosables` are registered, this does nothing: a child may
-///        then block on this one.
+/// @brief Have the fork child handler close @p closable from now on.
+///
+/// A child also inherits the registrations, already closed, and nothing undoes
+/// those of the objects it abandons. They stay registered while there is room,
+/// because a child may go on using an inherited tracer and fork in turn. When
+/// no slot is free, @p closable takes the place of one of them; so many
+/// generations of processes do not use the slots up. With `kMaxForkClosables`
+/// registered that this process created, this does nothing: a child may then
+/// block on this one.
 ///
 /// Not left to the provider registry: a tracer keeps the span processor alive
 /// after its Provider has left that.
@@ -76,7 +82,8 @@ void RegisterForkClosable(ForkClosable& closable) noexcept;
 /// @threadsafety Thread-safe, lock-free, allocation-free.
 void DeregisterForkClosable(ForkClosable& closable) noexcept;
 
-/// @brief Close every registered `ForkClosable`. For the fork child handler.
+/// @brief Close every registered `ForkClosable`, and mark its registration as
+///        inherited. For the fork child handler.
 /// @note Async-signal-safe.
 void CloseForkClosables() noexcept;
 

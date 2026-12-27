@@ -246,16 +246,21 @@ SdkProvider::SdkProvider(SdkProviderArgs args) noexcept
 
 SdkProvider::~SdkProvider() noexcept
 {
-    // Before `Shutdown`, and before any member is destroyed. That ordering is
-    // what makes the fork child handler safe: a slot is emptied before its
+    // This runs only in the process that built the provider: a forked child
+    // abandons an inherited one instead (`MakeForkAware`).
+    //
+    // The two flags come first, because they are all that the fork child
+    // handler would set. A leaf receiver may outlive this provider, and in the
+    // child of a fork at any moment from here on it must refuse payloads.
+    m_shut_down.store(true);
+    StopLeafReceiver();
+    // Before the pipeline shuts down, and before any member is destroyed. That
+    // ordering is what makes the handler safe: a slot is emptied before its
     // provider begins tearing down, so a handler running in the child sees
     // either a provider that is entirely intact or nothing at all. A provider
     // that never registered — a duplicate-name `Build`, or a direct
     // construction — passes through this as a no-op.
     DeregisterProvider(this);
-    // This runs only in the process that built the provider: a forked child
-    // abandons an inherited one instead (`MakeForkAware`).
-    m_shut_down.store(true);
     (void)ShutdownPipeline(kProviderDestructorTimeout);
     // The span processor is shared with the tracers (TracePipeline), so it may
     // be destroyed after the exporter below. Its worker is the one part of it
@@ -577,12 +582,16 @@ std::shared_ptr<microtel::Meter> SdkProvider::GetMeter(std::string_view name,
     // Read before taking m_meter_mu, not after: in a forked child that mutex
     // may be held by a thread that no longer exists, so locking first would
     // deadlock before the flag was ever consulted. GetLogger already does this.
+    // The same goes for the log sink's lock, so nothing is logged then.
     const bool shut_down = m_shut_down.load(std::memory_order_acquire);
     if (m_export_channel != nullptr && m_metric_exporter == nullptr)
     {
-        WarnSignalOff(m_warned_metrics_off,
-                      "export transport: metrics are off in ExportTransportOptions; GetMeter "
-                      "returns a no-op meter");
+        if (!shut_down)
+        {
+            WarnSignalOff(m_warned_metrics_off,
+                          "export transport: metrics are off in ExportTransportOptions; GetMeter "
+                          "returns a no-op meter");
+        }
         const std::scoped_lock lk{m_meter_mu};
         if (!m_noop_meter)
         {
@@ -646,14 +655,20 @@ std::shared_ptr<microtel::Logger> SdkProvider::GetLogger(std::string_view name,
     // After Shutdown the pipeline is gone; building a BatchLogRecordProcessor
     // here would spawn a worker thread that nothing joins until destruction,
     // and its records could never be exported anyway (threading-model.md §6.2).
-    if (m_log_exporter == nullptr && m_export_channel != nullptr)
+    // Before anything that takes a lock, the log sink's included: in a forked
+    // child, a thread that no longer exists may hold it.
+    if (m_shut_down.load(std::memory_order_acquire))
     {
-        WarnSignalOff(m_warned_logs_off,
-                      "export transport: logs are off in ExportTransportOptions; GetLogger "
-                      "returns a no-op logger");
+        return m_noop_logger;
     }
-    if (m_log_exporter == nullptr || m_shut_down.load(std::memory_order_acquire))
+    if (m_log_exporter == nullptr)
     {
+        if (m_export_channel != nullptr)
+        {
+            WarnSignalOff(m_warned_logs_off,
+                          "export transport: logs are off in ExportTransportOptions; GetLogger "
+                          "returns a no-op logger");
+        }
         return m_noop_logger;
     }
     const std::scoped_lock lk{m_logger_mu};

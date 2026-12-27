@@ -23,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -35,8 +36,13 @@ namespace mts = microtel::sdk;
 using microtel::testing::kChildSucceeded;
 using microtel::testing::RunInForkedChild;
 
+MICROTEL_SANITIZERS_AFTER_THREADED_FORK();
+
 namespace
 {
+
+/// For a chain of processes, each of which waits for the next.
+constexpr std::chrono::seconds kChainLimit{60};
 
 /// Counts its destructions.
 class Counted
@@ -154,28 +160,31 @@ TEST(ForkAwareTest, AbandonedObjectIsNotALeak)
                   {
                       first.reset();
                       second.reset();
+                      microtel::testing::g_in_forked_child = 0;  // Do check this child.
                       std::exit(0);  // NOLINT(concurrency-mt-unsafe) — the leak check is the test
                   }),
               kChildSucceeded);
 }
 
-// The process id has not changed here, as in a child that was given an
-// ancestor's: the count of handler runs has to tell.
+// The process id does not change here, as in a child that was given an
+// ancestor's: the count of handler runs has to tell. In a child of its own,
+// because the count is the whole process's.
 TEST(ForkAwareTest, HandlerRunAloneMarksAFork)
 {
-    int destroyed = 0;
-    auto first = mts::MakeForkAware<Counted>(destroyed);
-    auto second = mts::MakeForkAware<Counted>(destroyed);
-    const mts::ProcessMark mark;
-    EXPECT_FALSE(mark.Inherited());
-
-    mts::MarkForkedChildProviders();
-
-    EXPECT_TRUE(mark.Inherited());
-    EXPECT_FALSE(mts::ProcessMark{}.Inherited());
-    first.reset();
-    second.reset();
-    EXPECT_EQ(destroyed, 0);
+    EXPECT_EQ(RunInForkedChild(
+                  []
+                  {
+                      int destroyed = 0;
+                      auto object = mts::MakeForkAware<Counted>(destroyed);
+                      const mts::ProcessMark mark;
+                      const bool before = mark.Inherited();
+                      mts::MarkForkedChildProviders();
+                      const bool after = mark.Inherited();
+                      object.reset();
+                      const bool fresh = mts::ProcessMark{}.Inherited();
+                      return !before && after && !fresh && destroyed == 0 ? 0 : 1;
+                  }),
+              kChildSucceeded);
 }
 
 // No Provider is involved, as after a tracer or logger outlived it.
@@ -217,10 +226,53 @@ TEST(ForkClosableTest, ClosesWhatIsRegisteredAndNothingBeyondTheLimit)
     EXPECT_EQ(closables[mts::kMaxForkClosables - 1].closed, 1);
     EXPECT_EQ(closables.back().closed, 0);
 
+    // What was closed was inherited, and makes room for what is not.
+    CountingClosable live;
+    mts::RegisterForkClosable(live);
+    mts::CloseForkClosables();
+    EXPECT_EQ(live.closed, 1);
+    mts::DeregisterForkClosable(live);
+
     for (auto& closable : closables)
     {
         mts::DeregisterForkClosable(closable);
     }
+    const int closed = closables.back().closed + closables[1].closed;
     mts::CloseForkClosables();
-    EXPECT_EQ(closables.front().closed, 1);
+    EXPECT_EQ(closables.back().closed + closables[1].closed, closed);
+}
+
+namespace
+{
+
+/// Fork @p generations deep, each process with a queue of its own that it
+/// still holds when it forks, and end a span in the child of the last while
+/// that one's queue is locked.
+/// @return whether every process of the chain ended as it should.
+bool ChainSucceeds(std::size_t generations)
+{
+    auto sink = std::make_unique<BlockingSink>();
+    microtel::testing::MockExporter exporter;
+    const auto processor = mts::MakeForkAware<mts::BatchSpanProcessor>(
+        &exporter,
+        std::make_shared<microtel::Resource>(),
+        microtel::BatchOptions{},
+        microtel::MemoryLimitOptions{}.max_record_bytes,
+        microtel::MemoryLimitOptions{}.max_total_queue_bytes,
+        sink.get());
+    if (generations > 1)
+    {
+        return RunInForkedChild([&] { return ChainSucceeds(generations - 1) ? 0 : 1; },
+                                kChainLimit) == kChildSucceeded;
+    }
+    return processor->Shutdown(std::chrono::seconds{5}) == microtel::Status::Completed &&
+           RecordInChildOfLockHolder(*sink, [&] { processor->OnEnd({}, {}); }) == kChildSucceeded;
+}
+
+}  // namespace
+
+// Every generation leaves its queue registered in all the later ones.
+TEST(ForkClosableTest, NewestQueueIsClosedAfterMoreGenerationsThanSlots)
+{
+    EXPECT_TRUE(ChainSucceeds(mts::kMaxForkClosables + 2));
 }

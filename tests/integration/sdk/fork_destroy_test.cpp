@@ -11,6 +11,7 @@
 #include "microtel/export_transport.hpp"
 #include "microtel/leaf_receiver.hpp"
 #include "microtel/log_record.hpp"
+#include "microtel/log_sink.hpp"
 #include "microtel/logger.hpp"
 #include "microtel/meter.hpp"
 #include "microtel/protocol.hpp"
@@ -38,7 +39,9 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -116,7 +119,8 @@ void ConfigurePipelines(mt::SdkBuilder& builder)
         .WithBatch({.schedule_delay = std::chrono::minutes{5}})
         .WithMetricInterval(std::chrono::minutes{5});
 #ifdef MICROTEL_WITH_CONCENTRATOR
-    builder.WithLeafReceiver({.enabled = true});
+    // `Unix`: payloads need no leaf header.
+    builder.WithLeafReceiver({.enabled = true, .default_time_mode = mt::LeafTimeMode::Unix});
 #endif
 }
 
@@ -158,6 +162,36 @@ Handles TakeAll(std::shared_ptr<mt::Provider> provider)
     handles.provider = std::move(provider);
     return handles;
 }
+
+/// @p bytes as protobuf field @p number of wire type 2, shorter than 128 bytes.
+std::string Nested(int number, const std::string& bytes)
+{
+    constexpr int kLengthDelimited = 2;
+    return std::string{static_cast<char>(number * 8 + kLengthDelimited),
+                       static_cast<char>(bytes.size())} +
+           bytes;
+}
+
+/// Hand the receiver one span, as an OTLP trace request, from @p leaf.
+mt::IngestStatus IngestOneSpan(mt::LeafReceiver& receiver, const std::string& leaf)
+{
+    // Span: trace_id 1, span_id 2, name 5, and the times 7 and 8, which are
+    // fixed64. ScopeSpans: spans 2. ResourceSpans:
+    // scope_spans 2. ExportTraceServiceRequest: resource_spans 1.
+    const std::string span = Nested(1, std::string(16, 't')) + Nested(2, std::string(8, 's')) +
+                             Nested(5, "leaf") + "\x39" + std::string(8, '\1') + "\x41" +
+                             std::string(8, '\1');
+    const std::string request = Nested(1, Nested(2, Nested(2, span)));
+    return receiver.Ingest({.leaf_id = leaf, .payload = std::as_bytes(std::span{request})}).status;
+}
+
+#ifdef MICROTEL_WITH_CONCENTRATOR
+constexpr mt::IngestStatus kLiveIngest = mt::IngestStatus::Accepted;
+constexpr mt::IngestStatus kIngestInChild = mt::IngestStatus::ShutDown;
+#else
+constexpr mt::IngestStatus kLiveIngest = mt::IngestStatus::Disabled;
+constexpr mt::IngestStatus kIngestInChild = mt::IngestStatus::Disabled;
+#endif
 
 /// Something for each pipeline to export.
 void RecordOneOfEach(const Handles& handles)
@@ -372,6 +406,8 @@ private:
             RecordOneOfEach(handles);
             const mt::KeyValue series{.key = "n", .value = n};
             handles.counter->Add(1, {&series, 1});
+            // Several leaves, for the same reason.
+            (void)IngestOneSpan(*handles.receiver, "leaf-" + std::to_string(n));
         }
     }
 
@@ -387,7 +423,8 @@ int RecordAndDestroy(Handles& handles)
 {
     handles.tracer->StartSpan("child")->End();
     handles.logger->Emit({});
-    return Destroy(handles);
+    const bool refused = IngestOneSpan(*handles.receiver, "child") == kIngestInChild;
+    return Destroy(handles) + (refused ? 0 : 1);
 }
 
 }  // namespace
@@ -419,6 +456,75 @@ TEST(ForkDestroyWhileRecordingTest, ProviderAlreadyDestroyed)
                   kChildSucceeded);
     }
 }
+
+TEST(ForkDestroyTest, ReceiverTakesTheTestsPayload)
+{
+    const ParentState state{Parent::ConnectedHttp};
+    EXPECT_EQ(IngestOneSpan(*state.handles.receiver, "leaf"), kLiveIngest);
+}
+
+TEST(ForkDestroyTest, ChildCountsTheSpanAndTheRecordItDrops)
+{
+    const ParentState state{Parent::ConnectedHttp};
+    const auto dropped = [&]
+    {
+        return state.handles.provider->GetExporterHealth().drop_counters.at(
+            static_cast<std::size_t>(mt::DropReason::PostShutdown));
+    };
+
+    EXPECT_EQ(RunInForkedChild(
+                  [&]
+                  {
+                      const std::uint64_t before = dropped();
+                      state.handles.tracer->StartSpan("child")->End();
+                      const bool span = dropped() == before + 1;
+                      state.handles.logger->Emit({});
+                      const bool record = dropped() == before + 2;
+                      return span && record ? 0 : 1;
+                  }),
+              kChildSucceeded);
+}
+
+// The warning that a signal is off goes to the log sink, whose lock another
+// thread may have held at the fork. The child does not log it.
+TEST(ForkDestroyTest, AskingForASignalThatIsOffLogsNothingInTheChild)
+{
+    mt::SdkBuilder builder;
+    ConfigurePipelines(builder);
+    builder.WithExportTransport(std::make_unique<FakeExportTransport>(), {});
+    const auto provider = Build(builder);
+
+    EXPECT_EQ(RunInForkedChild(
+                  [&]
+                  {
+                      int logged = 0;
+                      mt::SetLogSink([&](mt::LogLevel, std::string_view) { ++logged; });
+                      (void)provider->GetLogger("off");
+                      (void)provider->GetMeter("off");
+                      return logged;
+                  }),
+              kChildSucceeded);
+}
+
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+// `_Fork` runs no `pthread_atfork` handler, so nothing marked the Provider. The
+// parent's threads are idle, as the child may not rely on more after `_Fork`.
+TEST(ForkDestroyTest, ChildOfUnderscoreForkLetsGo)
+{
+    ParentState state{Parent::ConnectedHttp};
+    state.handles.span.reset();
+
+    EXPECT_EQ(RunInForkedChild(
+                  [&]
+                  {
+                      const int shut_down = ShutDown(state.handles);
+                      return shut_down + Destroy(state.handles);
+                  },
+                  std::chrono::seconds{10},
+                  &::_Fork),
+              kChildSucceeded);
+}
+#endif
 
 TEST(ForkDestroyTest, ForkWhileAnotherThreadShutsDown)
 {

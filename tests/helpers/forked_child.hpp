@@ -26,12 +26,15 @@ inline constexpr const char* kChildSucceeded = "exited with 0";
 
 /// @brief Fork a child that runs @p body and leaves through `_exit` with the
 ///        code it returns. @p body may leave through `std::exit` itself.
+/// @param fork_child makes the child: `fork`, or `_Fork`, which runs no
+///        `pthread_atfork` handler.
 /// @return how the child ended. One still running after @p limit is killed by
 ///         its own alarm: "killed by signal 14".
 inline std::string RunInForkedChild(const std::function<int()>& body,
-                                    std::chrono::seconds limit = std::chrono::seconds{10})
+                                    std::chrono::seconds limit = std::chrono::seconds{10},
+                                    pid_t (*fork_child)() = &::fork)
 {
-    const pid_t pid = ::fork();
+    const pid_t pid = fork_child();
     if (pid == 0)
     {
         g_in_forked_child = 1;

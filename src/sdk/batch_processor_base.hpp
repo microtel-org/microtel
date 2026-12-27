@@ -129,6 +129,8 @@ public:
     /// most one old-length tick, because the wait fixed its deadline at
     /// entry and a notify whose predicate is false does not shorten it.
     ///
+    /// After `Shutdown` this does nothing.
+    ///
     /// Only `BatchOptions` is retunable. A derived processor's other budgets —
     /// the span processor's `MemoryLimitOptions` caps — are not touched.
     ///
@@ -141,6 +143,10 @@ public:
     void SetOptions(const BatchOptions& opts) noexcept
     {
         const std::scoped_lock lock{m_mu};
+        if (m_shutdown)
+        {
+            return;
+        }
         m_opts = opts;
         m_cv.notify_one();
     }
