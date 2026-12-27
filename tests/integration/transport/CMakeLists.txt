@@ -12,6 +12,13 @@ microtel_add_integration_test(
 # accumulation they exercise lives in the transport, but the assertion that it
 # worked is the codec parsing the reassembled message (grpc-wire-protocol.md §2.3).
 # microtel_http_wire is linked for the header-validation test (ICP 0042 §3).
+# ICP 0057: several callers of one Connect, over HTTP/2 and the fallback, and a
+# Connect that throws.
+microtel_add_integration_test(
+    NAME    concurrent_connect_test
+    SOURCES concurrent_connect_test.cpp
+    LIBS    microtel_transport OpenSSL::SSL OpenSSL::Crypto PkgConfig::NGHTTP2)
+
 microtel_add_integration_test(
     NAME    http2_send_test
     SOURCES http2_send_test.cpp

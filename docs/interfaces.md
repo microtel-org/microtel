@@ -222,19 +222,32 @@ This sentence previously read "Reconnect is internal — clients do not see it",
 
 #### Lifetime
 
-Created by the `Provider` at `Build()` time. Owned by the `Provider`. Destroyed when the `Provider` is destroyed. The `Provider` requests close during `Shutdown`. If an exporter is still using the built-in transport, its last worker calls `Close` after leaving the codec ([ICP 0055](icps/0055-exporter-shutdown-deadline.md)).
+Created by the `Provider` at `Build()` time. Owned by the `Provider`. Destroyed when the `Provider` is destroyed. The `Provider` requests close during `Shutdown`. If an exporter worker, or a `Provider::Connect` call, is still using the built-in transport when the shutdown deadline passes, the last of them calls `Close` on its way out ([ICP 0055](icps/0055-exporter-shutdown-deadline.md), [ICP 0057](icps/0057-connect-waits-for-a-running-attempt.md)).
 
 #### Threading
 
-- `Close` is caller-thread-safe; called once from the `Provider` lifecycle path.
+- `Close` is caller-thread-safe, except against a running `Connect` (below); called once, from the `Provider` lifecycle path or by the last user of the transport.
 - `Connect` is caller-thread-safe. It is called once from the `Provider`
   lifecycle path when the application calls `Provider::Connect()` explicitly;
   otherwise `IWireCodec::Send` calls it from the exporter worker thread on
-  first use (ICP 0017). Either way it may be attempted more than once if
-  multiple codecs share one transport — `Http2Transport::Connect`'s
-  `Disconnected → Connecting` compare-and-swap guard ensures exactly one
-  caller performs the handshake; the rest receive an "already connecting"
-  error, surfaced like any other retryable transport failure.
+  first use (ICP 0017). Because the codecs share one transport, calls can
+  coincide. One caller performs the handshake; the others **block until it
+  ends and return its result**, success or error, and start no attempt of
+  their own ([ICP 0057](icps/0057-connect-waits-for-a-running-attempt.md)).
+  A waiter's bound is the longest an attempt with its own options can take:
+  each transport states it as `ConnectBudget` (HTTP/2 applies
+  `connect_timeout` twice, to TCP and to SETTINGS; the fallback adds its
+  switch and an HTTP/1.1 attempt). It leaves out name resolution, which has no
+  microtel timeout, so behind a slow resolver a waiter can give up on an
+  attempt that later succeeds. When already connected, `Connect` returns
+  success. It must not be called on the I/O thread.
+- **`Close` must not overlap a running `Connect`**: it frees the socket and
+  session that call is setting up. `exporter::TransportShutdown` enforces this
+  for the `Provider`: the exporter workers and each `Provider::Connect` call
+  are its users, no more are admitted once `Shutdown` reaches the transport,
+  and the last user closes if the shutdown deadline has passed. `Close` does
+  release waiters, and a `FallbackTransport` closed during its switch stays
+  closed and starts no further I/O thread.
 - `Send` is **safe for concurrent callers** (LOCKED, relaxed by ICP 0009). Any number of threads may call it; the transport serialises submissions onto its single I/O thread via `m_pending_queue` under `m_pending_mu`, with atomically-allocated handle ids. Each caller still owns its own `IWireCodec` — codecs and `IOtlpEncoder` remain single-caller.
 
   This line previously read *"single-threaded — only the exporter worker calls it (LOCKED). Concurrent `Send` calls are a contract violation."* That was false from M12 onward: `SdkBuilder::Build` constructs three codecs over one transport (traces, metrics, logs), each driven by its own exporter worker, so `Send` has had three concurrent callers in every build since. ICP 0009 proposed this relaxation for exactly that reason and was never applied, leaving the contract asserting the opposite of what shipped. See `docs/icps/README.md`.
@@ -245,11 +258,11 @@ The internal I/O thread is owned by the transport and is not visible through thi
 
 #### Error model
 
-- `Connect` returns `microtel::Expected<void, Error>`. `Error::Kind` is `Network` or `InternalFailure`.
+- `Connect` returns `microtel::Expected<void, Error>`. `Error::Kind` is `Network`, `Cancelled` (a timeout, including a waiter's), `Protocol` (a permanent mismatch, not retried) or `InternalFailure`.
 - `Send` and `Cancel` are `noexcept`; failure is delivered through the request handle's future. The future yields a `TransportResult` with `Error` populated on failure.
 - `Close` returns the lifecycle `Status` (`error-model.md` §2.3).
 
-The transport increments `connect_failure` directly. All other counters are incremented by the wire codec or the exporter based on the result the transport surfaces.
+The transport increments no counter: it owns no diagnostics sink. `connect_failure` is counted by whoever called `Connect` and got an error, the wire codec or `SdkProvider::Connect`, so callers that shared one failed attempt each count it (`error-model.md` §3). The other counters are incremented by the wire codec or the exporter based on the result the transport surfaces.
 
 #### Allocation behavior
 

@@ -73,3 +73,12 @@ microtel_add_integration_test(
     NAME    per_signal_endpoint_test
     SOURCES per_signal_endpoint_test.cpp
     LIBS    microtel_sdk PkgConfig::NGHTTP2)
+
+# Issue #629 / ICP 0057: Shutdown or ForceFlush as the first export, when the
+# three exporter workers race to open the one connection. Over HTTP/2, the
+# HTTP/1.1 fallback and gRPC, and against peers that refuse or hang. OpenSSL is
+# for tests/helpers/fake_http1_peer.hpp.
+microtel_add_integration_test(
+    NAME    first_connect_test
+    SOURCES first_connect_test.cpp
+    LIBS    microtel_sdk OpenSSL::SSL OpenSSL::Crypto PkgConfig::NGHTTP2)

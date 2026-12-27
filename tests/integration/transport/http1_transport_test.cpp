@@ -762,6 +762,19 @@ TEST(Http1TransportTest, Close_FailsWhatIsLeftAndIsIdempotent)
 // Connect
 // ---------------------------------------------------------------------------
 
+TEST(Http1TransportTest, Connect_WhenConnected_SucceedsOnTheSameConnection)
+{
+    FakeHttp1Peer peer{Always(Http1Response(200))};
+    const int port = peer.Start();
+    ASSERT_GT(port, 0);
+    auto t = Connected(Options(port));
+    ASSERT_NE(t, nullptr);
+
+    EXPECT_TRUE(t->Connect(Options(port)).has_value());
+    EXPECT_EQ(t->Close(kWait), mt::Status::Completed);
+    EXPECT_LE(peer.Connections(), 1);
+}
+
 TEST(Http1TransportTest, Connect_Refused_StaysDisconnected)
 {
     FakeHttp1Peer peer{Always(Http1Response(200))};

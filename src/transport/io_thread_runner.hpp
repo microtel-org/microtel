@@ -60,10 +60,14 @@ public:
     /// @param reactor The reactor the loop waits in, woken so the loop sees
     ///                the stop without waiting out its poll interval.
     /// @return true if the loop exited within `timeout`, false if it did not
-    ///         (the caller reports `Status::TimedOut`). Also false when
-    ///         `Start` never spawned a thread, after waiting the full timeout.
+    ///         (the caller reports `Status::TimedOut`). Also false, at once,
+    ///         when `Start` never spawned a thread.
     [[nodiscard]] bool Stop(std::chrono::milliseconds timeout, internal::IReactor& reactor) noexcept
     {
+        if (!m_thread.joinable())
+        {
+            return false;  // nothing will ever signal the exit
+        }
         // Release pairs with Run's acquire load; nothing else reads the flag.
         m_stop.store(true, std::memory_order_release);  // NOSONAR(cpp:S8417)
         reactor.Wake();
@@ -90,10 +94,7 @@ public:
         // against a destroyed transport. The timeout governs how long the
         // caller waits before being told the truth, not whether the join
         // happens.
-        if (m_thread.joinable())
-        {
-            m_thread.join();
-        }
+        m_thread.join();
         return exited_in_time;
     }
 

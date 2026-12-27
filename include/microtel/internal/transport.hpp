@@ -188,8 +188,16 @@ public:
     virtual ~ITransport() noexcept = default;
 
     /// @brief Open the connection (DNS + TCP + TLS + HTTP/2 SETTINGS).
-    /// @threadsafety Caller-thread; called once during `Provider::Build` or
-    ///               `Provider::Connect`.
+    ///
+    /// Returns success when already connected. A call made while another
+    /// caller is connecting blocks until that attempt ends and returns its
+    /// result; it starts no attempt of its own. It waits at most as long as an
+    /// attempt with its own options could take, name resolution apart
+    /// (ICP 0057).
+    ///
+    /// @threadsafety Thread-safe. Called by the exporter workers on first use
+    ///               (ICP 0017) and by `Provider::Connect`. Blocks, so never
+    ///               call it on the I/O thread.
     [[nodiscard]] virtual microtel::Expected<void, microtel::Error> Connect(
         const ConnectOptions& opts) = 0;
 
@@ -209,7 +217,9 @@ public:
     [[nodiscard]] virtual ConnectionState GetState() const noexcept = 0;
 
     /// @brief Initiate orderly shutdown. Idempotent.
-    /// @threadsafety Thread-safe.
+    /// @threadsafety Thread-safe, except against a running `Connect`: it frees
+    ///               the resources that call is setting up. The owner must let
+    ///               `Connect` return first (`exporter::TransportShutdown`).
     [[nodiscard]] virtual microtel::Status Close(std::chrono::milliseconds timeout) noexcept = 0;
 };
 

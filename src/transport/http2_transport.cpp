@@ -8,6 +8,7 @@
 #include "microtel/protocol.hpp"
 
 #include "common/deadline.hpp"
+#include "common/scope_exit.hpp"
 #include "transport/connection_setup.hpp"
 #include "transport/nosignal_io.hpp"
 
@@ -299,14 +300,25 @@ microtel::ConnectionState Http2Transport::GetState() const noexcept
 microtel::Expected<void, microtel::Error> Http2Transport::Connect(
     const internal::ConnectOptions& opts)
 {
+    return m_connect_gate.Run(ConnectBudget(opts), [this, &opts] { return ConnectOnce(opts); });
+}
+
+// static
+std::chrono::milliseconds Http2Transport::ConnectBudget(
+    const internal::ConnectOptions& opts) noexcept
+{
+    // connect_timeout twice: TcpConnect, then the SETTINGS exchange.
+    return SumTimeouts({opts.connect_timeout, opts.tls_handshake_timeout, opts.connect_timeout});
+}
+
+microtel::Expected<void, microtel::Error> Http2Transport::ConnectOnce(
+    const internal::ConnectOptions& opts)
+{
     // Claim the right to connect. `prior` is the state we won from.
     microtel::ConnectionState prior = microtel::ConnectionState::Disconnected;
     if (!ClaimConnectSlot(m_state, prior))
     {
-        const auto* const msg = (prior == microtel::ConnectionState::Closed) ? "transport is closed"
-                                                                             : "already connecting";
-        return microtel::Unexpected<microtel::Error>{
-            {.kind = microtel::Error::Kind::Network, .message = msg}};
+        return UnclaimedConnectResult(prior);
     }
 
     m_peer_spoke_http1.store(false, std::memory_order_release);  // per attempt (ICP 0042)
@@ -315,28 +327,27 @@ microtel::Expected<void, microtel::Error> Http2Transport::Connect(
     // and reporting Disconnected would tell an operator the connection never
     // came up. `prior` is Disconnected or Reconnecting here — the CAS cannot
     // have succeeded from any other value.
-    auto rollback = [this, prior]() noexcept
-    {
-        m_nghttp2_session.Reset();
-        m_ssl_session.Reset();
-        m_ssl_ctx.Reset();
-        m_socket.Close();
-        m_state.store(prior, std::memory_order_release);
-    };
+    // An exception takes the same way out, so it cannot leave Connecting behind.
+    common::ScopeExit rollback{[this, prior]() noexcept
+                               {
+                                   m_nghttp2_session.Reset();
+                                   m_ssl_session.Reset();
+                                   m_ssl_ctx.Reset();
+                                   m_socket.Close();
+                                   m_state.store(prior, std::memory_order_release);
+                               }};
 
     AdoptBudgets(opts);
 
     auto ep = ParseEndpoint(opts.endpoint, opts.insecure);
     if (!ep)
     {
-        rollback();
         return microtel::Unexpected<microtel::Error>{ep.error()};
     }
 
     auto fd = TcpConnect(ep->host, ep->port, opts.connect_timeout);
     if (!fd)
     {
-        rollback();
         return microtel::Unexpected<microtel::Error>{fd.error()};
     }
     m_socket = std::move(*fd);
@@ -346,7 +357,6 @@ microtel::Expected<void, microtel::Error> Http2Transport::Connect(
         auto tls = TlsHandshake(opts, ep->host);
         if (!tls)
         {
-            rollback();
             return microtel::Unexpected<microtel::Error>{tls.error()};
         }
         m_ssl_ctx = std::move(tls->first);
@@ -356,7 +366,6 @@ microtel::Expected<void, microtel::Error> Http2Transport::Connect(
     auto h2 = Http2Handshake(opts);
     if (!h2)
     {
-        rollback();
         return microtel::Unexpected<microtel::Error>{h2.error()};
     }
     m_nghttp2_session = std::move(*h2);
@@ -366,11 +375,11 @@ microtel::Expected<void, microtel::Error> Http2Transport::Connect(
                                    [this](int fd, internal::EventMask ev) { OnIoEvent(fd, ev); });
     if (!reg)
     {
-        rollback();
         return microtel::Unexpected<microtel::Error>{
             {.kind = microtel::Error::Kind::InternalFailure, .message = "reactor register failed"}};
     }
 
+    rollback.Release();
     m_state.store(microtel::ConnectionState::Connected, std::memory_order_release);
     return {};
 }
@@ -383,6 +392,7 @@ microtel::Status Http2Transport::Close(std::chrono::milliseconds timeout) noexce
     {
         return microtel::Status::AlreadyShutDown;
     }
+    m_connect_gate.Close();
 
     // Wait for the loop to exit, bounded by the caller's timeout, and join it
     // either way: the loop touches members of `this`, so detaching a thread
