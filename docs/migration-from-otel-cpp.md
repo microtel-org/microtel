@@ -114,13 +114,13 @@ and microtel's `Build()` fails instead.
 > `https://otlp.example.com` into `https://otlp.example.com:443`. `Build()` accepts
 > either, and microtel **logs no failed export**: look at
 > `GetExporterHealth().last_error_message`, such as `connection refused`, which does
-> not name the port. To fail at startup instead, call `Connect()` and check its result.
-> ([#659](https://github.com/microtel-org/microtel/issues/659))
+> not name the port. To fail at startup instead, call `Connect()` and check its result
+> ([#659](https://github.com/microtel-org/microtel/issues/659)).
 
 `RegisterGlobally` keeps the provider alive until the process ends. To build another
 one, in a test or a reload, shut the first one down, call `UnregisterGlobally()` and
-let go of your own pointers, cached tracers included; otherwise `Build()` fails with `a live provider is
-already registered`.
+let go of your own pointers, cached tracers included; otherwise `Build()` fails with
+`a live provider is already registered`.
 
 ### What your old setup becomes
 

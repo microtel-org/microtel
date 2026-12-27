@@ -42,7 +42,7 @@ index 8bb940a0..ea39e950 100644
  
  if(CLP_NEED_SIMDJSON)
 diff --git a/components/core/src/clp_s/search/CMakeLists.txt b/components/core/src/clp_s/search/CMakeLists.txt
-index 5d204f23..de7ae52b 100644
+index 5d204f23..373d95c3 100644
 --- a/components/core/src/clp_s/search/CMakeLists.txt
 +++ b/components/core/src/clp_s/search/CMakeLists.txt
 @@ -1,3 +1,4 @@
@@ -60,7 +60,7 @@ index 5d204f23..de7ae52b 100644
 -                opentelemetry-cpp::resources
 -                opentelemetry-cpp::trace
 +                microtel_otelcpp_shim
-+                microtel_sdk
++                microtel::microtel
                  spdlog::spdlog
                  xxHash::xxhash
          )

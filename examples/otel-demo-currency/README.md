@@ -20,7 +20,7 @@ starts a span, adds to the counter or writes a log is touched.
 
 | File | Change |
 |---|---|
-| `CMakeLists.txt` | `find_package(opentelemetry-cpp)` and its six targets become `FetchContent` of microtel, `microtel_sdk` and `microtel_otelcpp_shim` |
+| `CMakeLists.txt` | `find_package(opentelemetry-cpp)` and its six targets become `FetchContent` of microtel, `microtel_otelcpp_shim` and `microtel::microtel` |
 | `Dockerfile` | Drops the opentelemetry-cpp build, libcurl and nlohmann-json; adds the nghttp2, OpenSSL and zlib development packages |
 | `src/microtel_common.h` | New. One `initTelemetry()` replaces `initTracer()`, `initMeter()` and `initLogger()`; the W3C propagator is still opentelemetry-cpp's own |
 | `src/tracer_common.h`, `meter_common.h`, `logger_common.h` | The three `init` functions and the SDK and exporter includes go |
