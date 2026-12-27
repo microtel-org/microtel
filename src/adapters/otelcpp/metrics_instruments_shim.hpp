@@ -10,6 +10,7 @@
 #include "adapters/otelcpp/shim_diagnostics.hpp"
 #include "adapters/otelcpp/shim_options.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -241,29 +242,54 @@ public:
     /// @param options applied to the attributes every callback observes.
     explicit ObservableCallbackRegistry(ShimOptions options = {}) noexcept : m_options{options} {}
 
+    /// @brief Add a callback. A null one is ignored: calling it at the next
+    ///        collection would end the process.
     void Add(opentelemetry::metrics::ObservableCallbackPtr callback, void* state)
     {
+        if (callback == nullptr)
+        {
+            return;
+        }
         const std::scoped_lock lock{m_mu};
         m_callbacks.push_back({.callback = callback, .state = state});
     }
 
+    /// @brief Remove a callback. Once this returns, it is not running and will
+    ///        not run again, so the caller may free its state.
+    ///
+    /// Waits for a collection cycle of this instrument that is running, as
+    /// otel-cpp's SDK does, unless a callback of this instrument is the caller.
+    ///
+    /// @warning **Do not hold a lock that a callback takes** when removing a
+    ///          callback or destroying the instrument: the callback waits for
+    ///          the lock and this waits for the callback. Nor may callbacks of
+    ///          two instruments of different providers, which collect on their
+    ///          own threads, each remove from the other.
     void Remove(opentelemetry::metrics::ObservableCallbackPtr callback, void* state)
     {
+        const std::scoped_lock cycle{m_cycle_mu};
         const std::scoped_lock lock{m_mu};
         std::erase_if(m_callbacks,
                       [callback, state](const Entry& entry)
                       { return entry.callback == callback && entry.state == state; });
     }
 
+    /// @brief Remove every callback, with `Remove`'s guarantee and warning.
+    void Clear()
+    {
+        const std::scoped_lock cycle{m_cycle_mu};
+        const std::scoped_lock lock{m_mu};
+        m_callbacks.clear();
+    }
+
     /// @brief One collection cycle: hand every registered otel callback an
     ///        adapter writing into @p result.
     ///
-    /// The callback list is copied under the lock and invoked outside it, so
-    /// a callback that calls `AddCallback`/`RemoveCallback` on its own
-    /// instrument (e.g. removing itself after a terminal observation) does
-    /// not self-deadlock. Removal concurrent with a running cycle therefore
-    /// takes effect from the *next* cycle — the same guarantee otel-cpp's SDK
-    /// gives.
+    /// `m_cycle_mu` is held throughout, which is what `Remove` waits for. It
+    /// is recursive, so a callback may add or remove callbacks on its own
+    /// instrument (e.g. itself, after a terminal observation); the list is
+    /// copied first, and one removed meanwhile is skipped. Adding from another
+    /// thread never waits.
     ///
     /// Each callback runs behind its own exception boundary: otel-cpp does
     /// not require observer callbacks to be noexcept, and one throwing
@@ -271,6 +297,7 @@ public:
     /// noexcept) nor the other callbacks' observations in the same cycle.
     void Invoke(microtel::ObservableResult<T>& result)
     {
+        const std::scoped_lock cycle{m_cycle_mu};
         std::vector<Entry> snapshot;
         {
             const std::scoped_lock lock{m_mu};
@@ -279,6 +306,10 @@ public:
         const auto adapter = std::make_shared<ObserverResultAdapter<T>>(result, m_options);
         for (const auto& entry : snapshot)
         {
+            if (!Contains(entry))
+            {
+                continue;
+            }
             try
             {
                 entry.callback(opentelemetry::metrics::ObserverResult{adapter}, entry.state);
@@ -300,15 +331,29 @@ private:
     {
         opentelemetry::metrics::ObservableCallbackPtr callback = nullptr;
         void* state = nullptr;
+
+        [[nodiscard]] bool operator==(const Entry&) const = default;
     };
 
-    std::mutex m_mu;
+    [[nodiscard]] bool Contains(const Entry& entry)
+    {
+        const std::scoped_lock lock{m_mu};
+        return std::ranges::find(m_callbacks, entry) != m_callbacks.end();
+    }
+
+    std::recursive_mutex m_cycle_mu;  ///< held while callbacks run; taken before m_mu
+    std::mutex m_mu;                  ///< guards m_callbacks
     std::vector<Entry> m_callbacks;
     ShimOptions m_options;
 };
 
 /// @brief otel `ObservableInstrument` fronting a registry; the paired
 ///        microtel observable holds the other reference to the registry.
+///
+/// Destroying it removes its callbacks, as in otel-cpp's SDK: the microtel
+/// observable lives on, and must not call into state that died with this. Both
+/// that and `RemoveCallback` can wait for a running callback: see the warning
+/// on `ObservableCallbackRegistry::Remove`.
 template <typename T>
 class ObservableShim final : public opentelemetry::metrics::ObservableInstrument
 {
@@ -317,6 +362,16 @@ public:
         : m_registry{std::move(registry)}
     {
     }
+
+    ~ObservableShim() noexcept override
+    {
+        m_registry->Clear();
+    }
+
+    ObservableShim(const ObservableShim&) = delete;
+    ObservableShim& operator=(const ObservableShim&) = delete;
+    ObservableShim(ObservableShim&&) = delete;
+    ObservableShim& operator=(ObservableShim&&) = delete;
 
     void AddCallback(opentelemetry::metrics::ObservableCallbackPtr callback,
                      void* state) noexcept override

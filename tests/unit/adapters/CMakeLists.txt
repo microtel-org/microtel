@@ -99,9 +99,9 @@ if(MICROTEL_BUILD_OTELCPP_SHIM)
             ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/tests)
 
-    # ICP 0016 — shim-local diagnostics for adapter-level omissions. No
-    # microtel core dependency at all; linking the shim is enough to resolve
-    # its header (src/ is public on microtel_otelcpp_shim as of #125).
+    # ICP 0016 — shim-local diagnostics for adapter-level omissions. Calls
+    # nothing in microtel's libraries, so linking the shim, which brings
+    # headers only, is enough.
     microtel_add_test(
         NAME    otelcpp_shim_diagnostics_test
         SOURCES otelcpp_shim_diagnostics_test.cpp
@@ -143,4 +143,30 @@ if(MICROTEL_BUILD_OTELCPP_SHIM)
         NAME    otelcpp_shim_public_include_test
         SOURCES otelcpp_shim_public_include_test.cpp
         LIBS    microtel_otelcpp_shim microtel_sdk)
+
+    # The migration guide's two build rules, as an application's CMake would have
+    # them. A library with the startup code links the shim and microtel; one that
+    # only uses the API links the shim, which brings headers and nothing to link.
+    add_library(otelcpp_startup_library STATIC otelcpp_startup_library.cpp)
+    target_link_libraries(otelcpp_startup_library
+        PRIVATE microtel_otelcpp_shim microtel::microtel)
+    add_library(otelcpp_api_only_library SHARED otelcpp_api_only_library.cpp)
+    target_link_libraries(otelcpp_api_only_library PRIVATE microtel_otelcpp_shim)
+    # Record every library on the link line, needed or not, for the check below.
+    target_link_options(otelcpp_api_only_library PRIVATE -Wl,--no-as-needed)
+    microtel_add_test(
+        NAME    otelcpp_build_rules_test
+        SOURCES otelcpp_build_rules_test.cpp
+        LIBS    microtel_otelcpp_shim otelcpp_startup_library otelcpp_api_only_library)
+
+    # microtel's libraries bring these. In a shared library that only uses the
+    # API they mean a second copy of the SDK, or code that is not PIC.
+    if(CMAKE_READELF)
+        add_test(NAME otelcpp_api_only_library_links_no_sdk
+            COMMAND ${CMAKE_READELF} --dynamic $<TARGET_FILE:otelcpp_api_only_library>)
+        set_tests_properties(otelcpp_api_only_library_links_no_sdk PROPERTIES
+            LABELS "unit"
+            PASS_REGULAR_EXPRESSION "NEEDED"
+            FAIL_REGULAR_EXPRESSION "NEEDED.*lib(nghttp2|ssl|crypto|z)\\.so")
+    endif()
 endif()

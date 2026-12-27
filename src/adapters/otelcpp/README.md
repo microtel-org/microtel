@@ -157,6 +157,19 @@ The SDK keeps these spans in a static pool and allocates one only when 65,536
 are alive at once in the process. If that allocation fails, the span has an
 invalid context: nothing is injected, and a child is a new root.
 
+## Removing observable callbacks waits for them
+
+`RemoveCallback`, and destroying an observable instrument, wait until a
+collection of that instrument that is running has ended. When they return, the
+callback is not running and will not be called again, so its state can be freed.
+otel-cpp's SDK gives the same guarantee.
+
+**So do not hold a lock that a callback takes when you call either of them.** The
+callback would wait for the lock and you for the callback, forever. Two callbacks
+that each remove from the other's instrument can block each other too, if the
+instruments belong to different providers. A callback may remove itself, or
+destroy its own instrument.
+
 ## Adapter-local diagnostics (L3)
 
 Events the shim cannot turn into a degraded value are counted instead
@@ -252,6 +265,10 @@ target does not exist.
   every sync instrument's forwarding, the uint64 omit rule (asserted against
   `GetShimDiagnostics()`, ICP 0016), observable callback-registry bridging,
   global registration (L3).
+- [`tests/unit/adapters/otelcpp_build_rules_test.cpp`](../../../tests/unit/adapters/otelcpp_build_rules_test.cpp):
+  a library with the startup code links the shim and `microtel::microtel`; a
+  shared library that only uses the API links the shim alone, and gets none of
+  microtel's libraries.
 - [`tests/unit/adapters/otelcpp_shim_diagnostics_test.cpp`](../../../tests/unit/adapters/otelcpp_shim_diagnostics_test.cpp):
   the mechanics of `GetShimDiagnostics()` itself, including independent
   counters and no lost increments under concurrent recording (TSAN-clean,
