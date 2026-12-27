@@ -285,8 +285,12 @@ std::vector<std::string> SendAFleet(const Built& built)
         const std::string id = "leaf" + std::to_string(i);
         EXPECT_EQ(Ingest(*built.receiver, id, LeafPayload(1, {id + "a", id + "b"})).status,
                   mt::IngestStatus::Accepted);
-        expected.push_back(id + "/leaf-lib=" + id + "a");
-        expected.push_back(id + "/leaf-lib=" + id + "b");
+        for (const char* const suffix : {"a", "b"})
+        {
+            std::string record = id;
+            record.append("/leaf-lib=").append(id).append(suffix);
+            expected.push_back(std::move(record));
+        }
     }
     EXPECT_EQ(built.provider->ForceFlush(kTimeout), mt::Status::Completed);
     std::ranges::sort(expected);
@@ -580,6 +584,26 @@ void IngestMany(const Built& built, const std::string& id, std::atomic<std::uint
     }
 }
 
+/// Emit from ever-new loggers until @p stop.
+void EmitUntil(const Built& built, const std::atomic<bool>& stop)
+{
+    for (int i = 0; !stop.load(); ++i)
+    {
+        mt::LogRecord record;
+        record.body = std::string{"own"};
+        built.provider->GetLogger("own" + std::to_string(i % 8))->Emit(std::move(record));
+        std::this_thread::yield();
+    }
+}
+
+void FlushUntil(const Built& built, const std::atomic<bool>& stop)
+{
+    while (!stop.load())
+    {
+        (void)built.provider->ForceFlush(kTimeout);
+    }
+}
+
 // Ingest from two leaves, new loggers, flushes, and a Shutdown part-way:
 // every record Ingest called accepted is exported, once.
 TEST(LeafLogsPipelineTest, IngestRacesGetLoggerForceFlushAndShutdown)
@@ -591,23 +615,8 @@ TEST(LeafLogsPipelineTest, IngestRacesGetLoggerForceFlushAndShutdown)
     std::vector<std::thread> threads;
     threads.emplace_back([&] { IngestMany(built, "a", accepted); });
     threads.emplace_back([&] { IngestMany(built, "b", accepted); });
-    threads.emplace_back(
-        [&]
-        {
-            for (int i = 0; !stop.load(); ++i)
-            {
-                built.provider->GetLogger("own" + std::to_string(i % 8))->Emit(mt::LogRecord{});
-                std::this_thread::yield();
-            }
-        });
-    threads.emplace_back(
-        [&]
-        {
-            while (!stop.load())
-            {
-                (void)built.provider->ForceFlush(kTimeout);
-            }
-        });
+    threads.emplace_back([&] { EmitUntil(built, stop); });
+    threads.emplace_back([&] { FlushUntil(built, stop); });
     while (accepted.load() < static_cast<std::uint64_t>(kPayloads))
     {
         std::this_thread::yield();
@@ -618,21 +627,11 @@ TEST(LeafLogsPipelineTest, IngestRacesGetLoggerForceFlushAndShutdown)
     {
         thread.join();
     }
-    std::uint64_t exported = 0;
-    for (const auto& request : built.transport->Sent())
-    {
-        const auto decoded = mt::wire::OtlpLogsDecoder{}.Decode(
-            request.bytes,
-            mti::LogsDecodeLimits{
-                .max_records = 100000, .max_depth = 16, .max_arena_bytes = std::size_t{1} << 26U});
-        ASSERT_TRUE(decoded.has_value());
-        for (const auto& rl : *decoded)
-        {
-            const bool own = TextOf(rl.resource, "service.name") == "concentrator";
-            exported += own ? 0 : rl.scopes.at(0).records.size();
-        }
-    }
-    EXPECT_EQ(exported, accepted.load());
+    // Every body with its leaf's id is one record, so a repeat would show.
+    auto exported = Records(LogsSent(*built.transport), false);
+    EXPECT_EQ(exported.size(), accepted.load());
+    const auto repeats = std::ranges::unique(exported);
+    EXPECT_TRUE(repeats.empty());
     EXPECT_EQ(built.Drops(mt::DropReason::QueueFull), 0U);
 }
 
