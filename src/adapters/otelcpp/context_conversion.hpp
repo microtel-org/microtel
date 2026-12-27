@@ -106,19 +106,29 @@ ToOtelTraceState(const microtel::TraceState& trace_state) noexcept
     return microtel::TraceState::FromHeader(trace_state->ToHeader());
 }
 
-/// @brief Convert a full span context, microtel → otel-cpp.
+/// @brief Convert a full span context, microtel → otel-cpp, with a trace state
+///        that is already converted.
 ///
-/// Ids, flags, and the remote bit copy exactly; trace state crosses as its
-/// `tracestate` header value (see the file comment).
+/// Ids, flags, and the remote bit copy exactly.
 [[nodiscard]] inline opentelemetry::trace::SpanContext ToOtelSpanContext(
-    const microtel::SpanContext& context) noexcept
+    const microtel::SpanContext& context,
+    const opentelemetry::nostd::shared_ptr<opentelemetry::trace::TraceState>& trace_state) noexcept
 {
     return opentelemetry::trace::SpanContext{
         ToOtelTraceId(context.trace_id),
         ToOtelSpanId(context.span_id),
         opentelemetry::trace::TraceFlags{context.trace_flags.AsByte()},
         context.remote,
-        ToOtelTraceState(context.trace_state)};
+        trace_state};
+}
+
+/// @brief Convert a full span context, microtel → otel-cpp.
+///
+/// Trace state crosses as its `tracestate` header value (see the file comment).
+[[nodiscard]] inline opentelemetry::trace::SpanContext ToOtelSpanContext(
+    const microtel::SpanContext& context) noexcept
+{
+    return ToOtelSpanContext(context, ToOtelTraceState(context.trace_state));
 }
 
 /// @brief Convert a full span context, otel-cpp → microtel.

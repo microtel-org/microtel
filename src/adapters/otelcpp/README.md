@@ -145,6 +145,18 @@ and log record it creates; none of them change afterwards. So:
   it was created with. Instrumentation that caches a tracer at startup does
   not see a later change.
 
+## Spans that are not sampled
+
+`GetContext()` on an unsampled span is valid with the sampled flag off, as with
+opentelemetry-cpp's SDK ([ICP 0058](../../../docs/icps/0058-unsampled-parents-and-contexts.md)).
+So with such a span in a `trace::Scope`, the propagators inject its ids and the
+decision, a child stays in its trace and follows the decision under a
+parent-based sampler, and a log record carries its ids. `IsRecording()` is false.
+
+The SDK keeps these spans in a static pool and allocates one only when 65,536
+are alive at once in the process. If that allocation fails, the span has an
+invalid context: nothing is injected, and a child is a new root.
+
 ## Removing observable callbacks waits for them
 
 `RemoveCallback`, and destroying an observable instrument, wait until a
@@ -246,7 +258,9 @@ target does not exist.
   every `trace::Span` pure virtual forwarded onto a recording fake (L2).
 - [`tests/unit/adapters/otelcpp_tracer_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_tracer_shim_test.cpp):
   `StartSpan` option mapping (kind, parent variant, time, links),
-  flush/close delegation, provider scope pass-through (L2).
+  flush/close delegation, provider scope pass-through (L2); over the real
+  `SdkTracer`, what an unsampled span injects and hands to children and logs
+  (ICP 0058).
 - [`tests/unit/adapters/otelcpp_meter_shim_test.cpp`](../../../tests/unit/adapters/otelcpp_meter_shim_test.cpp):
   every sync instrument's forwarding, the uint64 omit rule (asserted against
   `GetShimDiagnostics()`, ICP 0016), observable callback-registry bridging,

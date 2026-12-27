@@ -476,12 +476,22 @@ a factory in [`microtel/sampler.hpp`](../include/microtel/sampler.hpp):
 | `MakeAlwaysOnSampler()` | sample every span (the builder's default) |
 | `MakeAlwaysOffSampler()` | sample nothing |
 | `MakeTraceIdRatioSampler(r)` | sample a deterministic fraction `r` ∈ [0.0, 1.0] of trace IDs |
-| `MakeParentBasedSampler(root)` | sample when the parent is sampled; otherwise ask `root`, **also when the parent is not sampled**. OpenTelemetry's default is not to sample then ([#643](https://github.com/microtel-org/microtel/issues/643)) |
+| `MakeParentBasedSampler(root)` | follow the parent's decision, local or remote; use `root` when there is no parent |
 
 `MakeTraceIdRatioSampler` clamps `r` into `[0.0, 1.0]` and normalises NaN to
 `0.0`, so a NaN ratio samples nothing (#247). `Provider::SetSamplerRatio`
 rejects NaN and out-of-range values instead of clamping — see
 [ICP 0026](icps/0026-provider-setters.md) Decision 3.
+
+Up to v1.4, `MakeParentBasedSampler` also asked `root` when the parent was not
+sampled ([#643](https://github.com/microtel-org/microtel/issues/643)). It now
+drops such a span. If you relied on that with an always-on root, use
+`MakeAlwaysOnSampler()` alone; for other roots see
+[ICP 0058](icps/0058-unsampled-parents-and-contexts.md). `SetSamplerRatio`
+through a parent-based sampler therefore affects new traces only.
+
+A span that is not sampled still has a trace id and a span id, with the sampled
+flag off, so the decision reaches its children and the next service.
 
 v1.1 adds rule combinators and chain composition, still code-only:
 

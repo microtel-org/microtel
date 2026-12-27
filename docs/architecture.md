@@ -43,7 +43,7 @@ Each subsection lists, for one component: what it owns, what it does **not** own
 
 **Public headers (M0 deliverables, no method bodies):** `tracer.hpp`, `provider.hpp`, `sdk_builder.hpp`, `resource.hpp`, `status.hpp`, `error.hpp`, `log_sink.hpp`.
 
-**Hot-path guarantee.** `StartSpan`, `SetAttribute`, `AddEvent`, `End` are `noexcept`. The unsampled-span path performs no allocation; `StartSpan` always returns a usable span object even when the SDK is shut down or the queue is full (`error-model.md` §1).
+**Hot-path guarantee.** `StartSpan`, `SetAttribute`, `AddEvent`, `End` are `noexcept`. The unsampled-span path performs no allocation for up to 65,536 such spans alive at once (`memory-model.md` §8.1); `StartSpan` always returns a usable span object even when the SDK is shut down or the queue is full (`error-model.md` §1).
 
 ### 3.2 SDK — `src/sdk/`
 

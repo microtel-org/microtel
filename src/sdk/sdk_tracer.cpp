@@ -85,6 +85,25 @@ microtel::TraceState ResolveTraceState(const microtel::internal::SamplingResult&
     return {};
 }
 
+/// @brief The span to return when a sampled one could not be allocated.
+///
+/// It keeps the ids of @p context, and so does @p started, so its children stay
+/// in the trace. The sampled flag is off in both: nothing is recorded, and
+/// nobody may be told that it was.
+///
+/// @param started non-owning out-parameter, or `nullptr` to discard.
+microtel::SpanHandle MakeUnrecordedSpan(const microtel::SpanContext& context,
+                                        microtel::SpanContext* started) noexcept
+{
+    microtel::SpanContext unsampled = context;
+    unsampled.trace_flags = microtel::TraceFlags{0};
+    if (started != nullptr)
+    {
+        *started = unsampled;
+    }
+    return microtel::sdk::MakeUnsampledHandle(unsampled);
+}
+
 }  // namespace
 
 namespace microtel::sdk
@@ -150,7 +169,7 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
 
     if (result.decision == internal::SamplingDecision::Drop)
     {
-        return MakeNoopHandle();
+        return MakeUnsampledHandle(ctx);
     }
 
     auto* raw = new (std::nothrow) SdkSpan(ctx,
@@ -165,7 +184,7 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
                                            m_diagnostics);
     if (raw == nullptr)
     {
-        return MakeNoopHandle();
+        return MakeUnrecordedSpan(ctx, started);
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) — intentional: this IS the owning deleter

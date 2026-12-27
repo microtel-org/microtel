@@ -177,6 +177,21 @@ microtel_add_test(
     LIBS    microtel_sdk)
 endif()
 
+# ICP 0058 — an unsampled span has its own context and still allocates nothing.
+# Counts with a replaced global operator new, as sampler_chain_alloc_test does.
+if(MICROTEL_SANITIZER STREQUAL "")
+microtel_add_test(
+    NAME    unsampled_span_alloc_test
+    SOURCES unsampled_span_alloc_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(unsampled_span_alloc_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+target_compile_options(unsampled_span_alloc_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
+endif()
+
 # Phase 2.1 — a steady-state Counter::Add / Gauge::Record / Histogram::Record
 # on an existing series must not allocate. Counts with a replaced global
 # operator new, so it is its own binary and skipped under sanitizers, as

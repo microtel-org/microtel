@@ -8,9 +8,10 @@ scripts and the commands are in
 [`examples/otelcpp-apps`](../examples/otelcpp-apps/) and
 [`examples/otel-demo-currency`](../examples/otel-demo-currency/).
 
-**Two faults in microtel's SDK make sampling wrong** for an application that uses a
-parent-based sampler or records fewer than all traces: see [two sampling
-faults](#two-sampling-faults). They showed up in Traffic Server, the only one of these
+**Two faults in microtel's SDK made sampling wrong** in these runs for an application that
+uses a parent-based sampler or records fewer than all traces: see [two sampling
+faults](#two-sampling-faults). Both are fixed since; Traffic Server has not been run
+again yet. They showed up in Traffic Server, the only one of these
 applications that configures a sampler. Everything else that the original builds
 exported, the microtel builds exported too.
 
@@ -29,7 +30,9 @@ It fails if a capture is empty or incomplete, or if any other field differs.
 
 ## Two sampling faults
 
-Both are in microtel's SDK, not in the shim, so native code is affected too.
+**Fixed by [ICP 0058](icps/0058-unsampled-parents-and-contexts.md).** This section
+describes the versions up to v1.4 and the results on this page, which are from before
+the fix. Both were in microtel's SDK, not in the shim, so native code was affected too.
 
 | What goes wrong | Effect |
 |---|---|

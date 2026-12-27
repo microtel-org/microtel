@@ -11,7 +11,8 @@ carrier, and the W3C Trace Context propagator. The headers are in
 `Tracer` and `Span` are abstract classes in the public headers. Their
 implementations (`SdkTracer`, `SdkSpan`, and the unsampled no-op span with
 the out-of-line `internal::SpanDeleter`, per
-[ICP 0003 §3.2](../../docs/icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton))
+[ICP 0003 §3.2](../../docs/icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton)
+and [ICP 0058](../../docs/icps/0058-unsampled-parents-and-contexts.md))
 live in [`src/sdk/`](../sdk/). The hot-path rules they must follow are listed
 under style notes below.
 
@@ -84,10 +85,12 @@ APIs (the metrics record calls, for one) point back here for them.
   declared and implemented `noexcept`. Anything that would unwind is caught
   at the boundary and converted to drop-and-count.
 - **Zero allocation on the unsampled path** (LOCKED — `memory-model.md` §8.1).
-  The unsampled `Span` is a static singleton
-  ([`src/sdk/noop_span.cpp`](../sdk/noop_span.cpp)), and the no-op branch of
-  `internal::SpanDeleter` must not invoke `operator delete`. Verify with a
-  sanitizer build.
+  The unsampled `Span` lives in a static pool
+  ([`src/sdk/noop_span.cpp`](../sdk/noop_span.cpp)), and its
+  `internal::SpanDeleter` must not invoke `operator delete` on it. Only when
+  65,536 are alive at once is another one allocated, and deleted. The deleter
+  does destroy the span, which can free a trace state that nothing else holds.
+  `tests/unit/sdk/unsampled_span_alloc_test.cpp` counts allocations.
 - No I/O in any caller-thread method, and no syscalls beyond
   `clock_gettime(CLOCK_MONOTONIC)`, which is treated as effectively
   non-blocking.

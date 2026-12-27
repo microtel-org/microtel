@@ -3,10 +3,11 @@
 //
 // Behavioural tests for the ParentBased sampler.
 //
-// v1 ParentBased semantics per `include/microtel/sampler.hpp`:
-// - If the parent context exists and is sampled, samples (regardless of
-//   the root sampler's decision).
-// - Otherwise, delegates to the configured `root` sampler.
+// Semantics per `include/microtel/sampler.hpp`, the OpenTelemetry defaults
+// (ICP 0058, #643):
+// - A valid parent context, remote or local, decides: sampled samples and
+//   not sampled drops, whatever `root` would say.
+// - Without a valid parent, delegates to the configured `root` sampler.
 //
 // Tests cover the contract surface above plus description formatting.
 
@@ -25,7 +26,7 @@ namespace mt = microtel;
 namespace
 {
 
-mt::SpanContext MakeParentContext(bool sampled)
+mt::SpanContext MakeParentContext(bool sampled, bool remote = false)
 {
     mt::SpanContext sc;
     // Non-zero trace + span ids so SpanContext::IsValid() returns true.
@@ -48,6 +49,7 @@ mt::SpanContext MakeParentContext(bool sampled)
     sc.span_id = mt::SpanId{std::array<std::uint8_t, mt::SpanId::kSizeBytes>{
         0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18}};
     sc.trace_flags = mt::TraceFlags{sampled ? mt::TraceFlags::kSampled : std::uint8_t{0}};
+    sc.remote = remote;
     return sc;
 }
 
@@ -87,20 +89,40 @@ TEST(ParentBasedSampler, NoParentDelegatesToRootAlwaysOff)
 TEST(ParentBasedSampler, SampledParentSamplesRegardlessOfRoot)
 {
     const auto handle = mt::MakeParentBasedSampler(mt::MakeAlwaysOffSampler());
-    const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/true));
-    EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision,
-              mt::internal::SamplingDecision::RecordAndSample);
+    for (const bool remote : {false, true})
+    {
+        const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/true, remote));
+        EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision,
+                  mt::internal::SamplingDecision::RecordAndSample)
+            << "remote parent: " << remote;
+    }
 }
 
-TEST(ParentBasedSampler, NotSampledParentDelegatesToRoot)
+// #643: this asked the root, so a trace that the caller left out was exported.
+TEST(ParentBasedSampler, NotSampledParentDropsRegardlessOfRoot)
 {
     const auto handle = mt::MakeParentBasedSampler(mt::MakeAlwaysOnSampler());
-    const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/false));
-    EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision,
+    for (const bool remote : {false, true})
+    {
+        const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/false, remote));
+        EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision, mt::internal::SamplingDecision::Drop)
+            << "remote parent: " << remote;
+    }
+}
+
+// A context with only one of the two ids is not a parent.
+TEST(ParentBasedSampler, InvalidParentDelegatesToRoot)
+{
+    const auto handle = mt::MakeParentBasedSampler(mt::MakeAlwaysOnSampler());
+    mt::SpanContext parent = MakeParentContext(/*sampled=*/false);
+    parent.span_id = mt::SpanId{};
+    EXPECT_EQ(handle.Get()->ShouldSample(MakeCtxWithParent(parent)).decision,
               mt::internal::SamplingDecision::RecordAndSample);
 
-    const auto handle_off = mt::MakeParentBasedSampler(mt::MakeAlwaysOffSampler());
-    EXPECT_EQ(handle_off.Get()->ShouldSample(ctx).decision, mt::internal::SamplingDecision::Drop);
+    parent = MakeParentContext(/*sampled=*/false);
+    parent.trace_id = mt::TraceId{};
+    EXPECT_EQ(handle.Get()->ShouldSample(MakeCtxWithParent(parent)).decision,
+              mt::internal::SamplingDecision::RecordAndSample);
 }
 
 TEST(ParentBasedSampler, DescriptionIncludesRootDescription)
@@ -120,12 +142,16 @@ TEST(ParentBasedSampler, TrySetRatioForwardsToTheRoot)
     // to retune (ICP 0026 §5).
     const auto handle = mt::MakeParentBasedSampler(mt::MakeTraceIdRatioSampler(0.0));
     ASSERT_NE(handle.Get(), nullptr);
-    const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/false));
-    ASSERT_EQ(handle.Get()->ShouldSample(ctx).decision, mt::internal::SamplingDecision::Drop);
+    const auto root_ctx = MakeCtxWithoutParent();
+    ASSERT_EQ(handle.Get()->ShouldSample(root_ctx).decision, mt::internal::SamplingDecision::Drop);
 
     EXPECT_TRUE(handle.Get()->TrySetRatio(1.0));
-    EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision,
+    EXPECT_EQ(handle.Get()->ShouldSample(root_ctx).decision,
               mt::internal::SamplingDecision::RecordAndSample);
+
+    // The ratio is for new traces: one already left out stays out.
+    const auto ctx = MakeCtxWithParent(MakeParentContext(/*sampled=*/false));
+    EXPECT_EQ(handle.Get()->ShouldSample(ctx).decision, mt::internal::SamplingDecision::Drop);
 }
 
 TEST(ParentBasedSampler, TrySetRatioRegeneratesTheCompositeDescription)
