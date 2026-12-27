@@ -166,7 +166,7 @@ constexpr std::uint64_t kFullWord = ~std::uint64_t{0};
 constexpr std::size_t kCacheLineBytes = 64;
 /// After finding the pool full, a thread looks only at its home word for this
 /// many spans before it searches the whole bitmap again.
-constexpr std::uint32_t kSpansBetweenSearches = 64;
+constexpr std::size_t kSpansBetweenSearches = 64;
 /// `Slot()` of a span that was allocated because the pool was full.
 constexpr std::uint32_t kNoSlot = microtel::sdk::kUnsampledSpanCapacity;
 
@@ -181,9 +181,12 @@ static_assert(kWordCount % kWordsPerThread == 0);
 /// @brief Where a thread looks for a free slot.
 struct ThreadWords
 {
-    std::size_t home;                      ///< looked at first; the first 128 threads share none
-    std::size_t last;                      ///< where the last slot came from while `home` was full
-    std::uint32_t spans_until_search = 0;  ///< non-zero after finding the pool full
+    std::size_t home;  ///< looked at first; the first 128 threads share none
+    /// Where the last slot came from while `home` was full. From `kWordCount`
+    /// up it is a pause instead, set on finding the pool full: how many spans to
+    /// go before the next search. One member for both, so that the usual path
+    /// ends a pause with the store that it makes anyway.
+    std::size_t last;
 };
 
 // Zero-initialised, so the pool costs address space until its slots are used,
@@ -255,15 +258,14 @@ std::optional<std::size_t> ClaimSlot() noexcept
     if (const auto slot = ClaimInWord(words.home); slot.has_value())
     {
         words.last = words.home;
-        words.spans_until_search = 0;
         return slot;
     }
-    if (words.spans_until_search > 0)
+    if (words.last > kWordCount)
     {
-        --words.spans_until_search;
+        --words.last;
         return std::nullopt;
     }
-    const std::size_t first = words.last;
+    const std::size_t first = words.last == kWordCount ? words.home : words.last;
     for (std::size_t i = 0; i < kWordCount; ++i)
     {
         const std::size_t word = (first + i) % kWordCount;
@@ -273,7 +275,7 @@ std::optional<std::size_t> ClaimSlot() noexcept
             return slot;
         }
     }
-    words.spans_until_search = kSpansBetweenSearches;
+    words.last = kWordCount + kSpansBetweenSearches;
     return std::nullopt;
 }
 
@@ -317,13 +319,13 @@ namespace
 /// @brief An unsampled span on the heap, for when the pool is full.
 SpanHandle AllocateUnsampledHandle(const SpanContext& context) noexcept
 {
-    auto* const span = new (std::nothrow) UnsampledSpan(context, kNoSlot);
+    std::unique_ptr<UnsampledSpan> span{new (std::nothrow) UnsampledSpan(context, kNoSlot)};
     if (span == nullptr)
     {
         return SpanHandle{&g_noop_instance.span, internal::SpanDeleter{nullptr}};
     }
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) — intentional: this IS the owning deleter
-    return SpanHandle{span, internal::SpanDeleter{[](Span* s) noexcept { delete s; }}};
+    return SpanHandle{span.release(), internal::SpanDeleter{[](Span* s) noexcept { delete s; }}};
 }
 
 }  // namespace

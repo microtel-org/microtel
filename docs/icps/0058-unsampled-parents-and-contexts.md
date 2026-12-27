@@ -44,7 +44,7 @@ Only the default is fixed. OpenTelemetry also lets a caller replace the sampler 
 
 - The handle's deleter deletes the span. It may run on any thread and during exit, as for a slot.
 - If that allocation fails too, the handle refers to one shared span with an empty context. Nothing is injected then, and a child is a new root. `StartAsCurrentSpan` still installs the right context, because it does not read it from the handle. The shared span is constant-initialised and never destroyed, so it is safe to use before `main` and during exit.
-- Finding the pool full means searching the whole bitmap, about 0.4 µs. A thread that has done so looks only at its own word for its next 64 spans, and then searches again. A span above the limit then takes about 39 ns to start and end on one thread, against 23 below it.
+- Finding the pool full means searching the whole bitmap, about 0.4 µs. A thread that has done so looks only at its own word for its next 64 spans, and then searches again. A span above the limit then takes about 40 ns to start and end on one thread, against 23 below it.
 - So a thread that has just found the pool full can allocate for up to 64 spans although slots have come free elsewhere. The search is not a snapshot either: it can miss a slot that is freed behind it.
 - A slot is taken until its handle is destroyed; `End()` does not give it back. Leaked handles therefore use the pool up, and after that every unsampled span costs an allocation.
 - Nothing counts these spans or logs them. A counter needs a new public `DropReason`, and nothing is dropped.
