@@ -438,6 +438,22 @@ std::uint64_t QueueFullCount(const mts::DiagnosticsCounters& counters)
 
 #ifdef MICROTEL_WITH_CONCENTRATOR
 
+/// A logs request of one record under @p resource.
+std::vector<std::byte> EncodedLog(std::vector<mt::KeyValue> resource)
+{
+    mt::LogRecord record;
+    record.body = std::string{"x"};
+    record.observed_time = std::chrono::system_clock::time_point{std::chrono::seconds{1}};
+    // A scope name too long to be inline, so that queueing the record
+    // allocates.
+    mt::wire::OtlpEncoder encoder;
+    const auto encoded = encoder.Encode(
+        mti::LogBatchHandle{std::vector<mt::LogRecord>{record},
+                            std::make_shared<const mt::Resource>(std::move(resource)),
+                            mti::InstrumentationScope{.name = LongValue(), .version = "1"}});
+    return {encoded.Bytes().begin(), encoded.Bytes().end()};
+}
+
 /// One leaf's logs payload of one record, over its Resource budget by one
 /// attribute.
 ///
@@ -447,23 +463,26 @@ std::uint64_t QueueFullCount(const mts::DiagnosticsCounters& counters)
 /// one it never built. That is the library's fault, and not what is tested.
 std::vector<std::byte> OneLogPayload()
 {
-    const std::vector<mt::KeyValue> resource{
-        {.key = "microtel.leaf.proto", .value = std::int64_t{2}},
-        {.key = "microtel.leaf.signal", .value = std::int64_t{2}},
-        {.key = "microtel.leaf.seq", .value = std::int64_t{1}},
-        {.key = "microtel.leaf.time_mode", .value = std::int64_t{0}},
-        {.key = "microtel.leaf.boot_id", .value = std::int64_t{1}},
-        {.key = "over", .value = std::string{"twelve bytes"}}};
-    mt::LogRecord record;
-    record.body = std::string{"x"};
-    // A scope name too long to be inline, so that queueing the record
-    // allocates.
-    mt::wire::OtlpEncoder encoder;
-    const auto encoded = encoder.Encode(
-        mti::LogBatchHandle{std::vector<mt::LogRecord>{record},
-                            std::make_shared<const mt::Resource>(resource),
-                            mti::InstrumentationScope{.name = LongValue(), .version = "1"}});
-    return {encoded.Bytes().begin(), encoded.Bytes().end()};
+    return EncodedLog({{.key = "microtel.leaf.proto", .value = std::int64_t{2}},
+                       {.key = "microtel.leaf.signal", .value = std::int64_t{2}},
+                       {.key = "microtel.leaf.seq", .value = std::int64_t{1}},
+                       {.key = "microtel.leaf.time_mode", .value = std::int64_t{0}},
+                       {.key = "microtel.leaf.boot_id", .value = std::int64_t{1}},
+                       {.key = "over", .value = std::string{"twelve bytes"}}});
+}
+
+/// A full node's: two ResourceLogs of one record, each over the budget and
+/// declaring an id that is not the sender's.
+std::vector<std::byte> TwoNodeLogsPayload()
+{
+    std::vector<std::byte> payload;
+    for (const char* const id : {"other a", "other b"})
+    {
+        const auto one = EncodedLog({{.key = "device.id", .value = std::string{id}},
+                                     {.key = "over", .value = std::string{"twelve bytes"}}});
+        payload.insert(payload.end(), one.begin(), one.end());
+    }
+    return payload;
 }
 
 mts::LeafReceiverDeps LogsDeps(mts::BatchLogRecordProcessor& processor,
@@ -576,6 +595,52 @@ TEST(NoexceptAllocFailureTest, ALogsPayloadThatRanOutOfMemoryMayBeHandedInAgain)
     EXPECT_GT(out_of_memory, 0);
     EXPECT_GT(record_lost, 0);
     EXPECT_GT(warned, 0) << "the Warn's own line";
+}
+
+// A full node's, whose second Resource can fail after the first's: nothing of
+// the payload is counted or queued.
+TEST(NoexceptAllocFailureTest, AFullNodesLogsIngestOutOfMemoryCountsNothingElse)
+{
+    const std::vector<std::byte> payload = TwoNodeLogsPayload();
+    const mt::IngestRequest request{.leaf_id = "node",
+                                    .payload = payload,
+                                    .received_at = std::nullopt,
+                                    .signal = mt::LeafSignal::Logs};
+    mt::SetLogSink([](mt::LogLevel, std::string_view) {});
+    int out_of_memory = 0;
+    bool failed = true;
+    for (int n = 0; failed; ++n)
+    {
+        ASSERT_LT(n, 1000);
+        mts::DiagnosticsCounters counters;
+        CountingLogExporter exporter;
+        mts::BatchLogRecordProcessor processor{
+            &exporter, std::make_shared<const mt::Resource>(), IdleWorkerOptions(64), &counters};
+        mt::LeafReceiverOptions options;
+        options.default_time_mode = mt::LeafTimeMode::Unix;
+        options.max_node_resource_bytes = 48;
+        mts::SdkLeafReceiver receiver{options, LogsDeps(processor, counters)};
+
+        g_allocations_before_failure.store(n, std::memory_order_release);
+        const auto first = receiver.Ingest(request);
+        failed = g_allocations_before_failure.exchange(-1) < 0;
+        if (first.status != mt::IngestStatus::OutOfMemory)
+        {
+            continue;
+        }
+        ++out_of_memory;
+        const auto stats = receiver.Stats();
+        EXPECT_EQ(first.log_records_accepted + first.log_records_dropped +
+                      stats.log_payloads_accepted + stats.leaf_id_conflicts +
+                      stats.resource_attributes_dropped,
+                  0U)
+            << n;
+        EXPECT_EQ(receiver.Ingest(request).log_records_accepted, 2U) << n;
+        EXPECT_EQ(receiver.Stats().leaf_id_conflicts, 1U) << n;
+        EXPECT_EQ(receiver.Stats().resource_attributes_dropped, 2U) << n;
+    }
+    mt::ResetLogSink();
+    EXPECT_GT(out_of_memory, 10);
 }
 
 #endif

@@ -936,10 +936,10 @@ SdkLeafReceiver::PreparedMetrics SdkLeafReceiver::PrepareMetrics(Payload& payloa
 
 void SdkLeafReceiver::CommitResources(const Payload& payload,
                                       const BootUpdate& boot,
-                                      PreparedMetrics& prepared) noexcept
+                                      std::vector<PreparedResource>& resources) noexcept
 {
     const bool leaf = payload.infos.front().declared;
-    for (auto& [offer, attributes_dropped] : prepared.resources)
+    for (auto& [offer, attributes_dropped] : resources)
     {
         if (offer.resource == nullptr)
         {
@@ -978,7 +978,7 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
         result.metric_points_dropped = prepared.points;
         return false;
     }
-    CommitResources(payload, boot, prepared);
+    CommitResources(payload, boot, prepared.resources);
     m_counters.metric_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_measurements),
                                              std::memory_order_relaxed);
@@ -1023,38 +1023,50 @@ bool SdkLeafReceiver::EnqueueMetrics(Payload& payload, IngestResult& result)
     return true;
 }
 
+std::vector<SdkLeafReceiver::PreparedResource> SdkLeafReceiver::PrepareLogs(const Payload& payload)
+{
+    std::vector<PreparedResource> resources(payload.logs.size());
+    const PreparedResource* last = nullptr;
+    for (std::size_t i = 0; i < resources.size(); ++i)
+    {
+        // One with no record is not forwarded, so it needs no Resource.
+        if (DecodedRecords(payload.logs[i]) > 0)
+        {
+            resources[i] = PrepareResource(payload, i, last);
+            last = &resources[i];
+        }
+    }
+    return resources;
+}
+
 bool SdkLeafReceiver::EnqueueLeafLogs(Payload& payload, IngestResult& result)
 {
+    // As for metrics: all that can throw comes first, and changes and counts
+    // nothing. The sequence decision caches the Resource, only with a payload
+    // it accepts.
+    std::vector<PreparedResource> resources = PrepareLogs(payload);
     auto& rl = payload.logs.front();
     const LeafWireInfo& info = payload.infos.front();
-    const std::uint64_t records = DecodedRecords(rl);
-    // Resolved before the sequence decision, which may only allocate before it
-    // changes anything, and cached by it: a stale payload leaves the leaf's
-    // Resource alone. A payload that only reports drops needs none.
-    ResourceOffer offer{.declared_hash = payload.first_hash, .resource = payload.first_resource};
-    std::uint64_t attributes_dropped = 0;
-    if (records > 0 && offer.resource == nullptr)
-    {
-        ResolvedLeafResource resolved = Resolve(payload, 0);
-        offer.resource = std::move(resolved.resource);
-        attributes_dropped = resolved.attributes_dropped;
-    }
+    const ResourceOffer& offer = resources.front().offer;
     BootUpdate boot;
-    const bool sequenced =
-        Sequence(LeafSignal::Logs, payload, std::nullopt, records > 0 ? &offer : nullptr, boot);
+    const bool sequenced = Sequence(LeafSignal::Logs,
+                                    payload,
+                                    std::nullopt,
+                                    offer.resource != nullptr ? &offer : nullptr,
+                                    boot);
     CountIdConflict(payload);
     if (!sequenced)
     {
-        result.log_records_dropped = static_cast<std::uint32_t>(records);
+        result.log_records_dropped = static_cast<std::uint32_t>(DecodedRecords(rl));
         return false;
     }
+    CommitResources(payload, boot, resources);
     m_counters.log_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     m_counters.leaf_reported_drops.fetch_add(NonNegative(info.dropped_logs),
                                              std::memory_order_relaxed);
     m_counters.leaf_truncated_bodies.fetch_add(NonNegative(info.truncated_bodies),
                                                std::memory_order_relaxed);
     CountLogs(rl);
-    ReportResourceDrops(payload, attributes_dropped, boot.resource == offer.resource);
 
     bool fell_back = false;
     const TimeCorrection correction =
@@ -1070,16 +1082,10 @@ bool SdkLeafReceiver::EnqueueLeafLogs(Payload& payload, IngestResult& result)
 
 void SdkLeafReceiver::EnqueueNodeLogs(Payload& payload, IngestResult& result)
 {
-    // Every Resource first: a failed allocation then queues nothing.
-    std::vector<std::shared_ptr<const Resource>> resources(payload.logs.size());
-    for (std::size_t i = 0; i < resources.size(); ++i)
-    {
-        if (DecodedRecords(payload.logs[i]) > 0)
-        {
-            resources[i] = ResourceFor(payload, i);
-        }
-    }
+    // Every Resource first: a failed allocation then queues and counts nothing.
+    std::vector<PreparedResource> resources = PrepareLogs(payload);
     CountIdConflict(payload);
+    CommitResources(payload, BootUpdate{}, resources);
     m_counters.log_payloads_accepted.fetch_add(1, std::memory_order_relaxed);
     for (std::size_t i = 0; i < resources.size(); ++i)
     {
@@ -1088,7 +1094,7 @@ void SdkLeafReceiver::EnqueueNodeLogs(Payload& payload, IngestResult& result)
         result.log_records_dropped += static_cast<std::uint32_t>(rl.unrepresentable_bodies);
         // The node's own clock: its times are kept (ICP 0036, §5.6).
         FillObservedTimes(rl, payload.received);
-        EnqueueRecords(rl, resources[i], result);
+        EnqueueRecords(rl, resources[i].offer.resource, result);
     }
 }
 

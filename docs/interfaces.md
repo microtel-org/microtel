@@ -1057,7 +1057,7 @@ public:
 
 `DecodeFailure` is §4.13's. `DecodedResourceLogs` holds the Resource attributes as the payload carried them, the ScopeLogs as `InstrumentationScope` plus `LogRecord`s (the values `Logger::Emit` takes), and what the caller needs to judge the records it does not see whole: how many were skipped because `LogRecord` cannot hold their body, how many have a body that is not a string, how many have neither a time nor an observed time, and how many record and Resource attributes `AttributeValue` cannot hold.
 
-**Postconditions.** Nothing upb-typed survives the call. A limit that is hit — records (skipped ones included), depth, or the arena cap — is `TooLarge`. A time past the clock's range, a severity outside 0 to 24, or an id of the wrong size is `Malformed`, on a skipped record too. An AnyValue body with no value set is no body, as an absent one is. Semantic checks (which bodies a leaf may send, timeless records, the reserved leaf attributes) belong to the caller.
+**Postconditions.** Nothing upb-typed survives the call. A limit that is hit — records (skipped ones included) or ResourceLogs, each against `max_records`, depth, or the arena cap — is `TooLarge`. A scope left with no record is not returned. A time past the clock's range, a severity outside 0 to 24, or an id of the wrong size is `Malformed`, on a skipped record too. An AnyValue body with no value set is no body, as an absent one is. Semantic checks (which bodies a leaf may send, timeless records, the reserved leaf attributes) belong to the caller.
 
 #### Lifetime, threading, allocation
 

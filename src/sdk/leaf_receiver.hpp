@@ -252,6 +252,9 @@ private:
     /// @return false when the payload was dropped whole as a duplicate, late
     ///         or stale one.
     [[nodiscard]] bool EnqueueMetrics(Payload& payload, IngestResult& result);
+    /// The same for logs: the Resource of each ResourceLogs that has a record,
+    /// index-aligned with them.
+    [[nodiscard]] std::vector<PreparedResource> PrepareLogs(const Payload& payload);
     /// An admitted leaf's logs payload: Resource, sequence, times, hand-off.
     /// @return false when the payload was dropped whole as a duplicate or
     ///         stale one, having changed nothing but that count.
@@ -274,16 +277,16 @@ private:
     /// or resolves the Resource of each ResourceMetrics that has a point.
     /// Counts nothing and caches nothing.
     [[nodiscard]] PreparedMetrics PrepareMetrics(Payload& payload);
-    /// The Resource of ResourceMetrics @p index; @p last is the one prepared
+    /// The Resource of ResourceMetrics or ResourceLogs @p index; @p last is the one prepared
     /// before it, or null.
     [[nodiscard]] PreparedResource PrepareResource(const Payload& payload,
                                                    std::size_t index,
                                                    const PreparedResource* last);
     /// Cache an accepted payload's Resources, count what resolving them
-    /// dropped, and put the kept ones in @p prepared.
+    /// dropped, and put the kept ones in @p resources.
     void CommitResources(const Payload& payload,
                          const BootUpdate& boot,
-                         PreparedMetrics& prepared) noexcept;
+                         std::vector<PreparedResource>& resources) noexcept;
     /// The leaf's boot and sequence state for a metrics or logs payload from a
     /// leaf, counted; false when the payload is to be dropped.
     /// @param start the metrics start it would fix; none for logs.

@@ -173,7 +173,10 @@ bool ConvertScopeLogs(const UpbScopeLog* sl, internal::DecodedResourceLogs& out)
         ConvertRest(records[i], rec, out);
         scope_logs.records.push_back(std::move(rec));
     }
-    out.scopes.push_back(std::move(scope_logs));
+    if (!scope_logs.records.empty())
+    {
+        out.scopes.push_back(std::move(scope_logs));
+    }
     return true;
 }
 
@@ -189,7 +192,6 @@ bool ConvertResourceLogs(const UpbResLog* rl, internal::DecodedResourceLogs& out
     }
     std::size_t n = 0;
     const UpbScopeLog* const* scopes = opentelemetry_proto_logs_v1_ResourceLogs_scope_logs(rl, &n);
-    out.scopes.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
     {
         if (!ConvertScopeLogs(scopes[i], out))
@@ -250,7 +252,10 @@ Expected<std::vector<internal::DecodedResourceLogs>, internal::DecodeFailure> De
     std::size_t n_rl = 0;
     const UpbResLog* const* rls =
         opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_resource_logs(req, &n_rl);
-    if (CountRecords(rls, n_rl) > limits.max_records)
+    // Each ResourceLogs is stored, records or not, so their number is bounded
+    // too: an empty one is two bytes on the wire. A scope with no record is not
+    // stored, so the record limit bounds those.
+    if (n_rl > limits.max_records || CountRecords(rls, n_rl) > limits.max_records)
     {
         return make_unexpected(internal::DecodeFailure::TooLarge);
     }

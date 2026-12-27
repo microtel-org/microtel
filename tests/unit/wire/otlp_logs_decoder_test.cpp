@@ -282,6 +282,7 @@ TEST(OtlpLogsDecoderTest, TheScopesSchemaUrlIsKept)
                                                                                          arena);
     auto* const sl = opentelemetry_proto_logs_v1_ResourceLogs_add_scope_logs(rl, arena);
     opentelemetry_proto_logs_v1_ScopeLogs_set_schema_url(sl, View("s://x"));
+    (void)opentelemetry_proto_logs_v1_ScopeLogs_add_log_records(sl, arena);
     std::size_t len = 0;
     const char* const buf =
         opentelemetry_proto_collector_logs_v1_ExportLogsServiceRequest_serialize(req, arena, &len);
@@ -300,7 +301,7 @@ TEST(OtlpLogsDecoderTest, AStructuredBodyIsSkippedAndCounted)
 {
     const auto rl = DecodeOne([](UpbLogRec* rec, UpbResource*, upb_Arena* arena)
                               { SetKvlistBody(rec, arena); });
-    EXPECT_TRUE(rl.scopes.at(0).records.empty());
+    EXPECT_TRUE(rl.scopes.empty()) << "a scope left with no record is not stored";
     EXPECT_EQ(rl.unrepresentable_bodies, 1U);
     EXPECT_EQ(rl.non_string_bodies, 1U);
     EXPECT_EQ(rl.timeless_records, 0U);
@@ -316,7 +317,7 @@ TEST(OtlpLogsDecoderTest, AnArrayOfBytesBodyIsSkippedAndCounted)
             opentelemetry_proto_common_v1_AnyValue_set_bytes_value(
                 opentelemetry_proto_common_v1_ArrayValue_add_values(arr, arena), View("b"));
         });
-    EXPECT_TRUE(rl.scopes.at(0).records.empty());
+    EXPECT_TRUE(rl.scopes.empty()) << "a scope left with no record is not stored";
     EXPECT_EQ(rl.unrepresentable_bodies, 1U);
 }
 
@@ -543,6 +544,45 @@ TEST(OtlpLogsDecoderTest, RecordsBeyondTheLimitAreTooLargeSkippedOnesIncluded)
         Build([](UpbLogRec* rec, UpbResource*, upb_Arena* arena) { SetKvlistBody(rec, arena); });
     EXPECT_EQ(FailureOf(skipped, {.max_records = 0, .max_depth = 16, .max_arena_bytes = 1U << 20U}),
               mti::DecodeFailure::TooLarge);
+}
+
+/// @p n empty submessages of field @p field, two bytes each.
+std::vector<std::byte> EmptySubmessages(std::size_t n, std::uint8_t field)
+{
+    constexpr std::uint8_t kLengthDelimited = 2;
+    std::vector<std::byte> out;
+    out.reserve(n * 2);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        out.push_back(static_cast<std::byte>((field << 3U) | kLengthDelimited));
+        out.push_back(std::byte{0});
+    }
+    return out;
+}
+
+// An empty ResourceLogs is two bytes on the wire and far more decoded.
+TEST(OtlpLogsDecoderTest, ResourceLogsBeyondTheRecordLimitAreTooLarge)
+{
+    constexpr mti::LogsDecodeLimits kFour{
+        .max_records = 4, .max_depth = 16, .max_arena_bytes = 1U << 24U};
+    const auto four = Decode(EmptySubmessages(4, 1), kFour);
+    ASSERT_TRUE(four.has_value());
+    EXPECT_EQ(four->size(), 4U);
+    EXPECT_EQ(FailureOf(EmptySubmessages(5, 1), kFour), mti::DecodeFailure::TooLarge);
+    EXPECT_EQ(FailureOf(EmptySubmessages(13000, 1), kFour), mti::DecodeFailure::TooLarge);
+}
+
+TEST(OtlpLogsDecoderTest, EmptyScopeLogsAreNotStored)
+{
+    // One ResourceLogs of 60 of them: a length that fits one byte.
+    std::vector<std::byte> bytes{std::byte{0x0A}, std::byte{120}};
+    const auto scopes = EmptySubmessages(60, 2);
+    bytes.insert(bytes.end(), scopes.begin(), scopes.end());
+    const auto r = Decode(bytes);
+    ASSERT_TRUE(r.has_value());
+    ASSERT_EQ(r->size(), 1U);
+    EXPECT_TRUE(r->front().scopes.empty());
+    EXPECT_EQ(r->front().scopes.capacity(), 0U);
 }
 
 TEST(OtlpLogsDecoderTest, TheDepthAndTheArenaCapAreTooLarge)

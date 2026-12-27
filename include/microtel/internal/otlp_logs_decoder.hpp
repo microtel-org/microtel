@@ -23,6 +23,7 @@ namespace microtel::internal
 struct LogsDecodeLimits
 {
     /// Most log records the whole request may carry, skipped ones included.
+    /// Also the most ResourceLogs it may hold, with records or without.
     std::uint32_t max_records = 0;
     /// Most nested submessages the wire decoder follows. 0 means the wire
     /// decoder's own default, which is far deeper than any legal OTLP path.
@@ -46,6 +47,7 @@ struct DecodedResourceLogs
     /// The Resource attributes exactly as the payload carried them, reserved
     /// `microtel.leaf.*` keys included.
     std::vector<KeyValue> resource;
+    /// The scopes with at least one record kept.
     std::vector<DecodedScopeLogs> scopes;
     /// Records skipped because `LogRecord::body` cannot hold their body: a
     /// `kvlist_value`, or an array that is nested, mixed or of bytes. The

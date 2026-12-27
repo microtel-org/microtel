@@ -657,7 +657,8 @@ payload `IngestStatus::Disabled`, as every Provider does a logs payload.
 **Leaf logs** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
 [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1).
 `max_log_records_per_payload` bounds the log records one logs payload may
-decode to; a payload over it is rejected as `TooLarge` and counted
+decode to, and also how many ResourceLogs it may hold, whether they have
+records or not; a payload over either is rejected as `TooLarge` and counted
 `leaf_payload_too_large`. It must be greater than zero. Accepted records share
 the Provider's log queue, so its batch options (`WithBatch`) bound them too. A
 full node (ICP 0036) does not join its own log batches or cap them at

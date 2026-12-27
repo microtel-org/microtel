@@ -240,8 +240,8 @@ struct LeafReceiverOptions
     /// every leaf (ICP 0050 Decision 7). A payload that does not fit is
     /// dropped whole, counted `queue_full` in points.
     std::uint32_t max_queued_leaf_metric_points = 8192;
-    /// Logs payloads decoding to more records than this are rejected as
-    /// `TooLarge` (ICP 0050 Decision 7).
+    /// Logs payloads decoding to more records than this, or holding more
+    /// ResourceLogs, are rejected as `TooLarge` (ICP 0050 Decision 7).
     std::uint32_t max_log_records_per_payload = 512;
     /// Bound on the leaf table; the least recently seen entry is evicted (§4.5).
     std::uint32_t max_leaves = 1024;

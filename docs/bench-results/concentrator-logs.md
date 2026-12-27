@@ -43,7 +43,25 @@ So logs add 256 bytes for each record the payload may hold: the smaller of
 (`sdk::LogsArenaCap`). With the defaults a decode may use 1,196,032 bytes, 12%
 more than a trace one.
 
-To reproduce, include `<iostream>` and run this probe in
+## Empty submessages
+
+An empty ResourceLogs or ScopeLogs is two bytes on the wire. The figures are
+glibc heap held by the decoded C++ result, with the default limits, before and
+after the decoder bounded the number of ResourceLogs by
+`max_log_records_per_payload` and stopped storing a ScopeLogs with no record.
+
+| Payload | Bytes on the wire | Held before | Held after |
+| --- | ---: | ---: | ---: |
+| 13,000 empty ResourceLogs | 26,000 | 1,146,880 | 0 (`TooLarge`) |
+| 13,000 empty ScopeLogs | 26,004 | 1,560,672 | 96 |
+| 512 empty ResourceLogs | 1,024 | 45,072 | 45,072 |
+
+The arena is the same before and after, 1,020,480 bytes for 13,000 of either:
+upb has parsed the payload by then, and the cap above bounds it.
+
+## Reproducing the arena table
+
+Include `<iostream>` and run this probe in
 [`otlp_logs_decoder_test.cpp`](../../tests/unit/wire/otlp_logs_decoder_test.cpp)
 after the fixture helpers. The limit it decodes under is generous, so the
 figures do not depend on the cap.
