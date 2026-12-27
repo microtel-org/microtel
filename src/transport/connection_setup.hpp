@@ -49,6 +49,13 @@ struct EndpointInfo
 [[nodiscard]] bool ClaimConnectSlot(std::atomic<microtel::ConnectionState>& state,
                                     microtel::ConnectionState& prior) noexcept;
 
+/// @brief What `Connect` returns when `ClaimConnectSlot` failed on @p prior.
+///
+/// Success when already `Connected`: another caller's attempt finished first,
+/// and the connection it made is the one wanted (ICP 0057).
+[[nodiscard]] microtel::Expected<void, microtel::Error> UnclaimedConnectResult(
+    microtel::ConnectionState prior);
+
 /// @brief Split an endpoint URL into host, port and whether to use TLS.
 ///
 /// `https://` and `http://` set TLS on and off; with no scheme, TLS is on

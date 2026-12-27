@@ -386,16 +386,27 @@ TEST(FallbackTransportTest, Switch_NeverRunsTwoIoThreads_AndRefusesSendRetryably
     EXPECT_EQ(t->Close(kWait), mt::Status::Completed);
 }
 
-TEST(FallbackTransportTest, ConcurrentConnect_OneConnectsTheOtherIsTurnedAway)
+// The losers wait through the whole attempt, the switch to HTTP/1.1 included
+// (ICP 0057). The peer sits on the HTTP/2 preface so that they arrive during
+// it; one that is later still finds the transport connected.
+TEST(FallbackTransportTest, ConcurrentConnect_OneConnectsAndTheOthersWaitForIt)
 {
-    FakeHttp1Peer peer{Http1Only()};
+    FakeHttp1Peer peer{[](const Http1Request& request, std::size_t)
+                       {
+                           if (request.method == "PRI")
+                           {
+                               return Http1Reply{.bytes = Http1Response(400),
+                                                 .after = After::Close,
+                                                 .delay = std::chrono::milliseconds(100)};
+                           }
+                           return Http1Reply{.bytes = Http1Response(200, "ok")};
+                       }};
     const int port = peer.Start();
     ASSERT_GT(port, 0);
     auto t = MakeTransport();
     ASSERT_NE(t, nullptr);
 
     std::atomic<int> succeeded{0};
-    std::atomic<int> busy{0};
     std::vector<std::thread> callers;
     callers.reserve(3);
     for (int i = 0; i < 3; ++i)
@@ -404,15 +415,15 @@ TEST(FallbackTransportTest, ConcurrentConnect_OneConnectsTheOtherIsTurnedAway)
             [&]
             {
                 const auto r = t->Connect(Options(port));
-                (r ? succeeded : busy).fetch_add(1);
+                EXPECT_TRUE(r.has_value()) << r.error().message;
+                succeeded.fetch_add(r ? 1 : 0);
             });
     }
     for (auto& c : callers)
     {
         c.join();
     }
-    EXPECT_GE(succeeded.load(), 1);
-    EXPECT_EQ(succeeded.load() + busy.load(), 3);
+    EXPECT_EQ(succeeded.load(), 3);
     EXPECT_TRUE(t->IsHttp1());
     EXPECT_EQ(PrefaceAttempts(peer), 1U) << "only one caller attempted HTTP/2";
     EXPECT_TRUE(SendAndWait(*t, port).success);

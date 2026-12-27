@@ -404,6 +404,22 @@ TEST(SdkProviderTest, Diagnostics_ConnectFailed_CountsConnectFailure)
     EXPECT_EQ(DropCount(provider->GetExporterHealth(), mt::DropReason::ConnectFailure), 1U);
 }
 
+// ICP 0057: a Connect may wait for one already running. After Shutdown, or in
+// a forked child, there may be none that will finish, so the provider refuses
+// before it reaches the transport.
+TEST(SdkProviderTest, Connect_AfterShutdown_IsRefusedWithoutReachingTheTransport)
+{
+    mtm::MockSpanProcessor* proc = nullptr;   // NOLINT(misc-const-correctness)
+    mtm::MockExporter* exp = nullptr;         // NOLINT(misc-const-correctness)
+    mtm::MockTransport* transport = nullptr;  // NOLINT(misc-const-correctness)
+    auto provider = MakeProvider(&proc, &exp, &transport);
+    (void)provider->Shutdown(kTimeout);
+
+    const auto result = provider->Connect();
+    ASSERT_FALSE(result.has_value()) << "the mock transport would have succeeded";
+    EXPECT_EQ(result.error().message, "transport is closed");
+}
+
 TEST(SdkProviderTest, Diagnostics_ConnectSucceeded_CountsNothing)
 {
     mtm::MockSpanProcessor* proc = nullptr;   // NOLINT(misc-const-correctness)

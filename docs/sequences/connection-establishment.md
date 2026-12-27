@@ -64,7 +64,7 @@ Caller          Exporter Worker    I/O Thread          DNS          Peer
 **Step-by-step.**
 
 1. `SdkBuilder::Build()` constructs the `Provider`, the encoder, the wire codec, and the transport — but **does not open a socket** (`error-model.md` §8: "Network preflight is not part of `Build()`"). The user's expectation that `Build` is a fast, non-network-touching operation is honoured.
-2. The first network connection happens lazily on the first export attempt, or eagerly via `Provider::Connect()` if the caller wants to detect connectivity issues at startup. The diagram shows the eager path; the lazy path is identical from `Transport::Connect` onward.
+2. The first network connection happens lazily on the first export attempt, or eagerly via `Provider::Connect()` if the caller wants to detect connectivity issues at startup. The diagram shows the eager path; the lazy path is identical from `Transport::Connect` onward. Callers that arrive while another is connecting wait for its result ([ICP 0057](../icps/0057-connect-waits-for-a-running-attempt.md)).
 3. The I/O thread is spawned by `Transport::Connect`. It immediately performs DNS resolution (synchronous `getaddrinfo`), then TCP, then TLS, then HTTP/2 preface and SETTINGS exchange.
 4. ALPN negotiates `h2`. If the peer does not select `h2`, the transport returns `Error::Kind::Network` from `Connect` with a diagnostic explaining the ALPN failure.
 5. Once SETTINGS ACKs are exchanged in both directions, the connection is `Connected` and ready for `Send` calls. The exporter worker is started by the SDK after `Connect` returns success.

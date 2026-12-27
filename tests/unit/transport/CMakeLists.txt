@@ -11,6 +11,27 @@ microtel_add_test(
 target_include_directories(connect_error_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
+# Fails each allocation of a Connect in turn. Its own binary, and skipped under
+# sanitizers, for the reasons given for noexcept_alloc_failure_test in
+# tests/unit/sdk/CMakeLists.txt.
+if(MICROTEL_SANITIZER STREQUAL "")
+microtel_add_test(
+    NAME    connect_alloc_failure_test
+    SOURCES connect_alloc_failure_test.cpp
+    LIBS    microtel_transport OpenSSL::SSL OpenSSL::Crypto PkgConfig::NGHTTP2)
+
+target_include_directories(connect_alloc_failure_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+endif()
+
+microtel_add_test(
+    NAME    connect_gate_test
+    SOURCES connect_gate_test.cpp
+    LIBS    microtel_transport)
+
+target_include_directories(connect_gate_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
 microtel_add_test(
     NAME    epoll_reactor_test
     SOURCES epoll_reactor_test.cpp

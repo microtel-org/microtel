@@ -336,6 +336,9 @@ private:
     /// @brief Count and drop the leaf points the final collection failed to
     ///        take, if any.
     void DiscardLeafMetrics() noexcept;
+    /// @brief `Connect` on the built-in transport, as one of its users for the
+    ///        length of the call; refused once `Shutdown` has begun.
+    [[nodiscard]] Expected<void, Error> ConnectTransport();
     /// @brief One Warn, the first time a signal an application
     ///        `ExportTransport` left off is asked for (ICP 0036 Decision 3).
     static void WarnSignalOff(std::atomic<bool>& warned, std::string_view message) noexcept;

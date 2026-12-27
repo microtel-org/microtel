@@ -17,6 +17,16 @@ target_compile_options(otlp_exporter_test PRIVATE
     -Wno-missing-field-initializers)
 
 microtel_add_test(
+    NAME    transport_shutdown_test
+    SOURCES transport_shutdown_test.cpp
+    LIBS    microtel_exporter)
+
+target_include_directories(transport_shutdown_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+
+microtel_add_test(
     NAME    retry_policy_test
     SOURCES retry_policy_test.cpp
     LIBS    microtel_exporter)

@@ -5,6 +5,7 @@
 
 add_library(microtel_transport STATIC
     connect_error.cpp
+    connect_gate.cpp
     connection_setup.cpp
     epoll_reactor.cpp
     fallback_transport.cpp
