@@ -483,7 +483,6 @@ Open issues that a migration can meet:
 | [#647](https://github.com/microtel-org/microtel/issues/647): GCC 11 fails on `<format>`, without a clear message | Use GCC 13 or Clang 18 |
 | [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds. After `RegisterGlobally` that is when the process exits, after `main` | Lower `TimeoutOptions::per_export` for a command-line tool |
 | [#649](https://github.com/microtel-org/microtel/issues/649): code cannot give one signal's full URL | Give `WithEndpoint` the base URL, or use the environment variable |
-| [#666](https://github.com/microtel-org/microtel/issues/666): in a forked child, destroying the provider inherited from the parent hangs. After `RegisterGlobally` that includes a normal exit | Fork before you build a provider. Otherwise build a new one in the child, keep the old one alive, and leave with `_exit` ([how](sequences/fork-survival.md)) |
 | [#663](https://github.com/microtel-org/microtel/issues/663): a flush or shutdown from inside an observable callback hangs or ends the process | Do it elsewhere |
 | [#664](https://github.com/microtel-org/microtel/issues/664): calling `Observe` on an `ObserverResult` kept after its callback returned is a use after free | Do not keep it |
 | [#659](https://github.com/microtel-org/microtel/issues/659), [#660](https://github.com/microtel-org/microtel/issues/660): a URL without a port, and values not in lower case | Write the port; use lower case |

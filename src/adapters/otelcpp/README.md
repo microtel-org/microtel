@@ -164,6 +164,10 @@ collection of that instrument that is running has ended. When they return, the
 callback is not running and will not be called again, so its state can be freed.
 otel-cpp's SDK gives the same guarantee.
 
+In a forked child neither waits, nor needs to: no collection runs there. The
+child may also exit normally, or call `UnregisterGlobally`, with the parent's
+`Provider` registered ([what is not released](../../../docs/sequences/fork-survival.md#letting-go-of-the-inherited-provider)).
+
 **So do not hold a lock that a callback takes when you call either of them.** The
 callback would wait for the lock and you for the callback, forever. Two callbacks
 that each remove from the other's instrument can block each other too, if the

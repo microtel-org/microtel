@@ -142,6 +142,11 @@ struct HealthSnapshot
 /// returned `shared_ptr<Provider>` for the duration of the process and calls
 /// `Shutdown()` before exit.
 ///
+/// In a forked child an inherited provider exports nothing, and `Shutdown`
+/// returns `AlreadyShutDown`. The child may destroy or replace it at any time;
+/// its memory, and what the application gave the builder, are then not released
+/// until the child exits (`docs/sequences/fork-survival.md`).
+///
 /// @threadsafety Thread-safe. All methods may be called from any thread.
 /// @see docs/architecture.md §3.1, §3.2
 /// @see docs/threading-model.md §6

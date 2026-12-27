@@ -397,16 +397,32 @@ Concretely:
   specified `m_state = Closed`, and no such member has ever existed
   (see ICP 0018 and issue #134). The flag it sets is
   `SdkProvider::m_shut_down`, and the child handler does nothing but a bounded
-  sequence of atomic loads and stores — it takes no lock, because a lock held at
+  sequence of loads and stores — it takes no lock, because a lock held at
   `fork()` time by a thread that does not exist in the child would never be
   released, and it allocates nothing.
 
-  **This does not make a forked child fully safe, and the previous wording
-  overstated it.** It covers entry points that check the flag first —
-  `GetLogger` and `GetMeter`. It does not cover `Span::End()`, which reaches
-  `BatchSpanProcessor::OnEnd` and takes that processor's mutex with no path to
-  the flag; a child calling it can still deadlock on a mutex held at fork time.
-  Closing that needs a per-component fork check, tracked separately.
+  The handler also closes the queue of every batch processor, up to 64, through
+  a second array of atomic slots (`src/sdk/fork_aware.hpp`, issue #666). It
+  constructs a new mutex over each queue's old one, which a thread that does not
+  exist in the child may hold, and sets the queue's shutdown flag. `Span::End`
+  and `Logger::Emit` in the child then drop as `PostShutdown`. No application
+  code runs under that mutex, so the forking thread never holds it.
+
+  **This does not make a forked child fully safe.** `GetMeter`, recording on an
+  instrument, and `GetExporterHealth` take mutexes the handler does not replace,
+  and can block on one held at the fork.
+- **An inherited `Provider` is abandoned, not destroyed** (issue #666). Its
+  threads cannot be joined, nor detached: glibc's `fork` returns their stacks,
+  thread descriptors included, to its cache in the child, so an old `pthread_t`
+  may name a thread the child started since. `pthread_cond_destroy` waits for
+  waiters that are gone. So the `Provider`, and each pipeline a tracer, logger,
+  instrument or leaf receiver can keep alive after it, is created with
+  `MakeForkAware` (`src/sdk/fork_aware.hpp`): its last reference runs the
+  destructor only in the process that created it, and otherwise links the object
+  into a global list. `Shutdown` on an inherited `Provider` returns
+  `AlreadyShutDown` without touching the pipeline. Both compare the process id
+  and the handler's count, so they do not depend on the handler. What the child
+  leaks is listed in `docs/sequences/fork-survival.md`.
 - The handler is **registered once, while the library loads** — by a static
   initialiser in `src/sdk/provider_registry.cpp`, not by the first `Build()`.
   Until v1.2 the first registration installed it through `std::call_once`, and
