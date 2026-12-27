@@ -42,7 +42,7 @@ extern "C" void ForkChildHandler() noexcept
     // That it runs proves it is installed. The parent may have forked before
     // `InstallForkHandlers`, on another thread, got to say so, and that thread
     // does not exist here.
-    g_fork_handler_installed.store(true, std::memory_order_release);
+    g_fork_handler_installed.store(true);
     MarkForkedChildProviders();
 }
 
@@ -73,11 +73,11 @@ extern "C" void ForkChildHandler() noexcept
 [[nodiscard]] bool InstallForkHandlers() noexcept
 {
     const bool installed = ::pthread_atfork(nullptr, nullptr, &ForkChildHandler) == 0;
-    // Release, for the acquire in `ForkGeneration`: a thread that reads true
-    // also sees the registration, so any fork it makes later runs the handler.
+    // Stored after the registration: a thread that reads true in
+    // `ForkGeneration` also sees that, so any fork it makes later runs the handler.
     // Another thread may be reading already, one started by an earlier static
     // initialiser or by the program before it `dlopen`ed this library.
-    g_fork_handler_installed.store(installed, std::memory_order_release);
+    g_fork_handler_installed.store(installed);
     return installed;
 }
 
@@ -199,12 +199,7 @@ std::uint64_t ForkGenerationFromPid() noexcept
 
 std::uint64_t ForkGeneration() noexcept
 {
-    // Acquire pairs with the release in `InstallForkHandlers`. The count can be
-    // relaxed: only the handler writes it, while the child has a single thread,
-    // and starting a thread synchronises with it.
-    return g_fork_handler_installed.load(std::memory_order_acquire)
-               ? g_fork_sweep_runs.load(std::memory_order_relaxed)
-               : ForkGenerationFromPid();
+    return g_fork_handler_installed.load() ? g_fork_sweep_runs.load() : ForkGenerationFromPid();
 }
 
 SdkProvider* FindProvider(std::string_view name) noexcept

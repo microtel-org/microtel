@@ -65,7 +65,7 @@ template <typename Clock>
         Ticks<std::chrono::system_clock>(),
         Ticks<std::chrono::steady_clock>(),
         (std::uint64_t{static_cast<std::uint32_t>(::getpid())} << kPidShift) | tid,
-        s_count.fetch_add(1, std::memory_order_relaxed),
+        s_count.fetch_add(1),
     };
     // Spread every input over every word of the seed.
     std::uint64_t all = 0;
