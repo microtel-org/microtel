@@ -40,7 +40,7 @@ Only the default is fixed. OpenTelemetry also lets a caller replace the sampler 
 - The pool is zero-initialised storage: 4 MiB of address space, of which only slots that have been used become resident. A program that keeps few unsampled spans alive touches a few pages.
 - After `fork()` the pool works in the child, because nothing in it can be held locked. Slots that the parent's other threads held are never released there, so the child's pool is smaller by that many. A process that forks from a fork loses more each time.
 
-**When the pool is full**, `StartSpan` allocates the span, so its context is right all the same. Chander Raja chose this on 2026-12-27, over keeping §8.1's guarantee without exception (see the alternatives).
+**When the pool is full**, `StartSpan` allocates the span, so its context is right all the same. The maintainer chose this on 2026-12-27, over keeping §8.1's guarantee without exception (see the alternatives).
 
 - The handle's deleter deletes the span. It may run on any thread and during exit, as for a slot.
 - If that allocation fails too, the handle refers to one shared span with an empty context. Nothing is injected then, and a child is a new root. `StartAsCurrentSpan` still installs the right context, because it does not read it from the handle. The shared span is constant-initialised and never destroyed, so it is safe to use before `main` and during exit.
