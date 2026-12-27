@@ -1360,6 +1360,18 @@ An operator who wants a friendlier name than the transport address in the
 telemetry puts it in a different attribute (`host.name`, `service.instance.id`)
 in the leaf's configured Resource.
 
+**Chained concentrators.** The id is one per payload, not per Resource. A
+concentrator that forwards its leaves over an `ExportTransport` (§5.6) is one
+sender to the next, which writes the one id over the `leaf_id_attribute` of
+every ResourceSpans and ResourceMetrics in the payload. The leaves' own ids are
+lost. Spans stay distinct by their span ids, but metric series that differed
+only in that attribute reach the backend as one series, with the values of
+several leaves in it. To keep them apart, set the receiving concentrator's
+`leaf_id_attribute` to `""`, or to a key the leaves do not use; either way it
+needs a transport id for every sender. With an empty transport id, the first
+Resource that declares an id settles it for the whole payload, and
+`leaf_id_conflicts` does not count the others.
+
 Leaf ids are opaque byte strings compared exactly, at most `max_leaf_id_bytes`
 long.
 

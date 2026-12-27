@@ -82,10 +82,10 @@ public:
         mts::LeafMetricsBatch batch;
         batch.leaf_id = "a";
         batch.seq = ++m_seq;
-        batch.resource = std::make_shared<const microtel::Resource>();
         batch.scopes.push_back(
-            mti::DecodedScopeMetrics{.scope = mti::InstrumentationScope{.name = "leaf"},
-                                     .metrics = {CumulativeSum("leaf")}});
+            mts::LeafScopeMetrics{.resource = std::make_shared<const microtel::Resource>(),
+                                  .scope = mti::InstrumentationScope{.name = "leaf"},
+                                  .metrics = {CumulativeSum("leaf")}});
         batch.points = 1;
         ASSERT_TRUE(queue.Offer(std::move(batch)));
     }

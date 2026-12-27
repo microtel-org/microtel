@@ -418,8 +418,11 @@ target_include_directories(noexcept_alloc_failure_test
         ${PROJECT_SOURCE_DIR}/src
         ${PROJECT_SOURCE_DIR}/tests)
 
+# The second is GCC's false report on a matched pair, as in
+# metric_record_alloc_test above.
 target_compile_options(noexcept_alloc_failure_test PRIVATE
-    -Wno-missing-field-initializers)
+    -Wno-missing-field-initializers
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
 if(MICROTEL_WITH_CONCENTRATOR)
     target_compile_definitions(noexcept_alloc_failure_test PRIVATE MICROTEL_WITH_CONCENTRATOR=1)
 endif()

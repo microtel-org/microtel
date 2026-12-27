@@ -639,8 +639,9 @@ time_mode = "unix"
 **Leaf metrics** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
 [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4).
 `max_metric_points_per_payload` bounds the data points one metrics payload
-may decode to, across every metric and `Summary` points included; a payload
-over it is rejected as `TooLarge` and counted `leaf_payload_too_large`.
+may decode to, across every metric and `Summary` points included, and also how
+many ResourceMetrics it may hold, whether they have points or not; a payload
+over either is rejected as `TooLarge` and counted `leaf_payload_too_large`.
 `max_queued_leaf_metric_points` bounds the leaf points held between two
 metric collections, across every leaf (design §4.2): a leaf's newest payload
 replaces its earlier one, and a payload that does not fit is dropped whole and
