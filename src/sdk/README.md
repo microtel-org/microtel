@@ -32,7 +32,8 @@ Provider and builder:
   construction and released at the top of `~SdkProvider`. Every operation is
   lock-free and allocation-free, because the `pthread_atfork` child handler is
   registered here and walks the array, calling
-  `SdkProvider::MarkForkedChild` on each live provider
+  `SdkProvider::MarkForkedChild` on each live provider and advancing
+  `ForkGeneration`
   ([ICP 0027](../../docs/icps/0027-multi-profile-threading.md)).
 - `internal::IDiagnosticsSink` as `DiagnosticsCounters`
   ([`diagnostics_counters.hpp`](diagnostics_counters.hpp)): atomic per-reason
@@ -52,6 +53,13 @@ Resource:
 
 Traces:
 
+- Trace and span ids in [`id_generator.{hpp,cpp}`](id_generator.hpp): one
+  xoshiro256++ engine per thread, seeded with 256 bits from `getrandom` on the
+  thread's first id and again after a `fork()`, which it notices through
+  `ForkGeneration` in [`provider_registry.hpp`](provider_registry.hpp) (issue
+  #655). An id is never all zeroes. No allocation, lock or system call per span,
+  except that every id costs a `getpid` while the fork handler is not installed:
+  before its static initialiser has run, or if installing it failed.
 - `microtel::Tracer` and `microtel::Span` as `SdkTracer` and `SdkSpan`
   ([`sdk_tracer.cpp`](sdk_tracer.cpp), [`sdk_span.cpp`](sdk_span.cpp)).
   They reach the sampler, span processor and diagnostics sink through raw
@@ -205,6 +213,10 @@ left the structure as an M3 implementation choice.
   `WithProfileName` / `GetProvider` above it, plus the TSAN hammer.
   `tests/unit/sdk/fork_safety_test.cpp` covers the child handler, including
   the multi-provider case the old single slot could not serve.
+- `tests/unit/sdk/id_generator_test.cpp` covers the id engine, its seeding and
+  the fallback seed; `fork_ids_test.cpp` forks, and checks that ids are unique
+  across the parent, its children and their children; `id_static_init_test.cpp`
+  generates ids on a thread while the fork handler is being installed.
 - `tests/unit/sdk/hot_reload_hammer_test.cpp` and `provider_setters_test.cpp`
   cover the setters; `tests/fuzz/provider_setters_fuzz.cpp` fuzzes their
   validation.
