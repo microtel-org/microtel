@@ -101,10 +101,13 @@ struct SendResult
 /// that request becomes a non-retryable failure carrying
 /// `Error::Kind::InternalFailure`, and no other request is affected.
 ///
-/// @threadsafety `Send` may be called concurrently from one exporter worker
-///   per enabled signal (at most three), never concurrently for one signal.
-///   With the default `ExportTransportOptions` (traces only) there is one
-///   caller. `Cancel` may be called from any thread, concurrently with `Send`.
+/// @threadsafety `Send` may be called concurrently for different signals (at
+///   most three calls at once), never concurrently for one signal. Each signal
+///   has one calling thread, except logs on a `Provider` with a leaf receiver:
+///   those come from two threads, one call at a time, so do not keep per-signal
+///   state in `thread_local`s. With the default `ExportTransportOptions`
+///   (traces only) there is one caller. `Cancel` may be called from any
+///   thread, concurrently with `Send`.
 /// @see docs/icps/0036-custom-export-transport.md
 class ExportTransport
 {
@@ -143,13 +146,13 @@ struct ExportTransportOptions
     /// Export logs through the transport. When false, `GetLogger` returns a
     /// no-op logger and no logs pipeline is built.
     bool logs = false;
-    /// Cap, in encoded uncompressed OTLP bytes, on joining trace batches, and
-    /// metric batches (ICP 0054), into one request; logs are not joined. 0
-    /// means no cap. Coalescing only: one batch that alone
-    /// exceeds it is still sent whole, with a rate-limited `Warn`. Keep it at
-    /// or below the receiver's own limit (a concentrator's
-    /// `max_payload_bytes`, 64 KiB by default) and, to avoid fragmenting, the
-    /// link's frame size: for UDP, under 65,507 bytes.
+    /// Cap, in encoded uncompressed OTLP bytes, on joining trace batches, metric
+    /// batches (ICP 0054) and, from a leaf receiver, leaves' log batches
+    /// (ICP 0056) into one request; each signal's requests are its own. The
+    /// Provider's own log batches are not joined. 0 means no cap. Coalescing
+    /// only: one batch that alone exceeds it is still sent whole, with a rate-limited `Warn`. Keep
+    /// it at or below the receiver's own limit (a concentrator's `max_payload_bytes`, 64 KiB by
+    /// default) and, to avoid fragmenting, the link's frame size: for UDP, under 65,507 bytes.
     std::uint32_t max_request_bytes = 64U * 1024U;
 };
 

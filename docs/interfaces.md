@@ -298,8 +298,8 @@ Created by the `Provider` at `Build()` time. Owned by the `Provider`. Stateless,
 
 #### Threading
 
-- Each `Encode` overload is called only by its signal's exporter worker: `OtlpExporter`, `OtlpMetricExporter` and `OtlpLogExporter` respectively (LOCKED — cites `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/exporter/otlp_exporter_base.hpp:ProcessBatches`).
-- One encoder per `Provider` serves all three workers, so `Encode` calls may run concurrently, one per signal, and the implementation must be safe for that ([ICP 0040](icps/0040-contract-docs-match-the-code.md), amendment). `wire::OtlpEncoder` is safe because it holds no state: no data members, one `UpbArena` per call, no statics. Any cache or scratch state added later must keep concurrent calls safe; `tests/unit/sdk/shared_encoder_concurrency_test.cpp` runs the three workers through one Provider under TSan.
+- Each `Encode` overload is called only by its signal's exporter worker: `OtlpExporter`, `OtlpMetricExporter` and `OtlpLogExporter` respectively; with a leaf receiver, also by `OtlpLeafLogExporter` for logs ([ICP 0056](icps/0056-leaf-log-requests-join.md)) (LOCKED — cites `src/exporter/otlp_exporter_base.hpp:m_worker`, `src/exporter/otlp_exporter_base.hpp:ProcessBatches`).
+- One encoder per `Provider` serves all of these workers, so `Encode` calls may run concurrently, one per signal and two for logs, and the implementation must be safe for that ([ICP 0040](icps/0040-contract-docs-match-the-code.md), amendment). `wire::OtlpEncoder` is safe because it holds no state: no data members, one `UpbArena` per call, no statics. Any cache or scratch state added later must keep concurrent calls safe; `tests/unit/sdk/shared_encoder_concurrency_test.cpp` runs the three workers through one Provider under TSan.
 
 #### Error model
 
@@ -329,7 +329,7 @@ Created by the `Provider` at `Build()` time. Owned by the `Provider`. Stateless,
 
 Serializes / deserializes the OTLP wire shape over HTTP/2, or HTTP/1.1 for OTLP/HTTP (ICP 0042) — framing, headers, status interpretation, retry classification — for one of the two wire protocols. Two implementations: HTTP-protobuf (`src/wire/http/`) and gRPC-on-nghttp2 (`src/wire/grpc/`). One interface (LOCKED — ICP 0001 / spec ICP discussion).
 
-A third implementation, `ExportTransportCodec` (`src/wire/custom/`, ICP 0036), carries no HTTP/2 at all: it hands the encoded request to an application-supplied `microtel::ExportTransport` through a Provider-wide `ExportTransportChannel`, one codec per enabled signal, and maps the `SendResult` back (`error-model.md` §7.3). It has no `ITransport`; the rest of this contract — single caller, full classification, `Send` not `noexcept` — holds unchanged.
+A third implementation, `ExportTransportCodec` (`src/wire/custom/`, ICP 0036), carries no HTTP/2 at all: it hands the encoded request to an application-supplied `microtel::ExportTransport` through a Provider-wide `ExportTransportChannel`, one codec per enabled signal (two for logs with a leaf receiver), and maps the `SendResult` back (`error-model.md` §7.3). It has no `ITransport`; the rest of this contract — single caller, full classification, `Send` not `noexcept` — holds unchanged.
 
 #### Contract
 
@@ -359,7 +359,7 @@ an ordinary `retryable` `WireResult`, not a distinct error shape.
 
 #### Lifetime
 
-Created by the `Provider` at `Build()` time: one codec per signal (traces, metrics, logs), all three bound to the Provider's one transport (`src/sdk/sdk_builder.cpp:BuildWireCodec`, [ICP 0040](icps/0040-contract-docs-match-the-code.md)). Owned by the `Provider`. Each codec still has a single caller, its signal's exporter worker.
+Created by the `Provider` at `Build()` time: one codec per signal (traces, metrics, logs), and with a leaf receiver one more for leaf logs ([ICP 0056](icps/0056-leaf-log-requests-join.md)), all bound to the Provider's one transport (`src/sdk/sdk_builder.cpp:BuildWireCodec`, [ICP 0040](icps/0040-contract-docs-match-the-code.md)). Owned by the `Provider`. Each codec still has a single caller, its exporter's worker.
 
 #### Threading
 
@@ -388,7 +388,7 @@ The actual protocol-specific tests live in `tests/wire/` and `tests/grpc-wire/` 
 
 #### Consumers
 
-`IExporter`, `IMetricExporter` and `ILogExporter`, one codec each.
+`IExporter`, `IMetricExporter` and `ILogExporter`, one codec each; with a leaf receiver, the leaf log exporter has another.
 
 ---
 
@@ -735,7 +735,7 @@ Created by `SdkBuilder::Build()`. Owned by the `Provider`. The `CallbackAuthProv
 
 #### Threading
 
-- `GetAuthorization` callable from the exporter workers. Must be thread-safe (the cache update path): since M12/M14 the trace, metric, and log codecs share one provider, so up to three exporter workers call it, and the callback runs under the provider's mutex — a slow callback stalls all three pipelines. **The user-supplied callback may be invoked on an exporter worker thread**; this is documented in `auth_provider.hpp` and the public `WithAuthProvider` API. (LOCKED — affects user code.) *This bullet previously read "but in practice only one caller"; corrected by [ICP 0029](icps/0029-auth-caller-count-correction.md) — the thread-safety requirement itself is unchanged.*
+- `GetAuthorization` callable from the exporter workers. Must be thread-safe (the cache update path): since M12/M14 the trace, metric, and log codecs share one provider, so up to three exporter workers call it (four with a leaf receiver), and the callback runs under the provider's mutex — a slow callback stalls every pipeline. **The user-supplied callback may be invoked on an exporter worker thread**; this is documented in `auth_provider.hpp` and the public `WithAuthProvider` API. (LOCKED — affects user code.) *This bullet previously read "but in practice only one caller"; corrected by [ICP 0029](icps/0029-auth-caller-count-correction.md) — the thread-safety requirement itself is unchanged.*
 
 #### Error model
 

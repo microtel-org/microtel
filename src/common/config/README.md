@@ -88,7 +88,7 @@ Track E — Configuration.
   unless `[config] unknown_keys = "warn" | "ignore"`.
 - **Auth callback runs on the exporter worker thread** (LOCKED —
   `interfaces.md` §4.9). Since the trace, metric and log codecs share one auth
-  provider, up to three exporter workers may call it concurrently
+  provider, up to three exporter workers (four with a leaf receiver) may call it concurrently
   ([ICP 0029](../../../docs/icps/0029-auth-caller-count-correction.md)).
   The public `WithAuthProvider` API documents this; user code must be
   thread-safe.

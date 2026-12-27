@@ -10,8 +10,10 @@
 #include "microtel/internal/wire_result.hpp"
 #include "microtel/provider.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -37,8 +39,8 @@ namespace microtel::wire
 /// after `MarkClosed`. On a fire-and-forget link `Connected` says only that
 /// requests are leaving this host.
 ///
-/// @threadsafety Thread-safe. `Send` may be called from up to three exporter
-///   workers at once; the other methods from any thread.
+/// @threadsafety Thread-safe. `Send` may be called from every exporter worker
+///   at once; the other methods from any thread.
 class ExportTransportChannel final
 {
 public:
@@ -62,6 +64,11 @@ public:
     /// the shutdown deadline has passed, the transport is not called and the
     /// request is a non-retryable failure. A throw from the transport is
     /// contained here and becomes a non-retryable `InternalFailure`.
+    ///
+    /// One request of a signal at a time, as `ExportTransport` promises its
+    /// implementer: a call waits for the one of its signal before it, first
+    /// come, first served. Only logs have two callers, on a Provider with a
+    /// leaf receiver (ICP 0056). The deadline starts when the wait ends.
     ///
     /// @throws std::bad_alloc only, composing an error message.
     ///
@@ -88,7 +95,34 @@ public:
     /// @brief The connection state, as the class comment defines it.
     [[nodiscard]] ConnectionState State() const noexcept;
 
+    /// @brief How many `Send` calls of @p signal are in progress or waiting
+    ///        their turn, for tests that must wait on it rather than sleep.
+    ///        Production code never reads it.
+    [[nodiscard]] std::uint64_t SendsForTesting(ExportSignal signal) const noexcept;
+
 private:
+    /// @brief One signal's place in `Send`, held for as long as this lives.
+    class Turn final
+    {
+    public:
+        Turn(ExportTransportChannel& channel, ExportSignal signal) noexcept;
+        ~Turn() noexcept;
+        Turn(const Turn&) = delete;
+        Turn& operator=(const Turn&) = delete;
+        Turn(Turn&&) = delete;
+        Turn& operator=(Turn&&) = delete;
+
+    private:
+        ExportTransportChannel& m_channel;
+        std::size_t m_signal;
+    };
+    /// @brief A signal's queue for `Send`: numbered as they come, served in order.
+    struct TurnQueue
+    {
+        std::uint64_t next = 0;
+        std::uint64_t serving = 0;
+    };
+
     /// @brief The transport's answer mapped, or the contained exception's failure.
     [[nodiscard]] internal::WireResult InvokeTransport(const ExportRequest& request);
     /// @brief Enter a `Send`: false when cancelled or past the shutdown deadline.
@@ -99,14 +133,17 @@ private:
 
     std::unique_ptr<ExportTransport> m_transport;
     internal::ISteadyClock* m_clock;
-    /// Guards the three fields below, so that `CancelInFlight` sees an
+    /// Guards the fields below, so that `CancelInFlight` sees an
     /// in-flight count that no `Send` can slip past between the check and the
     /// flag. A leaf lock: nothing else is taken under it, and the transport is
     /// never called while it is held.
-    std::mutex m_mu;
+    mutable std::mutex m_mu;
     std::uint32_t m_in_flight = 0;
     bool m_cancelled = false;
     std::optional<internal::TimePointSteady> m_shutdown_deadline;
+    /// By `ExportSignal`.
+    std::array<TurnQueue, 3> m_turns{};
+    std::condition_variable m_turn_cv;
     std::atomic<ConnectionState> m_state{ConnectionState::Disconnected};
 };
 
@@ -129,8 +166,8 @@ public:
     /// @param channel borrowed; must outlive the codec.
     /// @param signal the signal this codec's exporter sends.
     /// @param max_request_bytes the size above which a request is logged; 0
-    ///        for no check (logs, which are not joined). The `Warn` names
-    ///        the signal.
+    ///        for no check (the Provider's own logs, which are not
+    ///        joined). The `Warn` names the signal.
     /// @param clock for the Warn's rate limit, or nullptr for
     ///        `std::chrono::steady_clock`. Borrowed.
     ExportTransportCodec(ExportTransportChannel* channel,

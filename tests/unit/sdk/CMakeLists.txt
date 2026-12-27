@@ -304,6 +304,9 @@ target_include_directories(export_transport_builder_test
         ${PROJECT_SOURCE_DIR}/tests)
 target_compile_options(export_transport_builder_test PRIVATE
     -Wno-missing-field-initializers)
+if(MICROTEL_WITH_CONCENTRATOR)
+    target_compile_definitions(export_transport_builder_test PRIVATE MICROTEL_WITH_CONCENTRATOR=1)
+endif()
 
 # The trace, metric and log workers share one OtlpEncoder; run under TSan.
 microtel_add_test(
@@ -559,6 +562,18 @@ microtel_add_test(
 target_include_directories(batch_log_record_processor_test
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_options(batch_log_record_processor_test PRIVATE
+    -Wno-missing-field-initializers)
+
+# ICP 0056 — the log processor's batches through LeafLogRouter.
+microtel_add_test(
+    NAME    leaf_log_routing_test
+    SOURCES leaf_log_routing_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(leaf_log_routing_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+target_compile_options(leaf_log_routing_test PRIVATE
     -Wno-missing-field-initializers)
 
 # M13 — ViewRegistry wiring into SdkMeter (M13 increment 2).

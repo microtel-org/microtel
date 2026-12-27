@@ -77,11 +77,11 @@ struct ConnectOptions
     /// — a peer that stopped reading, a reconnect in backoff — lets the queue
     /// grow for as long as producers keep submitting.
     ///
-    /// The default is generous on purpose. v1 has at most three exporter
-    /// workers (traces, metrics, logs) and each blocks on its own completion,
-    /// so a healthy process never queues more than three; the headroom is for
-    /// the deadline-and-retry churn that accumulates while the I/O thread is
-    /// the thing that is stuck, which is the case the bound exists for.
+    /// The default is generous on purpose. v1 has at most four exporter
+    /// workers (traces, metrics, logs, a leaf receiver's logs) and each blocks on its own
+    /// completion, so a healthy process never queues more than four; the headroom is for the
+    /// deadline-and-retry churn that accumulates while the I/O thread is the thing that is stuck,
+    /// which is the case the bound exists for.
     std::uint32_t max_pending_requests = 64;
 };
 
