@@ -35,6 +35,51 @@ private:
     pid_t m_pid;
 };
 
+/// @brief Something the fork child handler closes in the child: a record queue
+///        that spans and log records of the child would otherwise block on.
+class ForkClosable
+{
+public:
+    /// @brief Refuse everything from now on, without waiting for a lock that a
+    ///        thread of the parent held at the fork.
+    ///
+    /// @pre Called in a forked child, before it has a second thread.
+    /// @note Must be async-signal-safe: no lock, no allocation.
+    virtual void CloseInForkedChild() noexcept = 0;
+
+    ForkClosable(const ForkClosable&) = delete;
+    ForkClosable& operator=(const ForkClosable&) = delete;
+    ForkClosable(ForkClosable&&) = delete;
+    ForkClosable& operator=(ForkClosable&&) = delete;
+
+protected:
+    ForkClosable() noexcept = default;
+    ~ForkClosable() = default;
+};
+
+/// How many `ForkClosable`s can be registered at once. A Provider has two; one
+/// that a tracer or logger keeps alive after its Provider counts as well.
+inline constexpr std::size_t kMaxForkClosables = 64;
+
+/// @brief Have the fork child handler close @p closable from now on. Once
+///        `kMaxForkClosables` are registered, this does nothing: a child may
+///        then block on this one.
+///
+/// Not left to the provider registry: a tracer keeps the span processor alive
+/// after its Provider has left that.
+///
+/// @param closable borrowed until `DeregisterForkClosable`. Fully constructed.
+/// @threadsafety Thread-safe, lock-free, allocation-free.
+void RegisterForkClosable(ForkClosable& closable) noexcept;
+
+/// @brief Undo `RegisterForkClosable`, before @p closable begins to go away.
+/// @threadsafety Thread-safe, lock-free, allocation-free.
+void DeregisterForkClosable(ForkClosable& closable) noexcept;
+
+/// @brief Close every registered `ForkClosable`. For the fork child handler.
+/// @note Async-signal-safe.
+void CloseForkClosables() noexcept;
+
 /// @brief An object that a forked child gave up instead of destroying. Links
 ///        itself into a list, so that giving up needs no allocation.
 class Abandonable

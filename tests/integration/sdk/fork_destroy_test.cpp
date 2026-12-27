@@ -380,6 +380,15 @@ private:
 
 constexpr int kForksWhileRecording = 40;
 
+/// End spans and emit records in the child, which take the locks the parent's
+/// other threads were taking at the fork, and then release everything.
+int RecordAndDestroy(Handles& handles)
+{
+    handles.tracer->StartSpan("child")->End();
+    handles.logger->Emit({});
+    return Destroy(handles);
+}
+
 }  // namespace
 
 // The fork catches the queues' mutexes held, and the queues and the metric
@@ -390,7 +399,8 @@ TEST(ForkDestroyWhileRecordingTest, ProviderAlive)
     const Recorders recorders{state.handles};
     for (int i = 0; i < kForksWhileRecording; ++i)
     {
-        ASSERT_EQ(RunInForkedChild([&] { return Destroy(state.handles); }), kChildSucceeded);
+        ASSERT_EQ(RunInForkedChild([&] { return RecordAndDestroy(state.handles); }),
+                  kChildSucceeded);
         ASSERT_EQ(RunInForkedChild([&] { return ExitNormally(state.handles); }), kChildSucceeded);
     }
 }
@@ -400,12 +410,12 @@ TEST(ForkDestroyWhileRecordingTest, ProviderAlive)
 TEST(ForkDestroyWhileRecordingTest, ProviderAlreadyDestroyed)
 {
     ParentState state{Parent::ConnectedHttp};
-    state.handles.span.reset();
     state.handles.provider.reset();
     const Recorders recorders{state.handles};
     for (int i = 0; i < kForksWhileRecording; ++i)
     {
-        ASSERT_EQ(RunInForkedChild([&] { return Destroy(state.handles); }), kChildSucceeded);
+        ASSERT_EQ(RunInForkedChild([&] { return RecordAndDestroy(state.handles); }),
+                  kChildSucceeded);
     }
 }
 

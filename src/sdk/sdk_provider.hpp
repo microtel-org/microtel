@@ -303,13 +303,9 @@ public:
     /// that check it drop instead of touching that state
     /// (`docs/threading-model.md` §7).
     ///
-    /// It also closes the span processor, whose mutex such a thread may hold,
-    /// so that a span ending in the child cannot block on it.
-    ///
     /// @note Runs in the child of `fork()`, where only async-signal-safe
-    ///       operations are permitted: this does nothing but stores to memory
-    ///       (`BatchProcessorBase::CloseInForkedChild`). It takes no lock and
-    ///       allocates nothing.
+    ///       operations are permitted: this does nothing but store to atomics.
+    ///       It takes no lock and allocates nothing.
     void MarkForkedChild() noexcept;
 
 private:

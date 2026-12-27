@@ -5,6 +5,7 @@
 
 #include "microtel/provider.hpp"
 
+#include "sdk/fork_aware.hpp"
 #include "sdk/sdk_provider.hpp"
 
 #include <atomic>
@@ -44,6 +45,7 @@ extern "C" void ForkChildHandler() noexcept
     // does not exist here.
     g_fork_handler_installed.store(true);
     MarkForkedChildProviders();
+    CloseForkClosables();
 }
 
 /// Registers the child handler. Called exactly once per load of this object,

@@ -7,6 +7,7 @@
 #include "microtel/status.hpp"
 
 #include "common/deadline.hpp"
+#include "sdk/fork_aware.hpp"
 #include "sdk/ring_queue.hpp"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ namespace microtel::sdk
 ///               `JoinWorker` is not thread-safe with itself, nor with the
 ///               destructor.
 template <typename Derived, typename Interface, typename Item>
-class BatchProcessorBase : public Interface
+class BatchProcessorBase : public Interface, private ForkClosable
 {
 public:
     ~BatchProcessorBase() noexcept override = default;
@@ -162,23 +163,6 @@ public:
         }
     }
 
-    /// @brief Refuse every later record, from the fork child handler.
-    ///
-    /// Another thread of the parent may have held `m_mu` at the fork, and no
-    /// thread of the child will ever release it. So it is not locked but made
-    /// anew: with it, a span that ends in the child, as its handle is released
-    /// if not before, drops as `PostShutdown` instead of blocking for ever
-    /// (issue #666). What the lock guards is not looked at again: every entry
-    /// point reads `m_shutdown` first.
-    ///
-    /// @pre The calling thread is the only one, and does not hold `m_mu`.
-    /// @note Async-signal-safe: two stores, in effect. No lock, no allocation.
-    void CloseInForkedChild() noexcept
-    {
-        std::construct_at(&m_mu);
-        m_shutdown = true;
-    }
-
 protected:
     /// The batch one wake of the worker collects.
     struct WakeResult
@@ -192,6 +176,7 @@ protected:
     void StartWorker() noexcept
     {
         m_worker = std::thread([this] { WorkerLoop(); });
+        RegisterForkClosable(*this);
     }
 
     /// @brief `Shutdown` with the destructor's timeout, then `JoinWorker`.
@@ -202,6 +187,7 @@ protected:
     /// the destructor until the exporter returns.
     void ShutdownAndJoinWorker() noexcept
     {
+        DeregisterForkClosable(*this);
         (void)Shutdown(kDestructorShutdownTimeout);
         JoinWorker();
     }
@@ -270,6 +256,23 @@ private:
         std::chrono::milliseconds timeout) noexcept
     {
         return common::DeadlineAfter<std::chrono::steady_clock>(timeout);
+    }
+
+    /// @brief Refuse every later record, in a forked child (issue #666).
+    ///
+    /// Another thread of the parent may have held `m_mu` at the fork, and no
+    /// thread of the child will ever release it. So it is not locked but made
+    /// anew. A record that arrives then drops as `PostShutdown` instead of
+    /// blocking for ever, and so does a span that ends only because its handle
+    /// is released. What the lock guards, which may be half changed, is not
+    /// looked at again: every entry point reads `m_shutdown` first.
+    ///
+    /// The forking thread cannot hold `m_mu` itself: no application code runs
+    /// under it, so none can fork there.
+    void CloseInForkedChild() noexcept override
+    {
+        std::construct_at(&m_mu);
+        m_shutdown = true;
     }
 
     [[nodiscard]] Derived& Self() noexcept

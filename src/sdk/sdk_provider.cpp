@@ -277,10 +277,6 @@ void SdkProvider::MarkForkedChild() noexcept
 {
     m_shut_down.store(true, std::memory_order_release);
     StopLeafReceiver();
-    if (m_batch_span_processor != nullptr)
-    {
-        m_batch_span_processor->CloseInForkedChild();
-    }
 }
 
 void SdkProvider::StopLeafReceiver() noexcept

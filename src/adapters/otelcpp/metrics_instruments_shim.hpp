@@ -349,6 +349,9 @@ private:
         [[nodiscard]] bool operator==(const Entry&) const = default;
     };
 
+    /// By process id alone, which is what this header can ask without a new
+    /// public API. A child that was given an ancestor's id is missed, and then
+    /// waits as the parent does, for ever only if a callback was running.
     [[nodiscard]] bool InForkedChild() const noexcept
     {
         return ::getpid() != m_pid;
