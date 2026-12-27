@@ -20,13 +20,18 @@ add_library(microtel_otelcpp_shim INTERFACE)
 # under src/adapters/otelcpp/ and #include each other by that path relative to
 # src/ (e.g. "adapters/otelcpp/attribute_conversion.hpp"), so src/ itself must
 # be on the public include path for a consumer linking only this target to
-# reach them — not just include/, which carries microtel's own public API.
+# reach them.
 target_include_directories(microtel_otelcpp_shim INTERFACE
-    ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src)
 
 # microtel_otelcpp_api carries the include path and the load-bearing
 # OPENTELEMETRY_STL_VERSION=2020 definition (see the root CMakeLists).
-target_link_libraries(microtel_otelcpp_shim INTERFACE microtel_otelcpp_api)
+# microtel_headers carries microtel's public include paths, and no library: this
+# target goes on everything that includes an opentelemetry/ header, shared
+# libraries among them, and each would get a copy of the SDK. The target that
+# builds the Provider links microtel::microtel itself.
+target_link_libraries(microtel_otelcpp_shim INTERFACE
+    microtel_otelcpp_api
+    microtel_headers)
 
 target_compile_features(microtel_otelcpp_shim INTERFACE cxx_std_20)
