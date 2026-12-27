@@ -9,9 +9,11 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 #include <pthread.h>
+#include <unistd.h>
 
 namespace microtel::sdk
 {
@@ -19,7 +21,8 @@ namespace microtel::sdk
 namespace
 {
 
-/// The slots, and a count of fork sweeps run (`ForkSweepRuns`).
+/// The slots, and a count of fork sweeps run (`ForkSweepRuns`), which is also
+/// the process's fork generation (`ForkGeneration`).
 ///
 /// A `pthread_atfork` handler takes no arguments, so the providers it must
 /// reach have to be reachable from a global. Both are only ever touched
@@ -65,10 +68,11 @@ extern "C" void ForkChildHandler() noexcept
     return ::pthread_atfork(nullptr, nullptr, &ForkChildHandler) == 0;
 }
 
-/// The one call to `InstallForkHandlers`. Its value is unused: an `ENOMEM`
-/// from `pthread_atfork` at load leaves the process without fork-safety, and
-/// there is nowhere to report that before `main`.
-[[maybe_unused]] const bool kForkHandlersInstalled = InstallForkHandlers();
+/// The one call to `InstallForkHandlers`. An `ENOMEM` from `pthread_atfork` at
+/// load leaves a child's providers unmarked, and there is nowhere to report
+/// that before `main`; only `ForkGeneration` can do without the handler. False
+/// until this initialiser has run.
+const bool kForkHandlersInstalled = InstallForkHandlers();
 
 /// True when a slot below @p limit holds a live provider named @p name.
 ///
@@ -172,6 +176,20 @@ void DeregisterProvider(SdkProvider* provider) noexcept
 std::size_t ForkSweepRuns() noexcept
 {
     return g_fork_sweep_runs.load();
+}
+
+std::uint64_t ForkGenerationFromPid() noexcept
+{
+    constexpr std::uint64_t kPidTag = std::uint64_t{1} << 63U;
+    return kPidTag | static_cast<std::uint64_t>(::getpid());
+}
+
+std::uint64_t ForkGeneration() noexcept
+{
+    // Relaxed: only the handler writes the count, while the child has a single
+    // thread, and starting a thread synchronises with it.
+    return kForkHandlersInstalled ? g_fork_sweep_runs.load(std::memory_order_relaxed)
+                                  : ForkGenerationFromPid();
 }
 
 SdkProvider* FindProvider(std::string_view name) noexcept

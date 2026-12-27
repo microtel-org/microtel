@@ -9,44 +9,16 @@
 #include "microtel/span.hpp"
 #include "microtel/trace.hpp"
 
+#include "sdk/id_generator.hpp"
 #include "sdk/noop_span.hpp"
 #include "sdk/sdk_span.hpp"
 
-#include <chrono>
-#include <cstring>
 #include <memory>
-#include <random>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 namespace
 {
-
-// Thread-local RNG seeded from time + thread id to avoid contention and
-// inter-thread correlation.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables,cert-err58-cpp,readability-identifier-naming)
-thread_local std::mt19937_64 tl_rng{
-    static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
-    std::hash<std::thread::id>{}(std::this_thread::get_id())};
-
-microtel::SpanId GenerateSpanId() noexcept
-{
-    const std::uint64_t v = tl_rng();
-    microtel::SpanId::Bytes bytes{};
-    std::memcpy(bytes.data(), &v, sizeof(v));
-    return microtel::SpanId{bytes};
-}
-
-microtel::TraceId GenerateTraceId() noexcept
-{
-    const std::uint64_t hi = tl_rng();
-    const std::uint64_t lo = tl_rng();
-    microtel::TraceId::Bytes bytes{};
-    std::memcpy(bytes.data(), &hi, sizeof(hi));
-    std::memcpy(bytes.data() + sizeof(hi), &lo, sizeof(lo));
-    return microtel::TraceId{bytes};
-}
 
 /// @brief Put start-time attributes on @p span: `StartSpanOptions::attributes`
 ///        (issue #265), then the sampler's `additional_attributes` (#340).

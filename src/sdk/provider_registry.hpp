@@ -101,7 +101,8 @@ void DeregisterProvider(SdkProvider* provider) noexcept;
 /// Async-signal-safe, which is not a style note but the contract: `kMaxProfiles`
 /// acquire-loads, one relaxed-release store per live provider
 /// (`SdkProvider::MarkForkedChild`), and one release-store per slot. No lock, no
-/// allocation, and no `std::string` read — the names are not consulted.
+/// allocation, and no `std::string` read — the names are not consulted. It also
+/// advances `ForkGeneration`, one atomic increment.
 ///
 /// @threadsafety Safe to call from a fork child handler; see ICP 0027 §3.
 void MarkForkedChildProviders() noexcept;
@@ -120,6 +121,26 @@ void MarkForkedChildProviders() noexcept;
 ///
 /// @threadsafety Thread-safe, lock-free.
 [[nodiscard]] std::size_t ForkSweepRuns() noexcept;
+
+/// @brief A value that differs between a process and every process it forks.
+///
+/// State that a child must not share with its parent, such as the id
+/// generator's (issue #655), keeps the generation it was made in and is made
+/// again when this one differs.
+///
+/// It is the count of child handler runs, which costs one load. Before the
+/// handler is installed, or if installing it failed, it is
+/// `ForkGenerationFromPid`. Either way it changes when `fork()` returns in the
+/// child; a raw `clone()` or `_Fork()` runs no handler and is not seen.
+///
+/// @threadsafety Thread-safe, lock-free.
+[[nodiscard]] std::uint64_t ForkGeneration() noexcept;
+
+/// @brief `ForkGeneration` without the child handler: the process id, tagged so
+///        that it never equals a count of handler runs. Costs a system call.
+///
+/// @threadsafety Thread-safe.
+[[nodiscard]] std::uint64_t ForkGenerationFromPid() noexcept;
 
 /// @brief Find the live provider registered under @p name.
 ///

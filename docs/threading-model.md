@@ -417,6 +417,23 @@ Concretely:
   non-blocking compare-exchange trades it for a loser that registers before the
   handler is in place. Load time needs no guard: nothing waits, and nothing can
   register the handler twice.
+- **Trace and span ids do not repeat across a fork** (issue #655). Each thread
+  has its own id engine (`src/sdk/id_generator.cpp`), and a child inherits the
+  forking thread's with its state. The handler therefore also advances a
+  process-wide fork generation, one atomic increment; a thread compares it with
+  the generation its engine was seeded in before each id, and seeds the engine
+  again from `getrandom` if they differ. The reseed happens on the child's
+  first id, not in the handler. It covers a child that forks again, a fork from
+  any thread, and a tracer obtained before the fork. If the handler could not be
+  installed, or a static initialiser starts a span before it is, the process id
+  is compared instead, at one system call per id.
+
+  Up to v1.4 the engine was seeded once per thread, so all children of a parent
+  that had started a span on the forking thread generated the same ids.
+
+  Not covered: a child made by a raw `clone()` or by `_Fork()`, which run no
+  `pthread_atfork` handler, and an application's own child handler that starts a
+  span and was registered before microtel's.
 - There is **no parent and no prepare handler.** The rule previously asked the
   parent handler to "record a diagnostic that fork was observed"; there is
   nothing to record it to. `LogImpl` has no production call sites and is not
