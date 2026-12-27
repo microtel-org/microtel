@@ -15,6 +15,7 @@
 #include "common/deadline.hpp"
 #include "common/internal_log.hpp"
 #include "common/lifecycle.hpp"
+#include "common/scope_exit.hpp"
 #include "sdk/batch_log_record_processor.hpp"
 #include "sdk/batch_span_processor.hpp"
 #ifdef MICROTEL_WITH_CONCENTRATOR
@@ -338,15 +339,36 @@ Expected<void, Error> SdkProvider::Connect()
         // the link is the application's (ICP 0036 Decision 1).
         return {};
     }
-    auto result = m_transport->Connect(m_connect_opts);
+    auto result = ConnectTransport();
     if (!result)
     {
-        // The eager path. The codecs' lazy EnsureConnected covers the other
-        // one; a given connect attempt runs through exactly one of the two,
-        // so the counter never double-counts a single failure.
+        // Once per caller that needed the connection, as the codecs count
+        // their lazy connects: callers that shared one attempt (ICP 0057)
+        // each count its failure (docs/error-model.md §3).
         m_trace->diagnostics->RecordDrop(DropReason::ConnectFailure);
     }
     return result;
+}
+
+Expected<void, Error> SdkProvider::ConnectTransport()
+{
+    // The flag before anything that locks or waits: in a forked child, an
+    // attempt inherited from the parent never finishes.
+    if (m_shut_down.load(std::memory_order_acquire) ||
+        (m_transport_shutdown != nullptr && !m_transport_shutdown->TryEnter()))
+    {
+        return make_unexpected(
+            Error{.kind = Error::Kind::Network, .message = "transport is closed"});
+    }
+    // While this call is inside, Shutdown cannot close the transport under it.
+    const common::ScopeExit leave{[this]() noexcept
+                                  {
+                                      if (m_transport_shutdown != nullptr)
+                                      {
+                                          m_transport_shutdown->Leave();
+                                      }
+                                  }};
+    return m_transport->Connect(m_connect_opts);
 }
 
 Status SdkProvider::ForceFlush(std::chrono::milliseconds timeout) noexcept

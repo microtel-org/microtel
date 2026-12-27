@@ -1,6 +1,6 @@
 # ICP 0055 — Bound the exporter shutdown wait
 
-**Status:** Draft
+**Status:** Accepted — signed off 2026-12-26; implemented in #625.
 **Affected interfaces / docs:** [ITransport §4.1 and IExporter §4.4](../interfaces.md), [threading model §§2, 5.3 and 6.2](../threading-model.md), `include/microtel/export_transport.hpp`, [ICP 0041](0041-flush-and-shutdown-deadlines.md) (shutdown bound).
 **Affected tracks:** SDK, exporters and transport.
 

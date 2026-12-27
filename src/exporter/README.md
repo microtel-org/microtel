@@ -93,10 +93,11 @@ Track A — Trace SDK.
   runs `on_shutdown_timeout` once, outside the lock. For an application
   `ExportTransport` this calls `Cancel` (ICP 0036 Decision 2). The derived
   destructor joins a late worker while its codec and diagnostics are alive.
-- [`TransportShutdown`](transport_shutdown.hpp) coordinates the three
-  built-in exporters and their provider. Normally the provider closes the
-  transport. If workers are still using it, the last one closes it after
-  leaving the codec, so teardown cannot race a lazy connect or submission.
+- [`TransportShutdown`](transport_shutdown.hpp) coordinates the
+  built-in exporters, `Provider::Connect` and their provider. Normally the
+  provider closes the transport. If a worker or a `Connect` call is still using
+  it at the shutdown deadline, the last to leave closes it, so teardown cannot
+  race a connect or a submission.
 - Drop accounting at the export boundary: `retryable_failure_recovered`,
   `retry_budget_exhausted`, `non_retryable_failure`,
   `partial_success_rejection`, and `queue_full` / `post_shutdown` when a batch

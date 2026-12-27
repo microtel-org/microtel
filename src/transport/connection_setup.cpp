@@ -237,6 +237,18 @@ bool ClaimConnectSlot(std::atomic<microtel::ConnectionState>& state,
                                          std::memory_order_acquire);
 }
 
+microtel::Expected<void, microtel::Error> UnclaimedConnectResult(microtel::ConnectionState prior)
+{
+    if (prior == microtel::ConnectionState::Connected)
+    {
+        return {};
+    }
+    const auto* const message =
+        (prior == microtel::ConnectionState::Closed) ? "transport is closed" : "already connecting";
+    return microtel::Unexpected<microtel::Error>{
+        {.kind = microtel::Error::Kind::Network, .message = message}};
+}
+
 std::string_view SelectedAlpn(const SSL* ssl) noexcept
 {
     const unsigned char* proto = nullptr;

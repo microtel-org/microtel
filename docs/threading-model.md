@@ -119,6 +119,12 @@ thread by the release-store of `m_state = Connected`, which the I/O thread
 acquire-loads before touching them. The per-stream state is genuinely
 I/O-thread-only.
 
+One caller connects at a time. The others wait for its result in `ConnectGate`
+(`src/transport/connect_gate.hpp`,
+[ICP 0057](icps/0057-connect-waits-for-a-running-attempt.md)), each bounded by
+the longest an attempt with its own options can take. The I/O thread never waits there and never calls `Connect`:
+the switch to HTTP/1.1, which runs inside an attempt, joins it.
+
 **Calls into:** OpenSSL, nghttp2, libc syscalls. Receives completion notifications from nghttp2 callbacks.
 
 **May not:** call into the encoder, the SDK, or any caller-facing API. The I/O thread is purely the byte-mover.
@@ -237,6 +243,8 @@ Every mutex in v1, by owner. This table named five locks until ICP 0021; three o
 | `m_mu` | `EpollReactor` | `m_callbacks` register / unregister / dispatch lookup |
 | `m_mu` | `ExportTransportChannel` (with an application `ExportTransport`) | the in-flight count, the cancelled flag, the shutdown deadline, and the turns that keep one signal's `Send` calls apart; a leaf lock, never held across `ExportTransport::Send` or `Cancel`. A log worker waiting its turn waits on `m_turn_cv`, which releases it |
 | `m_pending_mu`, `m_cancel_mu` | `Http2Transport` | request-queue push / drain; cancel-queue push / drain |
+| `m_mu` | `ConnectGate` (one in each transport) | starting, joining, ending or closing a connect attempt; a leaf, not held during the attempt or while a caller waits for it |
+| `m_mu` | `TransportShutdown` | counting the transport's users in and out, and `Shutdown`'s wait for them; a leaf, released before the transport is closed |
 | `m_io_done_mu` | `IoThreadRunner` (in `Http2Transport` and `Http1Transport`) | the I/O-loop-exited flag `Close` waits on |
 | `m_done_mu` | `BatchSpanProcessor`, `BatchLogRecordProcessor` | the worker-exited flag `Shutdown` waits on; a leaf, never held with `m_mu` |
 | `m_mu` | `LeafMetricsQueue` (concentrator builds only) | one offer, eviction drop or drain of the leaf metric points awaiting collection (`src/sdk/leaf_metrics_queue.cpp`); a leaf lock, never held across a call out, taken by `Ingest` and by the thread running a collection, never by recording on an instrument |
@@ -305,10 +313,13 @@ m_shut_down = true
 - Each component implements its own drain against the timeout it is handed —
   the worker finishing its in-flight batch, the I/O thread completing its
   in-flight request and closing the socket. The built-in transport closes
-  once the provider has requested close and all exporter workers have left
-  their codecs. The last participant calls `Close` outside exporter locks
+  once the provider has requested close and its users have left: the exporter
+  workers, and any `Provider::Connect` call in progress
+  ([ICP 0057](icps/0057-connect-waits-for-a-running-attempt.md)). `Shutdown`
+  waits for them up to its deadline and closes; after that the last user
+  calls `Close`, outside exporter locks
   (`src/exporter/transport_shutdown.hpp`). This keeps teardown from racing
-  a late worker in lazy connection setup or request submission.
+  connection setup or request submission.
 
 `Shutdown` is **idempotent** (LOCKED — cites `src/common/lifecycle.hpp:WorseOf`) — but by composition, not by a
 Provider-level short-circuit. A second call re-runs the whole sequence; each
