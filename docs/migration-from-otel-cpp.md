@@ -21,7 +21,8 @@ writes a log.
 
 This guide describes **v1.5.0**. The shim in v1.4.0 and earlier has faults that
 v1.5.0 fixes: logs written inside a span carried no trace id, `Logger::Enabled`
-was always false, and a short-lived process lost its metrics and logs.
+was always false, a short-lived process lost its metrics and logs, and sampling was
+wrong with a parent-based sampler or a ratio below 1.
 
 - [Before you start](#before-you-start)
 - [1. Change the startup code](#1-change-the-startup-code)
@@ -458,6 +459,8 @@ is absent.
 | Flush or close with a timeout of 0 | Does not wait. opentelemetry-cpp waits without limit |
 | `RemoveCallback`, or destroy an observable instrument | Waits for a callback that is running, as opentelemetry-cpp does. **Do not hold a lock that the callback takes**: both would wait forever |
 | Flush or shut down from inside an observable callback | Hangs, or ends the process. Do it elsewhere |
+| Use a parent-based sampler | It follows the caller's decision, and asks the root sampler only when there is no caller, as opentelemetry-cpp does by default. Separate samplers for each parent case are not available |
+| Sample fewer than all traces | A span that is not sampled still has ids and passes its context on, marked as not sampled. In a process with more than 65,536 such spans alive at once, the ones above that have no ids |
 | Give a sampler or a span limit | Set it on `SdkBuilder`. A log record keeps at most 128 attributes, which cannot be changed. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
 | Throw from an observable callback | Caught and counted; the other callbacks still run |
 
@@ -479,16 +482,6 @@ Open issues that a migration can meet:
 | [#648](https://github.com/microtel-org/microtel/issues/648): after `Shutdown` times out, destroying the provider waits for the export in flight, up to 10 seconds. After `RegisterGlobally` that is when the process exits, after `main` | Lower `TimeoutOptions::per_export` for a command-line tool |
 | [#649](https://github.com/microtel-org/microtel/issues/649): code cannot give one signal's full URL | Give `WithEndpoint` the base URL, or use the environment variable |
 
-**Sampling.** Two faults make sampling wrong with a parent-based sampler, or when you
-record fewer than all traces:
-
-- [#643](https://github.com/microtel-org/microtel/issues/643): when the parent is not
-  sampled, `MakeParentBasedSampler` asks its root sampler, so a trace that the caller
-  left out can be recorded. opentelemetry-cpp drops it.
-- [#644](https://github.com/microtel-org/microtel/issues/644): a span that is not
-  sampled has no trace or span id, so no trace context is passed on, and its children
-  become roots that are sampled on their own.
-
 ## Worked examples
 
 Real applications, each built both ways and compared field by field. None needed a
@@ -502,7 +495,7 @@ Their patches name `microtel_sdk`, the library behind `microtel::microtel`. Use
 | [OpenTelemetry Demo](../examples/otel-demo-currency/), currency service (gRPC server) | Traces, metrics, logs | `OPENTELEMETRY_VERSION` for `OPENTELEMETRY_SDK_VERSION`; `MICROTEL_WARNINGS_AS_ERRORS=OFF` for GCC 15 | [`currency.patch`](../examples/otel-demo-currency/currency.patch) |
 | [hermes](otelcpp-shim-applications.md#hermes) (HTTP/2 load generator) | Traces, metrics | Base URLs; two named providers, because it had two SDKs; API headers in place of one SDK header; the shim linked to every library | [`hermes.patch`](../examples/otelcpp-apps/hermes/hermes.patch) |
 | [`clp-s`](otelcpp-shim-applications.md#clp-s) (command-line search tool) | Traces | GCC 13 in place of 11; a base URL and a default endpoint; its option to print spans is off | [`clp.patch`](../examples/otelcpp-apps/clp/clp.patch) |
-| [Traffic Server's `otel_tracer`](otelcpp-shim-applications.md#traffic-servers-otel_tracer-plugin) (plugin in a shared object) | Traces | Position-independent code; a base URL; its sampler built with `SdkBuilder`; it meets both sampling faults above | [`trafficserver.patch`](../examples/otelcpp-apps/trafficserver/trafficserver.patch) |
+| [Traffic Server's `otel_tracer`](otelcpp-shim-applications.md#traffic-servers-otel_tracer-plugin) (plugin in a shared object) | Traces | Position-independent code; a base URL; its sampler set with `SdkBuilder::WithSampler` | [`trafficserver.patch`](../examples/otelcpp-apps/trafficserver/trafficserver.patch) |
 
 ## If the build fails, or the program crashes
 
@@ -526,8 +519,8 @@ preserve or omit, never invent.
 | Area | Behavior | Why | Reference |
 |---|---|---|---|
 | No endpoint configured | **`Build()` fails** with `EndpointMalformed`. opentelemetry-cpp's OTLP exporters fall back to `http://localhost:4318`. Set `OTEL_EXPORTER_OTLP_ENDPOINT` or call `WithEndpoint`. | [`configuration.md`](configuration.md) §3.3 | `sdk_builder_test.cpp` (`Build_EmptyEndpoint_ReturnsEndpointMalformed`) |
-| Parent-based sampling with a parent that is **not** sampled | `MakeParentBasedSampler(root)` **asks `root`**, so with any root that samples at all, a trace that the caller left out can be sampled and the next service told to sample it. opentelemetry-cpp's `ParentBasedSampler` drops it by default. | A fault in microtel's SDK, [#643](https://github.com/microtel-org/microtel/issues/643), found with [Traffic Server](otelcpp-shim-applications.md#two-sampling-faults) | `parent_based_sampler_test.cpp` (`NotSampledParentDelegatesToRoot`) |
-| `GetContext()` on a span that is not sampled | **Invalid: no trace or span id.** A propagator injects nothing, and a child started inside its `trace::Scope` becomes a root that is sampled on its own. A log written inside that scope has no trace or span id. opentelemetry-cpp gives such a span ids, with the sampled flag off. If you sample fewer than all traces, expect broken ones. | A fault in microtel's SDK, [#644](https://github.com/microtel-org/microtel/issues/644), found the same way | `noop_span_test.cpp` (`NoopSpan_GetContext_ReturnsInvalid`) |
+| Parent-based sampling | `MakeParentBasedSampler(root)` follows the parent, sampled or not, and asks `root` only without one: opentelemetry-cpp's defaults. Its optional samplers for the individual parent cases have **no equivalent**. Up to v1.4 microtel asked `root` for an unsampled parent too, so expect fewer spans when you upgrade. | [ICP 0058](icps/0058-unsampled-parents-and-contexts.md) | `parent_based_sampler_test.cpp` |
+| `GetContext()` on a span that is not sampled | Valid, with the sampled flag off, as in opentelemetry-cpp; up to v1.4 it was invalid. **Invalid only** for spans above 65,536 unsampled ones alive at once in the process. | microtel never allocates for an unsampled span; [ICP 0058](icps/0058-unsampled-parents-and-contexts.md) | `otelcpp_tracer_shim_test.cpp`, `noop_span_test.cpp` |
 | `uint64_t` attribute above `INT64_MAX` | Arrives as its **exact decimal digits**, as a string. Type changes; value doesn't. | ICP 0015 | `otelcpp_attribute_conversion_test.cpp` |
 | `span<const uint64_t>` with any such element | **Every** element in the array renders as a decimal string, not just the offending one — arrays can't hold mixed types, and dropping one element would silently shift index correlation with a parallel attribute. | ICP 0015 | `otelcpp_attribute_conversion_test.cpp` |
 | `span<const uint8_t>` (byte attributes) | Lowercase hex string, no separators. `microtel::AttributeValue` has no bytes variant. A span whose hex rendering (2 characters per byte) would exceed `ShimOptions::attribute_value_length_limit` (default 4096, i.e. over 2048 bytes) is **omitted**, never cut mid-byte, and counted in `GetShimDiagnostics().oversized_byte_attributes_omitted`. If you set a non-default `SpanLimitOptions::attribute_value_length_limit`, pass the same value to `RegisterGlobally(provider, {.attribute_value_length_limit = ...})`. On a metric, the measurement is kept and lands in the series without that attribute. | ICP 0015; [ICP 0033](icps/0033-shim-attribute-value-length-limit.md) | `otelcpp_attribute_conversion_test.cpp`, `src/adapters/otelcpp/README.md` |
