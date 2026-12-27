@@ -7,13 +7,15 @@ file named on the command line, and answers /status/<code>/... with that code.""
 import http.server
 import json
 import sys
+import threading
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    lock = threading.Lock()
 
     def do_GET(self):
-        with open(sys.argv[1], "a", encoding="utf-8") as log:
+        with self.lock, open(sys.argv[1], "a", encoding="utf-8") as log:
             log.write(json.dumps({"path": self.path, "headers": self.headers.items()}) + "\n")
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         parts = self.path.split("/")

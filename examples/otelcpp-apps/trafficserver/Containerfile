@@ -25,10 +25,12 @@ RUN git clone --depth 1 --branch v1.19.0 https://github.com/open-telemetry/opent
 
 FROM ${BASE} AS builder
 ARG JOBS=2
+ARG MICROTEL_GIT_TAG=master
 ARG MICROTEL_CMAKE_ARGS=
 COPY . /src
 RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/ats \
-        -DBUILD_TESTING=OFF -DENABLE_OTEL_TRACER=ON ${MICROTEL_CMAKE_ARGS} && \
+        -DBUILD_TESTING=OFF -DENABLE_OTEL_TRACER=ON \
+        -DMICROTEL_GIT_TAG="$MICROTEL_GIT_TAG" ${MICROTEL_CMAKE_ARGS} && \
     cmake --build /build --parallel "$JOBS" --target traffic_server otel_tracer
 RUN mkdir -p /ats/bin /ats/etc/trafficserver /ats/libexec/trafficserver \
         /ats/var/log/trafficserver /ats/var/trafficserver && \

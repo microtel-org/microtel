@@ -476,7 +476,7 @@ a factory in [`microtel/sampler.hpp`](../include/microtel/sampler.hpp):
 | `MakeAlwaysOnSampler()` | sample every span (the builder's default) |
 | `MakeAlwaysOffSampler()` | sample nothing |
 | `MakeTraceIdRatioSampler(r)` | sample a deterministic fraction `r` ∈ [0.0, 1.0] of trace IDs |
-| `MakeParentBasedSampler(root)` | follow the parent's decision; use `root` when there is no parent |
+| `MakeParentBasedSampler(root)` | sample when the parent is sampled; otherwise ask `root`, **also when the parent is not sampled**. OpenTelemetry's default is not to sample then ([#643](https://github.com/microtel-org/microtel/issues/643)) |
 
 `MakeTraceIdRatioSampler` clamps `r` into `[0.0, 1.0]` and normalises NaN to
 `0.0`, so a NaN ratio samples nothing (#247). `Provider::SetSamplerRatio`

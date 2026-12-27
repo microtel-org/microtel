@@ -15,10 +15,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 [[ $# -eq 2 ]] || fail "usage: capture.sh <image> <output-dir>"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 image=$1
-begin_capture trafficserver-capture "$2"
+begin_capture trafficserver-capture "$2" requests.jsonl origin.log ats.log exit-codes.txt \
+    {plugin,ats}-{fixed,ratio,exit}.{txt,log}
 
-start origin -v "$here/origin.py:/origin.py:ro,z" -v "$out:/out:z" "$image" \
-    python3 /origin.py /out/requests.jsonl
+touch "$out/requests.jsonl"
+start origin -v "$here/origin.py:/origin.py:ro,z" -v "$out/requests.jsonl:/requests.jsonl:z" \
+    "$image" python3 /origin.py /requests.jsonl
+await 30 "the origin server" listening origin 8000
 
 curl_ats()
 {
@@ -37,7 +40,7 @@ start_ats()
         -v "$here/remap.config:/ats/etc/trafficserver/remap.config:ro,z" \
         -v "$out/plugin-$scenario.txt:/ats/etc/trafficserver/plugin.config:ro,z" "$image"
     # compare.py leaves the spans of these requests out.
-    await 60 "Traffic Server" curl_ats http://shop.example/ready
+    await 60 "Traffic Server" curl_ats --fail http://shop.example/ready
 }
 
 stop_ats()

@@ -29,6 +29,7 @@ SENT_ID = re.compile(r"0*([1-8])\1{15,31}")
 
 
 def an_id(hex_id):
+    """The id if capture.sh sent it. Whether a generated one is valid is checked elsewhere."""
     return hex_id if SENT_ID.fullmatch(hex_id) else "generated" if hex_id else "none"
 
 
@@ -45,14 +46,14 @@ def load(directory):
             capture.check((scenario, path) not in spans, f"two spans for {scenario}/{path}")
             spans[scenario, path] = span
             where = f"traces/{scenario}/{path}" if scenario != "ratio" else "traces/ratio"
-            if path not in NOT_SAMPLED:
-                capture.set_origin(where, entry, scope_entry)
-            if scenario == "ratio":
-                continue
             if path in NOT_SAMPLED:
+                capture.check_ids(where, span)
                 capture.set(where, f"trace {an_id(span['traceId'])}, "
                                    f"parent {an_id(span.get('parentSpanId', ''))}")
                 continue
+            if scenario == "ratio":  # one path for all of them
+                span = json.loads(json.dumps(span).replace(path, "ratio/N"))
+            capture.set_origin(where, entry, scope_entry)
             capture.set_span(where, span, an_id(span.get("parentSpanId", "")))
             capture.set(f"{where}/trace id", an_id(span["traceId"]))
 
@@ -61,13 +62,16 @@ def load(directory):
         check_headers(capture, path, requests.get(path, {}), spans.get(("fixed", path)))
     check_ratio(capture, requests, {path: span for (s, path), span in spans.items() if s == "ratio"})
 
-    # Did the span of a request just before the stop arrive?
-    capture.check("last-request" in requests, "the last request did not arrive")
-    capture.set("exit/span of the last request", ("exit", "last-request") in spans)
+    expected = {("fixed", path) for path in FIXED if path not in NOT_SAMPLED}
+    expected.add(("exit", "last-request"))
+    capture.check(expected <= spans.keys(), f"no span for {sorted(expected - spans.keys())}")
+    known = {*expected, *(("fixed", path) for path in NOT_SAMPLED)}
+    others = {key for key in spans if key[0] != "ratio"} - known
+    capture.check(not others, f"spans for {sorted(others)}, which capture.sh did not request")
+    missing = {*FIXED, "last-request"} - requests.keys()
+    capture.check(not missing, f"the server never got {sorted(missing)}")
     codes = (directory / "exit-codes.txt").read_text().split()
-    capture.check(codes[::2] == ["fixed", "ratio", "exit"], f"exit codes are {codes}")
-    for scenario, code in zip(codes[::2], codes[1::2]):
-        capture.set(f"exit/{scenario} status", code)
+    capture.check(codes == ["fixed", "0", "ratio", "0", "exit", "0"], f"exit codes are {codes}")
     return capture
 
 
@@ -80,13 +84,26 @@ def load_requests(capture):
         headers = [(name.lower(), val) for name, val in request["headers"]
                    if "b3" in name.lower()]
         capture.check(len(dict(headers)) == len(headers), f"{path}: repeated headers {headers}")
+        capture.check(path == "ready" or path not in requests, f"the server got {path} twice")
         requests[path] = dict(headers)
     return requests
+
+
+def names_span(headers, span):
+    return (headers.get("x-b3-traceid"), headers.get("x-b3-spanid"),
+            headers.get("x-b3-sampled")) == (span["traceId"], span["spanId"], "1")
+
+
+def check_header_ids(capture, path, headers):
+    capture.check(otlp.is_id(headers.get("x-b3-traceid", ""), 32)
+                  and otlp.is_id(headers.get("x-b3-spanid", ""), 16),
+                  f"{path}: no valid ids in the headers {headers}")
 
 
 def check_headers(capture, path, headers, span):
     """Compares the headers, and checks them against the span they should name."""
     where = f"headers/{path}"
+    check_header_ids(capture, path, headers)
     capture.set(f"{where}/names", " ".join(sorted(headers)))
     capture.set(f"{where}/trace id", an_id(headers.get("x-b3-traceid", "")))
     capture.set(f"{where}/span id", an_id(headers.get("x-b3-spanid", "")))
@@ -94,8 +111,7 @@ def check_headers(capture, path, headers, span):
     capture.set(f"{where}/b3", headers.get("b3"))
     capture.set(f"{where}/has a span", span is not None)
     if span is not None:
-        capture.check((headers.get("x-b3-traceid"), headers.get("x-b3-spanid"),
-                       headers.get("x-b3-sampled")) == (span["traceId"], span["spanId"], "1"),
+        capture.check(names_span(headers, span),
                       f"{path}: the headers {headers} do not name its span")
 
 
@@ -109,32 +125,37 @@ def check_ratio(capture, requests, spans):
         if span is None:
             capture.check(headers.get("x-b3-sampled") in ("0", None),
                           f"{path}: headers {headers}, but no span")
+            if headers:
+                check_header_ids(capture, path, headers)
         else:
-            capture.check((headers.get("x-b3-spanid"), headers.get("x-b3-sampled"))
-                          == (span["spanId"], "1"), f"{path}: headers {headers} for another span")
+            capture.check(names_span(headers, span),
+                          f"{path}: the headers {headers} do not name its span")
         capture.set(f"headers/ratio/{'sampled' if span else 'not sampled'}",
                     " ".join(sorted(headers)))
-    print(f"{capture.directory}: {len(spans)} of {len(requests)} traces sampled at a ratio of 0.5")
+    without = sum(not headers for headers in requests.values())
+    print(f"{capture.directory}: {len(spans)} of {len(requests)} traces sampled at a ratio of 0.5, "
+          f"{without} requests passed on without B3 headers")
 
 
 # Requests whose B3 headers name a parent that is sampled, or being debugged.
 REMOTE = "multi-sampled|multi-debug|multi-short-id|single-sampled"
+PARENT_FAULT = otlp.fault(643, "the parent-based sampler samples when the parent is not sampled")
+NO_IDS_FAULT = otlp.fault(644, "a span that is not sampled has no ids, so no B3 headers are sent")
 KNOWN = [
     *otlp.known_everywhere("1.19.0"),
-    # The plugin gives its tracer the version of the opentelemetry-cpp headers.
-    (r"traces/.*/scope version", r"1\.19\.0", r"1\.28\.0"),
-    # microtel says whether the parent is remote; the original says nothing.
-    (rf"traces/fixed/({REMOTE})/remote-parent flags", "0x0", "0x300"),
-    (rf"traces/(fixed/(?!({REMOTE})/).+|exit/last-request)/remote-parent flags", "0x0", "0x100"),
-    # microtel's parent-based sampler asks its root sampler when the parent is not
-    # sampled, so these requests get a span, and the server is told to sample.
-    *((f"traces/fixed/{path}", re.escape(otlp.ABSENT), f"trace {digit * 32}, parent {digit * 16}")
+    (r"traces/.*/scope version", r"1\.19\.0", r"1\.28\.0",
+     "the plugin gives its tracer the version of the opentelemetry-cpp headers"),
+    (rf"traces/fixed/({REMOTE})/remote-parent flags", "0x0", "0x300", otlp.PARENT_FLAGS),
+    (rf"traces/(fixed/(?!({REMOTE})/).+|exit/last-request|ratio)/remote-parent flags",
+     "0x0", "0x100", otlp.PARENT_FLAGS),
+    # These requests get a span, and the server is told to sample.
+    *((f"traces/fixed/{path}", re.escape(otlp.ABSENT), f"trace {digit * 32}, parent {digit * 16}",
+       PARENT_FAULT)
       for path, digit in (("multi-unsampled", "2"), ("multi-undecided", "3"),
                           ("single-unsampled", "8"))),
-    (rf"headers/({'|'.join(NOT_SAMPLED)})/sampled", "0", "1"),
-    (rf"headers/({'|'.join(NOT_SAMPLED)})/has a span", "False", "True"),
-    # A microtel span that is not sampled has no ids, so nothing is passed on.
-    (r"headers/ratio/not sampled", "x-b3-sampled x-b3-spanid x-b3-traceid", ""),
+    (rf"headers/({'|'.join(NOT_SAMPLED)})/sampled", "0", "1", PARENT_FAULT),
+    (rf"headers/({'|'.join(NOT_SAMPLED)})/has a span", "False", "True", PARENT_FAULT),
+    (r"headers/ratio/not sampled", "x-b3-sampled x-b3-spanid x-b3-traceid", "", NO_IDS_FAULT),
 ]
 
 if __name__ == "__main__":

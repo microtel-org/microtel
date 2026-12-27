@@ -10,6 +10,25 @@ The files it changes are part of Apache Traffic Server, licensed to the Apache
 Software Foundation under one or more contributor license agreements, Apache-2.0.
 Each says what The microtel Authors changed.
 
+From Apache Traffic Server's NOTICE file, the parts that apply to these files:
+
+    Apache Traffic Server
+    Copyright 2014 The Apache Software Foundation
+
+    This product includes software developed at
+      - The Apache Software Foundation (http://www.apache.org/).
+      - Yahoo! Inc
+      - Network Geographics (http://network-geographics.com)
+      - OmniTI
+      - Comcast
+      - LinkedIn
+      - Mike Pall
+      - GoDaddy
+
+    Codebase originally donated by Yahoo:
+
+    Copyright (C) 2009 Yahoo! Inc.
+
 SPDX-License-Identifier: Apache-2.0
 
 diff --git a/cmake/ExperimentalPlugins.cmake b/cmake/ExperimentalPlugins.cmake
