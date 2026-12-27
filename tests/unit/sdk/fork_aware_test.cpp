@@ -200,7 +200,12 @@ TEST(ForkClosableTest, SpanEndsInTheChildAlthoughTheQueueWasLocked)
                                       &sink};
     ASSERT_EQ(processor.Shutdown(std::chrono::seconds{5}), microtel::Status::Completed);
 
-    EXPECT_EQ(RecordInChildOfLockHolder(sink, [&] { processor.OnEnd({}, {}); }), kChildSucceeded);
+    const auto use = [&]
+    {
+        processor.SetOptions({});
+        processor.OnEnd({}, {});
+    };
+    EXPECT_EQ(RecordInChildOfLockHolder(sink, use), kChildSucceeded);
 }
 
 TEST(ForkClosableTest, RecordIsEmittedInTheChildAlthoughTheQueueWasLocked)

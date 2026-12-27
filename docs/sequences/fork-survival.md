@@ -75,17 +75,28 @@ CHILD
 The inherited `Provider` exports nothing. The child may let go of it at any time, and of anything obtained from it: see [below](#letting-go-of-the-inherited-provider). What each call does:
 
 - `GetLogger` returns a no-op, `Connect` returns an error, and `ForceFlush` returns `Status::AlreadyShutDown`.
-- `GetMeter` returns a meter that nothing collects from. It takes a mutex, so it can block for ever if another thread of the parent was inside `GetMeter` at the fork. Recording on an instrument takes the mutex of its series, with the same risk.
+- `GetMeter` returns a meter that nothing collects from.
 - `microtel::GetProvider(name)` returns `nullptr`.
-- `GetTracer`, and a tracer obtained before the fork, do not read the flag. `StartSpan` works as before the fork, with ids of the child's own. `Span::End` drops the span and counts it as `PostShutdown`, and so does `Emit` on a logger obtained before the fork with its record. Neither can block on a thread of the parent.
+- `GetTracer`, and a tracer obtained before the fork, do not read the flag. `StartSpan` works as before the fork, with ids of the child's own. `Span::End` drops the span and counts it as `PostShutdown`, and so does `Emit` on a logger obtained before the fork with its record.
 - `Shutdown` returns `Status::AlreadyShutDown` at once, whatever its timeout.
-- `GetExporterHealth` returns the counters as they were at the fork, plus what the child dropped since. It takes the mutex of the last error message, so it can block if an exporter was recording a failure at the fork.
+- `GetExporterHealth` returns the counters as they were at the fork, plus what the child dropped since.
+- `LeafReceiver::Ingest` returns `IngestStatus::ShutDown`.
 
 The application sees no errors from `Tracer` and `Span`; only the drop counter tells.
 
+### What can block
+
+**Assume that a call on an inherited object can block for ever, unless it is listed here as safe.** Such a call may take a lock that another thread of the parent held at the fork, and nothing in the child will release it.
+
+- **Safe:** `Shutdown`, `ForceFlush`, `Connect`, `GetLogger`, `GetTracer`, `StartSpan`, `Span::End`, `Emit`, `Ingest`, the `Provider`'s setters, and letting go of any of them (next section).
+- **Not safe:** the metrics side (`GetMeter`, creating an instrument, recording on one), `GetExporterHealth` and `LeafReceiver::Stats`. Through the shim, also what takes opentelemetry-cpp's own lock: getting or setting its global providers, `UnregisterGlobally` included.
+- An application's sampler, log sink and callbacks run in the child as they would in the parent, with the application's own locks.
+
+Except for `Shutdown` and letting go, these are safe because the fork handler has marked the `Provider` and closed its queues. That does not happen if the handler did not run: it could not be installed; the child was made by a raw `clone()` or `_Fork()`; or the fork was made by a static initialiser that ran before microtel's, which with static linking the application's usually do. `Span::End` and `Emit` are not safe either on a queue beyond the 64 that the handler can hold. A `Provider` has two; queues that were already inherited give up their place when room is short.
+
 ### Letting go of the inherited `Provider`
 
-The child may destroy the inherited `Provider`, replace it with one of its own, or exit normally with it in a static, such as opentelemetry-cpp's global providers after the shim's `RegisterGlobally`. None of these waits for a thread of the parent, whatever it was doing at the fork. Up to v1.4 they hung (issue #666), and the child had to keep the `Provider` and leave with `_exit`.
+The child may destroy the inherited `Provider`, replace it with one of its own, or exit normally with it in a static, such as opentelemetry-cpp's global providers after the shim's `RegisterGlobally`. None of these waits for a thread of the parent, whatever it was doing at the fork; only calling the shim's `UnregisterGlobally` can, as above. Up to v1.4 they hung (issue #666), and the child had to keep the `Provider` and leave with `_exit`.
 
 **The child does not destroy the inherited pipeline: it abandons it.** The last reference runs no destructor in a process that only inherited it. The threads do not exist, so they can be neither joined nor waited for, and what they were changing at the fork (a queue, an nghttp2 or OpenSSL session) may be half changed. `src/sdk/fork_aware.hpp` gives the details. So, until the child exits or execs:
 
@@ -94,8 +105,6 @@ The child may destroy the inherited `Provider`, replace it with one of its own, 
 - what the application handed to the builder (a sampler, an `ExportTransport`, an auth or metric callback and what it captured) is not destroyed in the child. An object that must release something there has to be reachable by other means.
 
 This is once per inherited `Provider`. One that the child builds itself is destroyed normally.
-
-What can still block a child: the calls above that take a mutex, and ending a span or emitting a record when more than 64 batch processors existed at the fork (a `Provider` has two), or when the fork handler could not be installed.
 
 ---
 

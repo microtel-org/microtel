@@ -128,27 +128,30 @@ TEST_F(ShimForkTest, ObservableReleasedWhileItsCallbackRunsInTheParent)
     m_gauge->RemoveCallback(&Observe, &callback);
 }
 
+/// Add and remove callbacks until @p stop.
+void ChangeCallbacks(otel_metrics::ObservableInstrument& instrument, const std::atomic<bool>& stop)
+{
+    std::array<SlowCallback, 64> states;
+    while (!stop.load())
+    {
+        for (auto& state : states)
+        {
+            instrument.AddCallback(&Observe, &state);
+        }
+        for (auto& state : states)
+        {
+            instrument.RemoveCallback(&Observe, &state);
+        }
+    }
+}
+
 // The instrument holds the last reference to its callbacks, because the
 // Provider went first, and another thread is changing them at the fork.
 TEST_F(ShimForkTest, ObservableOutlivesItsProviderWhileCallbacksChange)
 {
     shim::UnregisterGlobally();
     std::atomic<bool> stop{false};
-    std::thread changer{[&]
-                        {
-                            std::array<SlowCallback, 64> states;
-                            while (!stop.load())
-                            {
-                                for (auto& state : states)
-                                {
-                                    m_gauge->AddCallback(&Observe, &state);
-                                }
-                                for (auto& state : states)
-                                {
-                                    m_gauge->RemoveCallback(&Observe, &state);
-                                }
-                            }
-                        }};
+    std::thread changer{[&] { ChangeCallbacks(*m_gauge, stop); }};
     constexpr int kForks = 100;
     for (int i = 0; i < kForks; ++i)
     {

@@ -402,15 +402,18 @@ Concretely:
   released, and it allocates nothing.
 
   The handler also closes the queue of every batch processor, up to 64, through
-  a second array of atomic slots (`src/sdk/fork_aware.hpp`, issue #666). It
+  a second array of atomic slots (`src/sdk/fork_aware.hpp`, issue #666). A slot
+  whose queue was inherited is given to a new queue when no other is free. It
   constructs a new mutex over each queue's old one, which a thread that does not
   exist in the child may hold, and sets the queue's shutdown flag. `Span::End`
   and `Logger::Emit` in the child then drop as `PostShutdown`. No application
   code runs under that mutex, so the forking thread never holds it.
 
-  **This does not make a forked child fully safe.** `GetMeter`, recording on an
-  instrument, and `GetExporterHealth` take mutexes the handler does not replace,
-  and can block on one held at the fork.
+  **This does not make a forked child fully safe.** Other calls take mutexes
+  that the handler does not replace, and can block on one held at the fork;
+  `docs/sequences/fork-survival.md` says which calls are safe. Nor does the
+  handler run in the child of a fork made by a static initialiser that ran
+  before the one that installs it.
 - **An inherited `Provider` is abandoned, not destroyed** (issue #666). Its
   threads cannot be joined, nor detached: glibc's `fork` returns their stacks,
   thread descriptors included, to its cache in the child, so an old `pthread_t`

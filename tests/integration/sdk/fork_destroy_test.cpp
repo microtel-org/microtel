@@ -172,6 +172,13 @@ std::string Nested(int number, const std::string& bytes)
            bytes;
 }
 
+/// Some 64-bit value as protobuf field @p number of wire type 1.
+std::string Fixed64(int number)
+{
+    constexpr int kFixed64 = 1;
+    return std::string{static_cast<char>((number * 8) + kFixed64)} + std::string(8, '\1');
+}
+
 /// Hand the receiver one span, as an OTLP trace request, from @p leaf.
 mt::IngestStatus IngestOneSpan(mt::LeafReceiver& receiver, const std::string& leaf)
 {
@@ -179,8 +186,7 @@ mt::IngestStatus IngestOneSpan(mt::LeafReceiver& receiver, const std::string& le
     // fixed64. ScopeSpans: spans 2. ResourceSpans:
     // scope_spans 2. ExportTraceServiceRequest: resource_spans 1.
     const std::string span = Nested(1, std::string(16, 't')) + Nested(2, std::string(8, 's')) +
-                             Nested(5, "leaf") + "\x39" + std::string(8, '\1') + "\x41" +
-                             std::string(8, '\1');
+                             Nested(5, "leaf") + Fixed64(7) + Fixed64(8);
     const std::string request = Nested(1, Nested(2, Nested(2, span)));
     return receiver.Ingest({.leaf_id = leaf, .payload = std::as_bytes(std::span{request})}).status;
 }
@@ -550,7 +556,7 @@ TEST(ForkDestroyTest, ForkWhileAnotherThreadDestroysTheProvider)
                           { provider.reset(); }};
     std::this_thread::sleep_for(std::chrono::milliseconds{50});
 
-    EXPECT_EQ(RunInForkedChild([&] { return Destroy(state.handles); }), kChildSucceeded);
+    EXPECT_EQ(RunInForkedChild([&] { return RecordAndDestroy(state.handles); }), kChildSucceeded);
     destroyer.join();
 }
 

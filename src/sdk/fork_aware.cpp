@@ -55,11 +55,13 @@ constinit std::array<ClosableSlot, kMaxForkClosables> g_closables{};
 /// closes it once more and marks it again.
 void TakeInheritedSlot(ForkClosable& closable) noexcept
 {
-    const auto claimed = std::ranges::find_if(
-        g_closables, [](ClosableSlot& slot) { return slot.inherited.exchange(false); });
-    if (claimed != g_closables.end())
+    for (ClosableSlot& slot : g_closables)
     {
-        claimed->closable.store(&closable);
+        if (slot.inherited.exchange(false))
+        {
+            slot.closable.store(&closable);
+            return;
+        }
     }
 }
 
@@ -75,14 +77,15 @@ void RegisterForkClosable(ForkClosable& closable) noexcept
 
 void DeregisterForkClosable(ForkClosable& closable) noexcept
 {
-    const auto slot = std::ranges::find_if(g_closables,
-                                           [&closable](const ClosableSlot& candidate)
-                                           { return candidate.closable.load() == &closable; });
-    if (slot != g_closables.end())
+    for (ClosableSlot& slot : g_closables)
     {
-        // The mark first: a free slot must not carry one.
-        slot->inherited.store(false);
-        slot->closable.store(nullptr);
+        if (slot.closable.load() == &closable)
+        {
+            // The mark first: a free slot must not carry one.
+            slot.inherited.store(false);
+            slot.closable.store(nullptr);
+            return;
+        }
     }
 }
 
