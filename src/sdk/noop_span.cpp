@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string_view>
 
@@ -26,8 +27,8 @@ namespace
 /// @brief A span that records nothing and has no context.
 ///
 /// One process-lifetime instance stands in for an unsampled span when the pool
-/// below is full. The SpanDeleter for those handles holds `nullptr`, so
-/// unique_ptr never releases it.
+/// below is full and allocating one fails too. The SpanDeleter for those handles holds `nullptr`,
+/// so unique_ptr never releases it.
 class NoopSpan : public microtel::Span
 {
 public:
@@ -163,6 +164,11 @@ constexpr std::size_t kWordCount = microtel::sdk::kUnsampledSpanCapacity / kSlot
 constexpr std::size_t kWordsPerThread = 8;
 constexpr std::uint64_t kFullWord = ~std::uint64_t{0};
 constexpr std::size_t kCacheLineBytes = 64;
+/// After finding the pool full, a thread looks only at its home word for this
+/// many spans before it searches the whole bitmap again.
+constexpr std::uint32_t kSpansBetweenSearches = 64;
+/// `Slot()` of a span that was allocated because the pool was full.
+constexpr std::uint32_t kNoSlot = microtel::sdk::kUnsampledSpanCapacity;
 
 struct alignas(kSlotBytes) SlotStorage
 {
@@ -175,8 +181,9 @@ static_assert(kWordCount % kWordsPerThread == 0);
 /// @brief Where a thread looks for a free slot.
 struct ThreadWords
 {
-    std::size_t home;  ///< looked at first; the first 128 threads share none
-    std::size_t last;  ///< where the last slot came from while `home` was full
+    std::size_t home;                      ///< looked at first; the first 128 threads share none
+    std::size_t last;                      ///< where the last slot came from while `home` was full
+    std::uint32_t spans_until_search = 0;  ///< non-zero after finding the pool full
 };
 
 // Zero-initialised, so the pool costs address space until its slots are used,
@@ -237,6 +244,9 @@ ThreadWords& WordsOfThisThread() noexcept
 
 /// @brief Claim a free slot, or nothing if every word was full when looked at.
 ///
+/// A search of a full pool is expensive, so its result stands for the thread's
+/// next `kSpansBetweenSearches` spans, unless its home word has room.
+///
 /// `home` comes first, so a thread that spilled onto other threads' words
 /// returns to its own as soon as one of its slots there is free.
 std::optional<std::size_t> ClaimSlot() noexcept
@@ -245,7 +255,13 @@ std::optional<std::size_t> ClaimSlot() noexcept
     if (const auto slot = ClaimInWord(words.home); slot.has_value())
     {
         words.last = words.home;
+        words.spans_until_search = 0;
         return slot;
+    }
+    if (words.spans_until_search > 0)
+    {
+        --words.spans_until_search;
+        return std::nullopt;
     }
     const std::size_t first = words.last;
     for (std::size_t i = 0; i < kWordCount; ++i)
@@ -257,6 +273,7 @@ std::optional<std::size_t> ClaimSlot() noexcept
             return slot;
         }
     }
+    words.spans_until_search = kSpansBetweenSearches;
     return std::nullopt;
 }
 
@@ -294,12 +311,29 @@ void SpanDeleter::operator()(Span* span) const noexcept
 namespace sdk
 {
 
+namespace
+{
+
+/// @brief An unsampled span on the heap, for when the pool is full.
+SpanHandle AllocateUnsampledHandle(const SpanContext& context) noexcept
+{
+    auto* const span = new (std::nothrow) UnsampledSpan(context, kNoSlot);
+    if (span == nullptr)
+    {
+        return SpanHandle{&g_noop_instance.span, internal::SpanDeleter{nullptr}};
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) — intentional: this IS the owning deleter
+    return SpanHandle{span, internal::SpanDeleter{[](Span* s) noexcept { delete s; }}};
+}
+
+}  // namespace
+
 SpanHandle MakeUnsampledHandle(const SpanContext& context) noexcept
 {
     const auto slot = ClaimSlot();
     if (!slot.has_value())
     {
-        return SpanHandle{&g_noop_instance.span, internal::SpanDeleter{nullptr}};
+        return AllocateUnsampledHandle(context);
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
     void* const storage = g_slots[*slot].bytes.data();

@@ -21,7 +21,7 @@ namespace microtel
 /// `StartSpan` is the hot-path entry point — `noexcept` and never blocks on
 /// I/O. On the unsampled path, `StartSpan` returns a `Span` that records
 /// nothing but has a context to propagate, and performs **no allocation**
-/// (`docs/memory-model.md` §8.1).
+/// while fewer than 65,536 such spans are alive (`docs/memory-model.md` §8.1).
 ///
 /// @threadsafety Thread-safe. Concurrent `StartSpan` calls from any number of
 ///               threads are safe.
@@ -43,7 +43,7 @@ public:
     /// @brief Begin a new span.
     ///
     /// On the unsampled path, returns a `Span` that records nothing and
-    /// performs no allocation. Its `GetContext()` is valid, with the sampled
+    /// normally performs no allocation. Its `GetContext()` is valid, with the sampled
     /// flag off, so it can be injected and children stay in the trace. The
     /// returned handle is always non-null; the caller may always call
     /// `SetAttribute`, `AddEvent`, `End`, etc.

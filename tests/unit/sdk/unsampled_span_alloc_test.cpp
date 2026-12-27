@@ -1,8 +1,8 @@
 // Copyright (c) 2026 The microtel Authors.
 // SPDX-License-Identifier: Apache-2.0
 //
-// An unsampled span must not allocate (LOCKED -- docs/memory-model.md 8.1),
-// and since ICP 0058 it carries a context of its own. Counts calls to a
+// An unsampled span must not allocate while the static pool has room for it
+// (LOCKED -- docs/memory-model.md 8.1, ICP 0058). Counts calls to a
 // replaced global operator new, so it is its own binary and skipped under
 // sanitizers, as sampler_chain_alloc_test is.
 
@@ -209,20 +209,34 @@ TEST(UnsampledSpanAlloc, ReleasingASpanReleasesItsTraceState)
     EXPECT_GT(g_free_count.load(), before);
 }
 
-TEST(UnsampledSpanAlloc, FillingThePoolAndGoingPastItAllocatesNothing)
+TEST(UnsampledSpanAlloc, OnlySpansBeyondThePoolAllocate)
 {
-    constexpr std::size_t kPastTheEnd = 10;
+    constexpr std::size_t kOver = 200;
     Fixture f;
     std::vector<mt::SpanHandle> live;
-    live.reserve(mt::sdk::kUnsampledSpanCapacity + kPastTheEnd);
+    live.reserve(mt::sdk::kUnsampledSpanCapacity + kOver);
 
-    const std::size_t before = AllocationCount();
-    while (live.size() < live.capacity())
+    const std::size_t empty = AllocationCount();
+    while (live.size() < mt::sdk::kUnsampledSpanCapacity)
     {
         live.push_back(f.tracer.StartSpan("op"));
     }
+    const std::size_t full = AllocationCount();
+    while (live.size() < live.capacity())
+    {
+        live.push_back(f.tracer.StartSpan("over"));
+    }
+    const std::size_t over = AllocationCount();
+    const std::size_t freed = g_free_count.load();
     live.clear();
-    EXPECT_EQ(AllocationCount() - before, 0U);
+
+    EXPECT_EQ(full - empty, 0U);
+    EXPECT_EQ(over - full, kOver);
+    EXPECT_EQ(g_free_count.load() - freed, kOver);
+
+    const std::size_t again = AllocationCount();
+    EXPECT_EQ(RunSpans(f.tracer, {}, kOver), 0U);
+    EXPECT_EQ(AllocationCount() - again, 0U);
 }
 
 }  // namespace

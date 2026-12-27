@@ -153,9 +153,9 @@ So with such a span in a `trace::Scope`, the propagators inject its ids and the
 decision, a child stays in its trace and follows the decision under a
 parent-based sampler, and a log record carries its ids. `IsRecording()` is false.
 
-The SDK keeps these contexts in a static pool. In a process with more than
-65,536 unsampled spans alive at once, those above the limit have an invalid
-context: nothing is injected, and a child is a new root.
+The SDK keeps these spans in a static pool and allocates one only when 65,536
+are alive at once in the process. If that allocation fails, the span has an
+invalid context: nothing is injected, and a child is a new root.
 
 ## Adapter-local diagnostics (L3)
 

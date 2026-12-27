@@ -45,6 +45,7 @@
 #include "wire/encoder/otlp_metrics_decoder.hpp"
 #include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
+#include "sdk/noop_span.hpp"
 #include "sdk/sdk_span.hpp"
 #include "sdk/sdk_tracer.hpp"
 #include "sdk/simple_span_processor.hpp"
@@ -58,12 +59,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <new>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -434,6 +437,54 @@ TEST(NoexceptAllocFailureTest, StartAsCurrentSpanThatCannotAllocateInstallsAnUns
     EXPECT_FALSE(installed.trace_flags.IsSampled());
     EXPECT_FALSE(own.trace_flags.IsSampled());
     EXPECT_EQ(installed.span_id.AsBytes(), own.span_id.AsBytes());
+}
+
+/// Uses a span at process exit, after the SDK's own statics are gone: this file
+/// is initialised before the SDK it links, so it is destroyed after it.
+struct UseSpanAtExit
+{
+    mt::SpanHandle span;
+
+    UseSpanAtExit() = default;
+    ~UseSpanAtExit()
+    {
+        if (span != nullptr && !span->IsSampled() && !span->GetContext().IsValid())
+        {
+            span->End();
+            std::ignore = std::fputs("used at exit\n", stderr);
+        }
+    }
+    UseSpanAtExit(const UseSpanAtExit&) = delete;
+    UseSpanAtExit& operator=(const UseSpanAtExit&) = delete;
+    UseSpanAtExit(UseSpanAtExit&&) = delete;
+    UseSpanAtExit& operator=(UseSpanAtExit&&) = delete;
+};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+UseSpanAtExit g_at_exit;
+
+[[noreturn]] void ExitWithTheSharedEmptySpan()
+{
+    mtmk::MockSpanProcessor processor;
+    const mt::SamplerHandle sampler = mt::MakeAlwaysOffSampler();
+    mts::SdkTracer tracer{
+        sampler.Get(), &processor, nullptr, {.name = "s", .version = "1"}, mt::SpanLimitOptions{}};
+    std::vector<mt::SpanHandle> live(mts::kUnsampledSpanCapacity);
+    for (mt::SpanHandle& span : live)
+    {
+        span = tracer.StartSpan("op");
+    }
+    {
+        const ScopedAllocFailure fail;
+        g_at_exit.span = tracer.StartSpan("over");
+    }
+    std::exit(0);
+}
+
+// The pool is full and an unsampled span cannot be allocated either (ICP 0058).
+// What is left is one shared span without a context, which is never destroyed.
+TEST(NoexceptAllocFailureDeathTest, AnUnsampledSpanWithNowhereToLiveIsEmptyButUsable)
+{
+    EXPECT_EXIT(ExitWithTheSharedEmptySpan(), testing::ExitedWithCode(0), "used at exit");
 }
 
 // The log processor. Its enqueue, on the caller's thread (docs/error-model.md

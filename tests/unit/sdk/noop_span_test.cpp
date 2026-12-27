@@ -9,6 +9,7 @@
 #include "sdk/noop_span.hpp"
 
 #include "microtel/context.hpp"
+#include "microtel/propagator.hpp"
 #include "microtel/sampler.hpp"
 #include "microtel/span.hpp"
 #include "microtel/trace.hpp"
@@ -26,6 +27,8 @@
 #include <cstdlib>
 #include <memory>
 #include <set>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -192,34 +195,103 @@ TEST(NoopSpanTest, UnsampledSpan_OutlivesItsThread)
     EXPECT_EQ(handle->GetContext().span_id.AsBytes(), id);
 }
 
-// Past the pool's capacity a span has no context rather than an allocation,
-// and StartAsCurrentSpan still installs the right one.
-TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolHaveNoContext)
+/// Take every slot. The last ones claimed share a bitmap word.
+std::vector<mt::SpanHandle> FillPool(mt::Tracer& tracer)
 {
-    NoopFixture f;
     std::vector<mt::SpanHandle> live;
     live.reserve(mt::sdk::kUnsampledSpanCapacity);
+    while (live.size() < mt::sdk::kUnsampledSpanCapacity)
+    {
+        live.push_back(tracer.StartSpan("op"));
+    }
+    return live;
+}
+
+// Past the pool's capacity a span is allocated, so its context is still right
+// (ICP 0058).
+TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolKeepTheirContext)
+{
+    constexpr std::size_t kOver = 200;
+    NoopFixture f;
+    std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    for (std::size_t i = 0; i < kOver; ++i)
+    {
+        live.push_back(f.tracer.StartSpan("over"));
+    }
+
     std::set<mt::SpanId::Bytes> ids;
-    for (std::size_t i = 0; i < mt::sdk::kUnsampledSpanCapacity; ++i)
+    for (const mt::SpanHandle& span : live)
     {
-        live.push_back(f.tracer.StartSpan("op"));
-        ids.insert(live.back()->GetContext().span_id.AsBytes());
+        EXPECT_FALSE(span->GetContext().trace_flags.IsSampled());
+        ids.insert(span->GetContext().span_id.AsBytes());
     }
-    EXPECT_EQ(ids.size(), mt::sdk::kUnsampledSpanCapacity);
-    EXPECT_TRUE(live.back()->GetContext().IsValid());
+    EXPECT_EQ(ids.size(), mt::sdk::kUnsampledSpanCapacity + kOver);
+    EXPECT_FALSE(ids.contains(mt::SpanId::Bytes{}));
+}
 
+TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolPropagateAndHaveChildren)
+{
+    NoopFixture f;
+    const std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    // An always-on root would sample the child if it were ever asked.
+    const mt::SamplerHandle sampler = mt::MakeParentBasedSampler(mt::MakeAlwaysOnSampler());
+    mt::sdk::SdkTracer parent_based{
+        sampler.Get(), &f.proc, nullptr, {.name = "test", .version = ""}, mt::SpanLimitOptions{}};
+
+    const auto parent = f.tracer.StartSpan("over");
+    mt::StartSpanOptions opts;
+    opts.parent = parent->GetContext();
+    const auto child = parent_based.StartSpan("child", opts);
+
+    std::string traceparent;
+    mt::W3CTraceContextPropagator{}.Inject(
+        child->GetContext(),
+        [&traceparent](std::string_view key, std::string_view value)
+        {
+            if (key == "traceparent")
+            {
+                traceparent = value;
+            }
+        });
+    EXPECT_FALSE(child->IsSampled());
+    EXPECT_EQ(child->GetContext().trace_id.AsBytes(), parent->GetContext().trace_id.AsBytes());
+    EXPECT_EQ(traceparent,
+              "00-" + parent->GetContext().trace_id.ToHex() + "-" +
+                  child->GetContext().span_id.ToHex() + "-00");
+}
+
+TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolReleaseOnAnotherThread)
+{
+    NoopFixture f;
+    const std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    auto over = f.tracer.StartSpan("over");
+    const mt::SpanId::Bytes id = over->GetContext().span_id.AsBytes();
+    std::thread worker{[&id, span = std::move(over)]() mutable
+                       {
+                           EXPECT_EQ(span->GetContext().span_id.AsBytes(), id);
+                           span.reset();
+                       }};
+    worker.join();
+}
+
+// One free slot, away from where this thread looks first, is found again even
+// after the pool was full.
+TEST(NoopSpanTest, UnsampledSpans_UseThePoolAgainOnceASlotIsFree)
+{
+    constexpr int kSpans = 1000;
+    NoopFixture f;
+    std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    const auto over = f.tracer.StartSpan("over");
+    const mt::Span* const slot = live.back().get();
+    live.pop_back();
+
+    int pooled = 0;
+    for (int i = 0; i < kSpans; ++i)
     {
-        const auto over = f.tracer.StartAsCurrentSpan("over");
-        ASSERT_NE(over.Get(), nullptr);
-        EXPECT_FALSE(over->IsSampled());
-        EXPECT_FALSE(over->GetContext().IsValid());
-        EXPECT_TRUE(mt::CurrentContext().active_span_context.IsValid());
+        const auto span = f.tracer.StartSpan("op");
+        pooled += span.get() == slot ? 1 : 0;
     }
-
-    // Any slot that comes free is found again.
-    live[live.size() / 2].reset();
-    const auto reused = f.tracer.StartSpan("op");
-    EXPECT_TRUE(reused->GetContext().IsValid());
+    EXPECT_GT(pooled, kSpans / 2);
 }
 
 struct StartedSpan
@@ -291,18 +363,6 @@ TEST(NoopSpanTest, UnsampledSpans_StartedAndReleasedOnDifferentThreads)
     EXPECT_EQ(wrong, (std::array<std::size_t, kThreads>{}));
 }
 
-/// Take every slot. The last ones claimed share a bitmap word.
-std::vector<mt::SpanHandle> FillPool(mt::Tracer& tracer)
-{
-    std::vector<mt::SpanHandle> live;
-    live.reserve(mt::sdk::kUnsampledSpanCapacity);
-    while (live.size() < mt::sdk::kUnsampledSpanCapacity)
-    {
-        live.push_back(tracer.StartSpan("op"));
-    }
-    return live;
-}
-
 // A burst spills onto the words where other threads start. The thread must come
 // back to its own afterwards, not go on sharing theirs.
 TEST(NoopSpanTest, UnsampledSpans_AThreadReturnsToItsOwnSlotsAfterABurst)
@@ -324,36 +384,41 @@ TEST(NoopSpanTest, UnsampledSpans_AThreadReturnsToItsOwnSlotsAfterABurst)
 }
 
 /// Start and release @p count spans.
-/// @return how many got a slot.
-int Churn(mt::Tracer& tracer, int count)
+/// @return how many of them were in one of @p slots.
+int Churn(mt::Tracer& tracer, int count, const std::set<const mt::Span*>& slots)
 {
     int pooled = 0;
     for (int i = 0; i < count; ++i)
     {
         const auto span = tracer.StartSpan("op");
-        pooled += span->GetContext().IsValid() ? 1 : 0;
+        pooled += slots.contains(span.get()) ? 1 : 0;
     }
     return pooled;
 }
 
-// Threads fight over two free slots with nothing but the pool to order one
-// thread's release before the next one's claim. TSAN reports a race here if
-// either side of that pair is weaker than acquire/release.
+// Threads fight over one free slot each, all in one bitmap word, with nothing
+// but the pool to order one thread's release before the next one's claim. TSAN
+// reports a race here if either side of that pair is weaker than
+// acquire/release.
 TEST(NoopSpanTest, UnsampledSpans_ChurnOnSharedSlots)
 {
     constexpr std::size_t kThreads = 4;
     constexpr int kSpans = 5000;
     NoopFixture f;
     std::vector<mt::SpanHandle> live = FillPool(f.tracer);
-    live.pop_back();
-    live.pop_back();
+    std::set<const mt::Span*> slots;
+    while (slots.size() < kThreads)
+    {
+        slots.insert(live.back().get());
+        live.pop_back();
+    }
 
     std::array<int, kThreads> pooled{};
     std::vector<std::thread> threads;
     threads.reserve(kThreads);
     for (int& count : pooled)
     {
-        threads.emplace_back([&f, &count] { count = Churn(f.tracer, kSpans); });
+        threads.emplace_back([&f, &count, &slots] { count = Churn(f.tracer, kSpans, slots); });
     }
     for (std::thread& thread : threads)
     {
@@ -365,40 +430,44 @@ TEST(NoopSpanTest, UnsampledSpans_ChurnOnSharedSlots)
     }
 }
 
-/// Uses a span that has no pool slot as late as process exit allows. This file
-/// is initialised before the SDK it links, so it is destroyed after it.
-struct UseSpanAtExit
+/// Holds spans until after the SDK's own statics are gone: this file is
+/// initialised before the SDK it links, so it is destroyed after it.
+struct SpansAtExit
 {
-    mt::SpanHandle span;
+    mt::SpanHandle pooled;
+    mt::SpanHandle allocated;
 
-    UseSpanAtExit() = default;
-    ~UseSpanAtExit()
+    SpansAtExit() = default;
+    ~SpansAtExit()
     {
-        if (span != nullptr && !span->IsSampled() && !span->GetContext().IsValid())
+        if (pooled != nullptr && pooled->GetContext().IsValid() &&
+            allocated->GetContext().IsValid())
         {
-            span->End();
-            std::ignore = std::fputs("used at exit\n", stderr);
+            pooled.reset();
+            allocated.reset();
+            std::ignore = std::fputs("released at exit\n", stderr);
         }
     }
-    UseSpanAtExit(const UseSpanAtExit&) = delete;
-    UseSpanAtExit& operator=(const UseSpanAtExit&) = delete;
-    UseSpanAtExit(UseSpanAtExit&&) = delete;
-    UseSpanAtExit& operator=(UseSpanAtExit&&) = delete;
+    SpansAtExit(const SpansAtExit&) = delete;
+    SpansAtExit& operator=(const SpansAtExit&) = delete;
+    SpansAtExit(SpansAtExit&&) = delete;
+    SpansAtExit& operator=(SpansAtExit&&) = delete;
 };
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-UseSpanAtExit g_at_exit;
+SpansAtExit g_at_exit;
 
-[[noreturn]] void ExitWithAPoollessSpan()
+[[noreturn]] void ExitWithSpansAlive()
 {
     NoopFixture f;
+    g_at_exit.pooled = f.tracer.StartSpan("pooled");
     const std::vector<mt::SpanHandle> live = FillPool(f.tracer);
-    g_at_exit.span = f.tracer.StartSpan("over");
+    g_at_exit.allocated = f.tracer.StartSpan("over");
     std::exit(0);
 }
 
-TEST(NoopSpanDeathTest, ASpanWithoutASlotIsUsableUntilTheProcessEnds)
+TEST(NoopSpanDeathTest, SpansAreReleasedAtProcessExit)
 {
-    EXPECT_EXIT(ExitWithAPoollessSpan(), testing::ExitedWithCode(0), "used at exit");
+    EXPECT_EXIT(ExitWithSpansAlive(), testing::ExitedWithCode(0), "released at exit");
 }
 
 TEST(NoopSpanTest, SpanDeleter_NullDeleter_IsNoOp)

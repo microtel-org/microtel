@@ -65,10 +65,9 @@ public:
     /// @brief Identifying state for this span. Stable across the span's lifetime.
     ///
     /// Valid whether or not the span is sampled; ask `IsSampled()` for that.
-    /// The one exception is an unsampled span started while the process has no
-    /// free slot for it: it has 65,536, each taken until the handle is
-    /// destroyed. Such a span reports an invalid context
-    /// (`docs/memory-model.md` §8.1).
+    /// The one exception is an unsampled span that could not be allocated,
+    /// which is only tried when the static pool of 65,536 is full
+    /// (`docs/memory-model.md` §8.1). Such a span reports an invalid context.
     [[nodiscard]] virtual SpanContext GetContext() const noexcept = 0;
 
     /// @brief True if this span will be exported (sampler returned `RecordAndSample`).
@@ -127,8 +126,9 @@ namespace internal
 /// can carry different cleanup behaviour through the same `unique_ptr` type.
 ///
 /// - Unsampled path: `deleter` returns the span's slot to a static pool
-///   (ICP 0058). It is `nullptr` when the pool is full and the `Span*` is a
-///   shared static object. Neither is heap storage or may be `delete`d.
+///   (ICP 0058), or runs `delete` if the pool was full and the span was
+///   allocated. It is `nullptr` when that failed too and the `Span*` is a
+///   shared static object.
 /// - Sampled path: `deleter` runs `delete` (or returns the span to a per-
 ///   thread freelist if M3 measures it pays off).
 ///
