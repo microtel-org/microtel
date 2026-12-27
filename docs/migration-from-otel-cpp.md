@@ -147,14 +147,16 @@ Also remove `#include` lines for `opentelemetry/sdk/...` and
 ## 2. Change the build
 
 Remove `find_package(opentelemetry-cpp)` and every `opentelemetry-cpp::...`
-library. Then add microtel in one of the four ways below. Each gives you one target,
-`microtel_otelcpp_shim`, and there is one rule:
+library. Then add microtel in one of the four ways below. Each gives you the same two
+targets, and there are two rules:
 
-> **Every target with a source file that includes an `opentelemetry/` header must
-> link `microtel_otelcpp_shim`**, not only the one with the startup code.
+> 1. **Every target with a source file that includes an `opentelemetry/` header links
+>    `microtel_otelcpp_shim`.** It brings headers and settings, and no library.
+> 2. **The target with the startup code also links `microtel::microtel`**, and only
+>    that one. In a second shared library it would be a second copy of the SDK.
 
-The target brings microtel itself, the API's headers, and two definitions that change
-the API's types: `OPENTELEMETRY_STL_VERSION=2020` and `OPENTELEMETRY_ABI_VERSION_NO=1`.
+The settings are two definitions that change the API's types:
+`OPENTELEMETRY_STL_VERSION=2020` and `OPENTELEMETRY_ABI_VERSION_NO=1`.
 **A target built with other values can link without an error and then crash**, for
 example one that still finds the headers of an installed opentelemetry-cpp
 ([#657](https://github.com/microtel-org/microtel/issues/657)).
@@ -164,7 +166,8 @@ example one that still finds the headers of an installed opentelemetry-cpp
 > the vcpkg port and the Conan recipe build v1.4.0.
 
 The examples have an application `my_app` and a library `my_library` that both
-include `opentelemetry/` headers. The startup code can be in either.
+include `opentelemetry/` headers. The startup code is in `my_app`. If yours is in a
+library, link `microtel::microtel` there instead.
 
 ### FetchContent
 
@@ -182,7 +185,7 @@ set(MICROTEL_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(microtel)
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
 ```
 
 `MICROTEL_BUILD_OTELCPP_SHIM` makes microtel fetch opentelemetry-cpp's header-only
@@ -201,7 +204,7 @@ CPMAddPackage(
     OPTIONS "MICROTEL_BUILD_OTELCPP_SHIM ON" "MICROTEL_WARNINGS_AS_ERRORS OFF")
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
 ```
 
 ### vcpkg and Conan: define the shim target once
@@ -231,14 +234,15 @@ find_path(MICROTEL_SHIM_INCLUDE_DIR adapters/otelcpp/global_registration.hpp
     PATH_SUFFIXES microtel-shim REQUIRED)
 
 add_library(microtel_otelcpp_shim INTERFACE)
+# microtel's headers, but not its libraries.
 target_include_directories(microtel_otelcpp_shim SYSTEM INTERFACE
     ${opentelemetry_cpp_api_SOURCE_DIR}/api/include
-    ${MICROTEL_SHIM_INCLUDE_DIR})
+    ${MICROTEL_SHIM_INCLUDE_DIR}
+    $<TARGET_PROPERTY:microtel::microtel,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(microtel_otelcpp_shim INTERFACE
     OPENTELEMETRY_STL_VERSION=2020
     OPENTELEMETRY_ABI_VERSION_NO=1)
 target_compile_features(microtel_otelcpp_shim INTERFACE cxx_std_20)
-target_link_libraries(microtel_otelcpp_shim INTERFACE microtel::microtel)
 ```
 
 And in your `CMakeLists.txt`:
@@ -247,7 +251,7 @@ And in your `CMakeLists.txt`:
 include(cmake/MicrotelOtelcppShim.cmake)
 
 target_link_libraries(my_library PRIVATE microtel_otelcpp_shim)
-target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim my_library)
+target_link_libraries(my_app     PRIVATE microtel_otelcpp_shim microtel::microtel my_library)
 ```
 
 Without network access at configure time, point
@@ -451,6 +455,9 @@ is absent.
 |---|---|
 | `Tracer::Close` | Shuts down the **whole provider**: traces, metrics and logs. opentelemetry-cpp only flushes spans |
 | `Tracer::ForceFlush` | Flushes all three signals, not only spans |
+| Flush or close with a timeout of 0 | Does not wait. opentelemetry-cpp waits without limit |
+| `RemoveCallback`, or destroy an observable instrument | Waits for a callback that is running, as opentelemetry-cpp does. **Do not hold a lock that the callback takes**: both would wait forever |
+| Flush or shut down from inside an observable callback | Hangs, or ends the process. Do it elsewhere |
 | Give a sampler or a span limit | Set it on `SdkBuilder`. A log record keeps at most 128 attributes, which cannot be changed. If you change `attribute_value_length_limit`, pass the same value to `RegisterGlobally` |
 | Throw from an observable callback | Caught and counted; the other callbacks still run |
 
@@ -486,8 +493,8 @@ record fewer than all traces:
 
 Real applications, each built both ways and compared field by field. None needed a
 change to a call that starts a span, records a measurement or writes a log.
-Their patches also link `microtel_sdk`, from before `microtel_otelcpp_shim` brought
-it; yours need not.
+Their patches name `microtel_sdk`, the library behind `microtel::microtel`. Use
+`microtel::microtel`, which is the supported name.
 [`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results.
 
 | Application | Signals | What it needed besides the startup code and the build | Patch |
@@ -502,12 +509,13 @@ it; yours need not.
 | Message | Cause |
 |---|---|
 | `opentelemetry/sdk/...: No such file or directory` | A leftover SDK include. Remove it, or use the API header that it stood for |
+| Undefined references to `microtel::...` | The target with the startup code does not link `microtel::microtel` |
 | `opentelemetry/...: No such file or directory` | That target does not link `microtel_otelcpp_shim` |
 | Undefined references to your own functions that take `opentelemetry::nostd` types, or **a crash in the first API call** | Two targets disagree on `OPENTELEMETRY_STL_VERSION`. Link the shim to both, and uninstall opentelemetry-cpp's headers |
 | `The microtel otelcpp shim supports OPENTELEMETRY_ABI_VERSION_NO=1 only` | Something defines ABI v2 |
 | `format: No such file or directory` | GCC older than 13 |
 | `error: ... [-Werror=free-nonheap-object]` in microtel's sources | `MICROTEL_WARNINGS_AS_ERRORS` is on, with GCC 15 |
-| `recompile with -fPIC` | microtel goes into a shared library: set `CMAKE_POSITION_INDEPENDENT_CODE` |
+| `recompile with -fPIC` | The startup code is in a shared library, so microtel goes into it: set `CMAKE_POSITION_INDEPENDENT_CODE` |
 
 ## Reference: every difference, with its test
 
@@ -538,9 +546,9 @@ preserve or omit, never invent.
 | `Span::AddLink()` (post-creation link) | **Unavailable.** ABI v2. Links are only accepted at `StartSpan` time, via the `links` parameter — otel-cpp's own ABI-v1 surface. | ABI v1 pin | `otelcpp_tracer_shim_test.cpp` (`LinksForwardViaAddLinkWithConvertedAttributes`) |
 | Default parent when otel's `parent` option is unset | Inherits the **currently active span** (`trace::Scope` / `WithActiveSpan`) if one exists on the thread, matching otel-cpp semantics and microtel's own native API, which has inherited the thread's current context since v1.1 ([ICP 0025](icps/0025-propagation-core.md) §3). | A valid `SpanContext` is the parent. A `Context` gives the span that it carries, and never falls back to the active `Scope`: without a span, or flagged `is_root_span`, it starts a root | `otelcpp_tracer_shim_test.cpp` |
 | Observable metric callback throws | **Contained at the shim boundary**, not propagated. otel-cpp does not require observer callbacks to be `noexcept`; microtel's collection path is. One throwing callback costs neither the process nor other callbacks' observations in the same collection cycle. | — | `otelcpp_meter_shim_test.cpp` (`ThrowingCallbackCostsNeitherTheProcessNorTheOtherCallbacks`) |
-| Removing an observable callback | `RemoveCallback`, and destroying the instrument, wait for a collection that is running. After that the callback is not called again, and its state can be freed. A callback may remove itself, or another one, while it runs. | Matches the reference SDK, `sdk/src/metrics/state/observable_registry.cc`; self-removal would block there | `otelcpp_meter_shim_test.cpp` (`DestroyingTheInstrumentWaitsForARunningCallback`, `CallbackMayRemoveItselfDuringCollectionWithoutDeadlock`) |
-| `Tracer::Close`, `Tracer::ForceFlush` | Close shuts down the **entire microtel provider**: traces, metrics and logs. ForceFlush flushes all three. otel-cpp puts both on the tracer, and its own SDK flushes the spans of all tracers in either case. A timeout is rounded up to whole milliseconds. | microtel has them on the provider | `otelcpp_tracer_shim_test.cpp` (`CloseDelegatesToProviderShutdown`, `TimeoutsRoundUpToAWholeMillisecond`) |
-| Steady start and end times | With `StartSpanOptions::start_steady_time`, the span lasts from there to `end_steady_time`, or to the call of `End`, counted from its system start time. | Matches the reference SDK, `sdk/src/trace/span.cc` | `otelcpp_tracer_shim_test.cpp` (`SteadyStartAndEndSetTheDuration`) |
+| Removing an observable callback | `RemoveCallback`, and destroying the instrument, wait for a collection that is running. After that the callback is not called again, and its state can be freed. A callback may remove itself or another one, or destroy its own instrument, while it runs. The caller must not hold a lock that the callback takes. | Matches the reference SDK, `sdk/src/metrics/state/observable_registry.cc`; self-removal would block there | `otelcpp_meter_shim_test.cpp` (`DestroyingTheInstrumentWaitsForARunningCallback`, `CallbackMayRemoveItselfDuringCollectionWithoutDeadlock`) |
+| `Tracer::Close`, `Tracer::ForceFlush` | Close shuts down the **entire microtel provider**: traces, metrics and logs. ForceFlush flushes all three. otel-cpp puts both on the tracer, and its own SDK flushes the spans of all tracers in either case. A timeout is rounded up to whole milliseconds, and 0 means not to wait, where the reference SDK waits without limit. | microtel has them on the provider | `otelcpp_tracer_shim_test.cpp` (`CloseDelegatesToProviderShutdown`, `TimeoutsRoundUpToAWholeMillisecond`) |
+| Steady start and end times | With `StartSpanOptions::start_steady_time`, the span lasts from there to `end_steady_time`, or to when it ends, counted from its system start time. | Matches the reference SDK, `sdk/src/trace/span.cc` | `otelcpp_tracer_shim_test.cpp` (`SteadyStartAndEndSetTheDuration`) |
 | `Context` argument of `Add` and `Record` | **Ignored.** It would link a measurement to a span as an exemplar, which microtel does not have. | No exemplars ([#544](https://github.com/microtel-org/microtel/issues/544)) | `metrics_instruments_shim.hpp` |
 | Histogram boundaries | Always the default ones. | `ViewTransform` has none ([#298](https://github.com/microtel-org/microtel/issues/298)) | `meter_shim.hpp`, `include/microtel/view.hpp` |
 | Log attribute limit | 128 for each record; the rest are dropped and counted. | No setting | `sdk_logger.hpp` |
