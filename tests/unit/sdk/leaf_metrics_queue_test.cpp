@@ -60,9 +60,13 @@ mti::MetricRecord Sum(std::int64_t value, std::size_t points = 1)
     return mti::MetricRecord{.name = "m", .description = "", .unit = "", .data = std::move(data)};
 }
 
-mti::DecodedScopeMetrics Scope(std::string name, std::vector<mti::MetricRecord> metrics)
+mts::LeafScopeMetrics Scope(
+    std::string name,
+    std::vector<mti::MetricRecord> metrics,
+    std::shared_ptr<const mt::Resource> resource = std::make_shared<const mt::Resource>())
 {
-    return mti::DecodedScopeMetrics{
+    return mts::LeafScopeMetrics{
+        .resource = std::move(resource),
         .scope = mti::InstrumentationScope{.name = std::move(name), .version = "1"},
         .metrics = std::move(metrics)};
 }
@@ -83,7 +87,6 @@ mts::LeafMetricsBatch Snapshot(const From& from, std::int64_t value, std::uint32
                                  .boot_epoch = from.epoch,
                                  .seq = from.seq,
                                  .incarnation = from.incarnation,
-                                 .resource = std::make_shared<const mt::Resource>(),
                                  .scopes = {Scope("leaf", {Sum(value, points)})},
                                  .points = points};
 }
@@ -92,7 +95,6 @@ mts::LeafMetricsBatch NodePayload(std::int64_t value, std::uint32_t points = 1)
 {
     return mts::LeafMetricsBatch{.leaf_id = "node",
                                  .full_node = true,
-                                 .resource = std::make_shared<const mt::Resource>(),
                                  .scopes = {Scope("node", {Sum(value, points)})},
                                  .points = points};
 }
@@ -418,14 +420,15 @@ TEST_F(LeafMetricsQueueTest, AnOfferOfNoPointHoldsNothing)
 // The drain
 // ---------------------------------------------------------------------------
 
-TEST_F(LeafMetricsQueueTest, ADrainHandsOverEachScopeWithTheLeafsResourceAndPointsAsOffered)
+TEST_F(LeafMetricsQueueTest, ADrainHandsOverEachScopeWithItsResourceAndPointsAsOffered)
 {
     auto batch = Snapshot({.id = "a"}, 7);
-    batch.scopes.push_back(Scope("second", {Sum(8), Sum(9)}));
-    batch.points = 3;
     const auto resource = std::make_shared<const mt::Resource>(
         std::vector<mt::KeyValue>{{.key = "device.id", .value = std::string{"a"}}});
-    batch.resource = resource;
+    const auto other = std::make_shared<const mt::Resource>();
+    batch.scopes.front().resource = resource;
+    batch.scopes.push_back(Scope("second", {Sum(8), Sum(9)}, other));
+    batch.points = 3;
     EXPECT_TRUE(queue.Offer(std::move(batch)));
 
     std::vector<mti::MetricBatchHandle> out;
@@ -433,7 +436,7 @@ TEST_F(LeafMetricsQueueTest, ADrainHandsOverEachScopeWithTheLeafsResourceAndPoin
     queue.DrainInto(out);
     ASSERT_EQ(out.size(), 3U) << "appended to what was there";
     EXPECT_EQ(&out[1].ResourceRef(), resource.get());
-    EXPECT_EQ(&out[2].ResourceRef(), resource.get());
+    EXPECT_EQ(&out[2].ResourceRef(), other.get());
     EXPECT_EQ(out[1].Scope().name, "leaf");
     EXPECT_EQ(out[2].Scope().name, "second");
     EXPECT_EQ(out[2].Scope().version, "1");
