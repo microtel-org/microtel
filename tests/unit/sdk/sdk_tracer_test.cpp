@@ -17,6 +17,7 @@
 #include "microtel/sampler.hpp"
 #include "microtel/sdk_builder.hpp"
 #include "microtel/span.hpp"
+#include "microtel/status.hpp"
 #include "microtel/trace.hpp"
 
 #include "fakes/fake_diagnostics_sink.hpp"
@@ -26,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -564,9 +566,9 @@ TEST(SdkTracerTest, StartAsCurrentSpan_MoveTransfersTheScope)
     EXPECT_FALSE(mt::CurrentContext().active_span_context.IsValid());
 }
 
-// ICP 0025 §3 contract 3: the sampler dropped the span, so the handle is the
-// no-op singleton — but the computed context is installed anyway, so children
-// of an unsampled span stay in the same trace.
+// ICP 0025 §3 contract 3: the sampler dropped the span, but the computed
+// context is installed anyway, so children of an unsampled span stay in the
+// same trace. The handle carries the same context (ICP 0058).
 TEST(SdkTracerTest, StartAsCurrentSpan_Dropped_StillInstallsTheComputedContext)
 {
     TracerFixture f;
@@ -576,6 +578,8 @@ TEST(SdkTracerTest, StartAsCurrentSpan_Dropped_StillInstallsTheComputedContext)
     EXPECT_FALSE(scoped->IsSampled());
     EXPECT_TRUE(mt::CurrentContext().active_span_context.IsValid());
     EXPECT_FALSE(mt::CurrentContext().active_span_context.trace_flags.IsSampled());
+    EXPECT_EQ(mt::CurrentContext().active_span_context.span_id.AsBytes(),
+              scoped->GetContext().span_id.AsBytes());
 }
 
 TEST(SdkTracerTest, StartAsCurrentSpan_Dropped_ChildContinuesTheSameTrace)
@@ -1082,4 +1086,118 @@ TEST(SdkTracerTest, StartAsCurrentSpan_Dropped_InstallsTheSamplersTraceState)
     const auto scoped = t.StartAsCurrentSpan("op");
 
     EXPECT_EQ(mt::CurrentContext().active_span_context.trace_state.ToHeader(), "vendor=dropped");
+}
+
+// ---------------------------------------------------------------------------
+// The unsampled span's own context (#643, #644, ICP 0058)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+/// Drops every span, and records the trace id each decision was made on.
+class RecordingDropSampler final : public mt::internal::ISampler
+{
+public:
+    explicit RecordingDropSampler(std::vector<mt::TraceId::Bytes>& seen) : m_seen(&seen) {}
+
+    [[nodiscard]] mt::internal::SamplingResult ShouldSample(
+        const mt::internal::SamplingContext& ctx) const noexcept override
+    {
+        m_seen->push_back(ctx.trace_id.AsBytes());
+        return {};
+    }
+
+    [[nodiscard]] std::string_view Description() const noexcept override
+    {
+        return "RecordingDropSampler";
+    }
+
+private:
+    std::vector<mt::TraceId::Bytes>* m_seen;
+};
+
+mt::StartSpanOptions ChildOf(const mt::SpanContext& parent)
+{
+    mt::StartSpanOptions opts;
+    opts.parent = parent;
+    return opts;
+}
+
+}  // namespace
+
+TEST(SdkTracerTest, Dropped_TheSamplerDecidesOnTheTraceIdTheSpanCarries)
+{
+    TracerFixture f;
+    std::vector<mt::TraceId::Bytes> seen;
+    auto t = f.MakeTracer(mt::SamplerHandle{std::make_unique<RecordingDropSampler>(seen)});
+
+    const auto root = t.StartSpan("root");
+    const auto child = t.StartSpan("child", ChildOf(root->GetContext()));
+
+    const mt::TraceId::Bytes trace = root->GetContext().trace_id.AsBytes();
+    EXPECT_EQ(seen, (std::vector<mt::TraceId::Bytes>{trace, trace}));
+    EXPECT_EQ(child->GetContext().trace_id.AsBytes(), trace);
+    EXPECT_NE(child->GetContext().span_id.AsBytes(), root->GetContext().span_id.AsBytes());
+}
+
+TEST(SdkTracerTest, Dropped_TheContextCarriesTheSamplersTraceState)
+{
+    TracerFixture f;
+    auto t = f.MakeTracer(SamplerReturning(
+        mt::internal::SamplingDecision::Drop, {}, mt::TraceState::FromHeader("vendor=dropped")));
+
+    const auto h = t.StartSpan("op", ChildOf(ParentWithTraceState(7, "vendor=parent")));
+
+    EXPECT_EQ(h->GetContext().trace_state.ToHeader(), "vendor=dropped");
+}
+
+TEST(SdkTracerTest, Dropped_InjectsATraceparentWithTheSampledFlagOff)
+{
+    TracerFixture f;
+    auto t = f.MakeTracer(mt::MakeAlwaysOffSampler());
+    const auto h = t.StartSpan("op");
+    const mt::SpanContext context = h->GetContext();
+
+    std::map<std::string, std::string> headers;
+    mt::W3CTraceContextPropagator{}.Inject(context,
+                                           [&headers](std::string_view key, std::string_view value)
+                                           { headers.emplace(key, value); });
+
+    EXPECT_EQ(headers["traceparent"],
+              "00-" + context.trace_id.ToHex() + "-" + context.span_id.ToHex() + "-00");
+}
+
+TEST(SdkTracerTest, ParentBased_ChildOfAnUnsampledSpanIsUnsampledInTheSameTrace)
+{
+    // An always-on root would sample the child if it were ever asked.
+    TracerFixture off;
+    auto parent_tracer = off.MakeTracer(mt::MakeAlwaysOffSampler());
+    TracerFixture f;
+    auto t = f.MakeTracer(mt::MakeParentBasedSampler(mt::MakeAlwaysOnSampler()));
+    const auto parent = parent_tracer.StartSpan("parent");
+
+    const auto child = t.StartSpan("child", ChildOf(parent->GetContext()));
+
+    EXPECT_FALSE(child->IsSampled());
+    EXPECT_FALSE(child->GetContext().trace_flags.IsSampled());
+    EXPECT_EQ(child->GetContext().trace_id.AsBytes(), parent->GetContext().trace_id.AsBytes());
+    EXPECT_TRUE(t.StartSpan("root")->IsSampled());
+}
+
+TEST(SdkTracerTest, Dropped_HasAContextAfterTheProviderIsShutDownAndGone)
+{
+    auto built = mt::SdkBuilder{}
+                     .WithEndpoint("http://127.0.0.1:1")
+                     .WithProfileName("dropped-after-shutdown")
+                     .WithSampler(mt::MakeAlwaysOffSampler())
+                     .Build();
+    ASSERT_TRUE(built.has_value());
+    const auto tracer = (*built)->GetTracer("lib", "1.0");
+    const auto before = tracer->StartSpan("before");
+    EXPECT_EQ((*built)->Shutdown(std::chrono::seconds{1}), mt::Status::Completed);
+    built->reset();
+
+    EXPECT_TRUE(before->GetContext().IsValid());
+    EXPECT_TRUE(tracer->StartSpan("after")->GetContext().IsValid());
 }

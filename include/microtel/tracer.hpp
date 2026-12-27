@@ -19,8 +19,9 @@ namespace microtel
 /// (`docs/threading-model.md` §8).
 ///
 /// `StartSpan` is the hot-path entry point — `noexcept` and never blocks on
-/// I/O. On the unsampled path, `StartSpan` returns a no-op `Span` handle and
-/// performs **no allocation** (`docs/memory-model.md` §8.1).
+/// I/O. On the unsampled path, `StartSpan` returns a `Span` that records
+/// nothing but has a context to propagate, and performs **no allocation**
+/// (`docs/memory-model.md` §8.1).
 ///
 /// @threadsafety Thread-safe. Concurrent `StartSpan` calls from any number of
 ///               threads are safe.
@@ -41,9 +42,11 @@ public:
 
     /// @brief Begin a new span.
     ///
-    /// On the unsampled path, returns a no-op `Span` and performs no
-    /// allocation. The returned handle is always valid; the caller may
-    /// always call `SetAttribute`, `AddEvent`, `End`, etc.
+    /// On the unsampled path, returns a `Span` that records nothing and
+    /// performs no allocation. Its `GetContext()` is valid, with the sampled
+    /// flag off, so it can be injected and children stay in the trace. The
+    /// returned handle is always non-null; the caller may always call
+    /// `SetAttribute`, `AddEvent`, `End`, etc.
     ///
     /// If `opts.parent` is unset, the parent is the `active_span_context` of
     /// the calling thread's `CurrentContext()`; if it is set and valid, that
@@ -69,10 +72,9 @@ public:
     /// returned `ScopedSpan` ends the span and restores the previous context
     /// on destruction, in that order.
     ///
-    /// The install happens on the unsampled path too: the handle is then the
-    /// no-op singleton, but the installed context carries the real trace id
-    /// with the sampled flag cleared, so children of an unsampled span stay in
-    /// the same trace (ICP 0025 §3 contract 3).
+    /// The install happens on the unsampled path too: the installed context
+    /// carries the real trace id with the sampled flag cleared, so children of
+    /// an unsampled span stay in the same trace (ICP 0025 §3 contract 3).
     ///
     /// **The installed context carries the calling thread's baggage.** Baggage
     /// is per-context, not per-span (ICP 0025 §2), so entering a span scope

@@ -20,8 +20,9 @@ namespace microtel::sdk
 /// @brief Production `Tracer` implementation.
 ///
 /// Asks the sampler on every `StartSpan` call. If the decision is `Drop`,
-/// returns the noop singleton with zero allocation. Otherwise heap-allocates
-/// an `SdkSpan`, calls `OnStart`, and returns an owning `SpanHandle`.
+/// returns a span that only carries its context, with zero allocation
+/// (ICP 0058). Otherwise heap-allocates an `SdkSpan`, calls `OnStart`, and
+/// returns an owning `SpanHandle`.
 ///
 /// The sampler, processor and diagnostics sink are reached through raw
 /// pointers, kept alive by `owner`, which the tracer holds and hands to every
@@ -69,10 +70,9 @@ private:
     ///
     /// The two public entry points differ only in what they do with that
     /// context: `StartSpan` discards it, `StartAsCurrentSpan` installs it.
-    /// It cannot be read back off the returned handle, because the unsampled
-    /// path returns the process-wide no-op singleton whose `GetContext()` is
-    /// invalid — and that is exactly the path ICP 0025 §3 contract 3 needs a
-    /// real context for.
+    /// It cannot be read back off the returned handle, because an unsampled
+    /// span has no context when the static pool is full (ICP 0058) — and that
+    /// is a path ICP 0025 §3 contract 3 needs a real context for.
     ///
     /// @param started non-owning out-parameter, or `nullptr` to discard. When
     ///        non-null it is always written, including on the drop path.

@@ -123,8 +123,8 @@ query per case:
 
 The empty results for the three dropped cases are the interesting ones.
 Nothing was queued, encoded or sent. An unsampled span never existed as far as
-the pipeline is concerned: `StartSpan` returned the process-wide no-op
-singleton, and `SetAttribute` and `End` on it did nothing.
+the pipeline is concerned: `StartSpan` returned a span that carries only its
+context, and `SetAttribute` and `End` on it did nothing.
 
 The sampled spans carry `tenant` as a span attribute, so you can also see the
 split within one query:

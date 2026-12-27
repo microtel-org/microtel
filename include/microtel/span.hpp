@@ -63,6 +63,11 @@ public:
     Span& operator=(Span&&) noexcept = default;
 
     /// @brief Identifying state for this span. Stable across the span's lifetime.
+    ///
+    /// Valid whether or not the span is sampled; ask `IsSampled()` for that.
+    /// The one exception is a process with more than 65,536 unsampled spans
+    /// alive at once: those above the limit report an invalid context
+    /// (`docs/memory-model.md` §8.1).
     [[nodiscard]] virtual SpanContext GetContext() const noexcept = 0;
 
     /// @brief True if this span will be exported (sampler returned `RecordAndSample`).
@@ -120,8 +125,9 @@ namespace internal
 /// Holds a function-pointer indirection so the unsampled and sampled paths
 /// can carry different cleanup behaviour through the same `unique_ptr` type.
 ///
-/// - Unsampled path: `deleter` is a no-op; the `Span*` is a static singleton
-///   in non-heap storage and must not be `delete`d.
+/// - Unsampled path: `deleter` returns the span's slot to a static pool
+///   (ICP 0058). It is `nullptr` when the pool is full and the `Span*` is a
+///   shared static object. Neither is heap storage or may be `delete`d.
 /// - Sampled path: `deleter` runs `delete` (or returns the span to a per-
 ///   thread freelist if M3 measures it pays off).
 ///
@@ -132,7 +138,7 @@ namespace internal
 /// does not require an ICP.
 struct SpanDeleter
 {
-    /// @brief Cleanup function. `nullptr` means no-op (unsampled singleton).
+    /// @brief Cleanup function. `nullptr` means there is nothing to clean up.
     void (*deleter)(Span* span) noexcept = nullptr;
 
     /// @brief Invoked by `unique_ptr` on destruction. `noexcept`.
@@ -144,11 +150,12 @@ struct SpanDeleter
 /// @brief Public alias for the handle returned by `Tracer::StartSpan`.
 ///
 /// Move-only. Semantically a `unique_ptr` to a `Span` with a custom deleter
-/// that dispatches to either a no-op (unsampled path) or actual cleanup
-/// (sampled path). The compile-time interface for application code is
-/// identical regardless of sampling outcome.
+/// that dispatches to the cleanup for the unsampled or the sampled path. The
+/// compile-time interface for application code is identical regardless of
+/// sampling outcome.
 ///
 /// @see docs/icps/0003-m0-deferred-decisions.md §3.2
+/// @see docs/icps/0058-unsampled-parents-and-contexts.md
 using SpanHandle = std::unique_ptr<Span, internal::SpanDeleter>;
 
 /// @brief A span that is also the calling thread's current span for the
@@ -177,10 +184,9 @@ public:
     ///
     /// @param span the handle to own; ended by this object's destructor.
     /// @param ctx  the context to install — normally one whose
-    ///             `active_span_context` is @p span's own context. On the
-    ///             unsampled path the handle is the no-op singleton but @p ctx
-    ///             still carries the computed trace and span ids, so children
-    ///             stay in the same trace (ICP 0025 §3 contract 3).
+    ///             `active_span_context` is @p span's own context, on the
+    ///             unsampled path too, so that children stay in the same trace
+    ///             (ICP 0025 §3 contract 3).
     ScopedSpan(SpanHandle span, Context ctx) noexcept
         : m_scope(std::move(ctx)), m_span(std::move(span))
     {

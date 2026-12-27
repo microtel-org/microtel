@@ -150,7 +150,7 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
 
     if (result.decision == internal::SamplingDecision::Drop)
     {
-        return MakeNoopHandle();
+        return MakeUnsampledHandle(ctx);
     }
 
     auto* raw = new (std::nothrow) SdkSpan(ctx,
@@ -165,7 +165,7 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
                                            m_diagnostics);
     if (raw == nullptr)
     {
-        return MakeNoopHandle();
+        return MakeUnsampledHandle(ctx);
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) — intentional: this IS the owning deleter

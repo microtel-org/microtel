@@ -129,7 +129,7 @@ The complete table of ownership in microtel v1. Rows are alphabetized within the
 | Pending request / response buffers | wire codec | codec, sized at `max_response_bytes` | on completion or cancel | Bounded (§6). |
 | Diagnostic ring buffers | `IDiagnosticsSink` | sink | sink destruction | Bounded; rate-limited writes. |
 
-No heap memory is allocated on the unsampled-span hot path (§7).
+No heap memory is allocated on the unsampled-span hot path (§8.1).
 
 ### 4.2 C resources (RAII-wrapped)
 
@@ -354,16 +354,18 @@ span->End();
 
 every method must complete without calling `operator new`, `malloc`, or any allocating standard-library function.
 
-**Implementation (LOCKED per [ICP 0003 §3.2](icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton)).** `Tracer::StartSpan` returns `microtel::SpanHandle`, defined as `std::unique_ptr<Span, internal::SpanDeleter>`. On the unsampled path:
+**Implementation (LOCKED per [ICP 0003 §3.2](icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton), amended by ICP 0058).** `Tracer::StartSpan` returns `microtel::SpanHandle`, defined as `std::unique_ptr<Span, internal::SpanDeleter>`. On the unsampled path:
 
-- The `Span*` points at a **static no-op singleton** in non-heap storage.
-- `internal::SpanDeleter::deleter` is `nullptr` (or a no-op function pointer); destruction does nothing.
+- The `Span*` points at a span in a **static pool** in non-heap storage (`src/sdk/noop_span.cpp`, [ICP 0058](icps/0058-unsampled-parents-and-contexts.md)): 65,536 slots of 64 bytes, zero-initialised, so 4 MiB of address space of which only slots that have been used become resident. A bitmap of atomics records which slots are taken.
+- The span holds its own `SpanContext`, so `GetContext()` is valid with the sampled flag off. Copying a non-empty trace state is a reference-count bump.
+- `internal::SpanDeleter::deleter` destroys the span and frees its slot. A slot follows its handle, not a thread: it may be released on any thread, and after the tracer and provider are gone.
 - `Span::SetAttribute`, `AddEvent`, `AddLink`, `SetStatus`, `UpdateName`, `End` are `noexcept` no-ops.
+- **When every slot is taken** the `Span*` points at one shared static span with an **invalid** context, and `deleter` is `nullptr`. The rule against allocating holds at the cost of that span's propagation. `StartAsCurrentSpan` still installs the right context.
 
 ```cpp
-auto span = tracer->StartSpan("name");   // unsampled: SpanHandle wraps the singleton, no allocation
+auto span = tracer->StartSpan("name");   // unsampled: claims a pool slot, no allocation
 span->SetAttribute("k", "v");            // no-op, returns immediately
-// scope exit: SpanDeleter::operator() is a no-op; nothing freed
+// scope exit: SpanDeleter::operator() gives the slot back; nothing is freed
 ```
 
 The internal shape of `SpanDeleter` (function pointer vs. flag-in-`Span` branch vs. two-deleter-types) may be revised in v1.x based on benchmark findings; `SpanHandle` itself is the stable public surface. See ICP 0003 §3.2 for the implementation-flexibility note.
@@ -416,4 +418,4 @@ A complete summary; details and the concrete synchronisation are in `threading-m
 - The drop-reason enum, the diagnostic surface, and the `Status` returned by lifecycle calls — see `error-model.md`.
 - The interface signatures themselves — `IOtlpEncoder`, `IWireCodec`, `ITransport`, `ISpanProcessor` — see `interfaces.md`.
 - Encoder implementation specifics inside the arena (which proto messages are built in which order) — these are internal to `src/wire/encoder/` and not architecturally significant.
-- The shape of the unsampled-`Span` API (no-op singleton vs. unique_ptr-to-no-op vs. value type) — decided in `interfaces.md` and the public headers.
+- The shape of the unsampled-`Span` API (`unique_ptr` with a custom deleter vs. value type) — decided in `interfaces.md` and the public headers.

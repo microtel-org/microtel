@@ -237,20 +237,12 @@ RunIds HandleRequest(microtel::Tracer& tracer)
 /// @brief What the slot holds when the sampler drops the span.
 ///
 /// `StartAsCurrentSpan` installs on the drop path too (ICP 0025 §3 contract
-/// 3), and the two sources disagree on purpose:
-///
-///   - `span->GetContext()` is **invalid**. The handle is a process-wide no-op
-///     singleton that cannot hold per-span state without breaking the
-///     zero-allocation guarantee for unsampled spans
-///     (`docs/memory-model.md` §8.1).
-///   - `CurrentContext().active_span_context` carries the **real** trace and
-///     span ids with the sampled flag cleared. That is what keeps children of
-///     an unsampled span in the same trace, and what lets a propagator still
-///     emit a coherent `traceparent` across a hop.
-///
-/// So on the unsampled path, `CurrentContext()` is the accurate source — which
-/// matters for distributed_handoff/, where the thing going on the wire must be
-/// right whether or not this process is recording.
+/// 3), and the handle carries the same context (ICP 0058): the **real** trace
+/// and span ids with the sampled flag cleared. That is what keeps children of
+/// an unsampled span in the same trace, and what lets a propagator still emit
+/// a coherent `traceparent` across a hop — which matters for
+/// distributed_handoff/, where the thing going on the wire must be right
+/// whether or not this process is recording.
 void ShowUnsampledPath(microtel::Tracer& tracer)
 {
     const auto scope = tracer.StartAsCurrentSpan("unsampled.parent");

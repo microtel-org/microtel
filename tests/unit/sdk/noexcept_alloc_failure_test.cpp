@@ -25,6 +25,7 @@
 #include "microtel/resource.hpp"
 #include "microtel/sampler.hpp"
 #include "microtel/sdk_builder.hpp"
+#include "microtel/span.hpp"
 #include "microtel/status.hpp"
 #include "microtel/trace.hpp"
 
@@ -42,6 +43,7 @@
 #include "wire/encoder/otlp_trace_decoder.hpp"
 #endif
 #include "sdk/sdk_span.hpp"
+#include "sdk/sdk_tracer.hpp"
 #include "sdk/simple_span_processor.hpp"
 #include "transport/epoll_reactor.hpp"
 
@@ -386,6 +388,24 @@ TEST(NoexceptAllocFailureTest, CompositeSamplerRetuneSurvivesAllocationFailure)
 
     EXPECT_TRUE(applied);
     EXPECT_FALSE(handle.Get()->Description().empty());
+}
+
+// The span is lost, but its context is not: a child stays in the trace.
+TEST(NoexceptAllocFailureTest, StartSpanThatCannotAllocateStillHasAContext)
+{
+    mtmk::MockSpanProcessor processor;
+    const mt::SamplerHandle sampler = mt::MakeAlwaysOnSampler();
+    mts::SdkTracer tracer{
+        sampler.Get(), &processor, nullptr, {.name = "s", .version = "1"}, mt::SpanLimitOptions{}};
+    mt::SpanHandle span;
+    {
+        const ScopedAllocFailure fail;
+        span = tracer.StartSpan("op");
+    }
+
+    ASSERT_NE(span, nullptr);
+    EXPECT_FALSE(span->IsSampled());
+    EXPECT_TRUE(span->GetContext().IsValid());
 }
 
 // The log processor. Its enqueue, on the caller's thread (docs/error-model.md

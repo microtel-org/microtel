@@ -58,9 +58,10 @@ Traces:
   pointers kept alive by the provider's shared
   [`TracePipeline`](trace_pipeline.hpp), so a tracer and its spans may
   outlive the provider and drop as `PostShutdown` (issue #285).
-- The unsampled-`Span` no-op singleton and the out-of-line
-  `internal::SpanDeleter::operator()` in [`noop_span.cpp`](noop_span.cpp), per
-  [ICP 0003 §3.2](../../docs/icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton).
+- The unsampled `Span`, which records nothing but has a context, the static
+  pool it lives in, and the out-of-line `internal::SpanDeleter::operator()` in
+  [`noop_span.cpp`](noop_span.cpp), per
+  [ICP 0058](../../docs/icps/0058-unsampled-parents-and-contexts.md).
 - `internal::ISampler` realisations: `AlwaysOnSampler`, `AlwaysOffSampler`,
   `TraceIdRatioSampler` and `ParentBasedSampler` (all in
   [`sampler_factories.cpp`](sampler_factories.cpp)), plus the v1.1 rule

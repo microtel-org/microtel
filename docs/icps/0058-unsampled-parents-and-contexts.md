@@ -73,7 +73,7 @@ No source change; relink. Two behaviours change:
 | | Heap | Public type or ABI | Lifetime and threads | Cost at AlwaysOff |
 |---|---|---|---|---|
 | **Static pool, bitmap (chosen)** | none | unchanged | slot follows the handle; any thread may release it | two uncontended atomic operations and a 64-byte construct |
-| Thread-local slots or freelist | none after setup, but a thread-exit destructor makes glibc allocate once per thread | unchanged | a handle released on another thread, or after its thread exits, needs a shared pool behind it anyway | lowest: no atomics |
+| Thread-local slots or freelist | none after setup; needs a thread-exit destructor to give slots back | unchanged | a handle released on another thread, or after its thread exits, needs a shared pool behind it anyway | lowest: no atomics |
 | Heap freelist | on every new peak | unchanged | as the pool | as the pool |
 | Context inside `SpanHandle`'s deleter | none | `SpanHandle` grows from 16 to 72 bytes | `handle->GetContext()` goes through the `Span*`, which cannot see the handle that points at it | copy on every move |
 | Inline span in the handle | none | `SpanHandle` stops being a `unique_ptr`; a `Span*` from `get()` dangles when the handle moves | breaks code that keeps the pointer | copy on every move |

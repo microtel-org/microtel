@@ -1,9 +1,12 @@
 // Copyright (c) 2026 The microtel Authors.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Unit tests for the noop span path and SpanDeleter.
-// Uses SdkTracer + AlwaysOff sampler so StartSpan returns the noop
-// singleton without allocating or touching the processor.
+// Unit tests for the unsampled span: its context, the static pool it lives in
+// and SpanDeleter (ICP 0058, #644). Uses SdkTracer + AlwaysOff sampler, so
+// StartSpan never touches the processor. unsampled_span_alloc_test.cpp counts
+// allocations.
+
+#include "sdk/noop_span.hpp"
 
 #include "microtel/context.hpp"
 #include "microtel/sampler.hpp"
@@ -15,7 +18,15 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <barrier>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <set>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace mt = microtel;
 namespace mtfk = microtel::testing;
@@ -45,12 +56,24 @@ TEST(NoopSpanTest, NoopSpan_IsNotSampled)
     EXPECT_FALSE(handle->IsSampled());
 }
 
-TEST(NoopSpanTest, NoopSpan_GetContext_ReturnsInvalid)
+TEST(NoopSpanTest, UnsampledSpan_HasAValidUnsampledContext)
 {
     NoopFixture f;
     const auto handle = f.tracer.StartSpan("op");
     ASSERT_NE(handle, nullptr);
-    EXPECT_FALSE(handle->GetContext().IsValid());
+    const mt::SpanContext context = handle->GetContext();
+    EXPECT_TRUE(context.IsValid());
+    EXPECT_FALSE(context.trace_flags.IsSampled());
+    EXPECT_FALSE(context.remote);
+}
+
+TEST(NoopSpanTest, UnsampledSpan_KeepsItsContextAfterEnd)
+{
+    NoopFixture f;
+    const auto handle = f.tracer.StartSpan("op");
+    const mt::SpanId::Bytes id = handle->GetContext().span_id.AsBytes();
+    handle->End();
+    EXPECT_EQ(handle->GetContext().span_id.AsBytes(), id);
 }
 
 TEST(NoopSpanTest, NoopSpan_SetAttribute_IsNoOp)
@@ -107,17 +130,145 @@ TEST(NoopSpanTest, NoopSpan_OnEndNotCalled_WhenDropped)
     EXPECT_TRUE(f.proc.received_spans.empty());
 }
 
-TEST(NoopSpanTest, NoopSpan_Destructor_DoesNotDelete)
+TEST(NoopSpanTest, UnsampledSpans_AliveTogetherHaveTheirOwnIds)
 {
-    // The noop singleton must not be deleted by unique_ptr destructor.
-    // ASAN would catch a double-free or delete-of-static-storage.
     NoopFixture f;
+    const auto h1 = f.tracer.StartSpan("a");
+    const auto h2 = f.tracer.StartSpan("b");
+    EXPECT_NE(h1.get(), h2.get());
+    EXPECT_NE(h1->GetContext().trace_id.AsBytes(), h2->GetContext().trace_id.AsBytes());
+    EXPECT_NE(h1->GetContext().span_id.AsBytes(), h2->GetContext().span_id.AsBytes());
+}
+
+// A span borrowed through `get()` stays put when its handle moves.
+TEST(NoopSpanTest, UnsampledSpan_MovedHandleKeepsTheSpan)
+{
+    NoopFixture f;
+    auto original = f.tracer.StartSpan("op");
+    const mt::Span* const span = original.get();
+    const mt::SpanId::Bytes id = original->GetContext().span_id.AsBytes();
+
+    const auto moved = std::move(original);
+
+    EXPECT_EQ(moved.get(), span);
+    EXPECT_EQ(moved->GetContext().span_id.AsBytes(), id);
+}
+
+// The slot must drop its share of the trace state when the handle goes.
+TEST(NoopSpanTest, UnsampledSpan_CarriesTheParentsTraceState)
+{
+    NoopFixture f;
+    mt::TraceId::Bytes trace{};
+    trace[0] = 1;
+    mt::SpanId::Bytes parent_id{};
+    parent_id[0] = 2;
+    mt::StartSpanOptions opts;
+    opts.parent = mt::SpanContext{.trace_id = mt::TraceId{trace},
+                                  .span_id = mt::SpanId{parent_id},
+                                  .trace_flags = {},
+                                  .trace_state = mt::TraceState::FromHeader("vendor=parent"),
+                                  .remote = true};
+    const auto handle = f.tracer.StartSpan("op", opts);
+    EXPECT_EQ(handle->GetContext().trace_id.AsBytes(), trace);
+    EXPECT_NE(handle->GetContext().span_id.AsBytes(), parent_id);
+    EXPECT_EQ(handle->GetContext().trace_state.ToHeader(), "vendor=parent");
+    EXPECT_FALSE(handle->GetContext().remote);
+}
+
+TEST(NoopSpanTest, UnsampledSpan_OutlivesItsThread)
+{
+    NoopFixture f;
+    mt::SpanHandle handle;
+    mt::SpanId::Bytes id{};
+    std::thread worker{[&]
+                       {
+                           handle = f.tracer.StartSpan("op");
+                           id = handle->GetContext().span_id.AsBytes();
+                       }};
+    worker.join();
+    ASSERT_NE(handle, nullptr);
+    EXPECT_EQ(handle->GetContext().span_id.AsBytes(), id);
+}
+
+// Past the pool's capacity a span has no context rather than an allocation,
+// and StartAsCurrentSpan still installs the right one.
+TEST(NoopSpanTest, UnsampledSpans_BeyondThePoolHaveNoContext)
+{
+    NoopFixture f;
+    std::vector<mt::SpanHandle> live;
+    live.reserve(mt::sdk::kUnsampledSpanCapacity);
+    std::set<mt::SpanId::Bytes> ids;
+    for (std::size_t i = 0; i < mt::sdk::kUnsampledSpanCapacity; ++i)
     {
-        auto h1 = f.tracer.StartSpan("a");
-        auto h2 = f.tracer.StartSpan("b");
-        // Both handles point at the same static instance; both must
-        // safely destruct without crash.
+        live.push_back(f.tracer.StartSpan("op"));
+        ids.insert(live.back()->GetContext().span_id.AsBytes());
     }
+    EXPECT_EQ(ids.size(), mt::sdk::kUnsampledSpanCapacity);
+    EXPECT_TRUE(live.back()->GetContext().IsValid());
+
+    {
+        const auto over = f.tracer.StartAsCurrentSpan("over");
+        ASSERT_NE(over.Get(), nullptr);
+        EXPECT_FALSE(over->IsSampled());
+        EXPECT_FALSE(over->GetContext().IsValid());
+        EXPECT_TRUE(mt::CurrentContext().active_span_context.IsValid());
+    }
+
+    // Any slot that comes free is found again.
+    live[live.size() / 2].reset();
+    const auto reused = f.tracer.StartSpan("op");
+    EXPECT_TRUE(reused->GetContext().IsValid());
+}
+
+// Every round, each thread starts spans, hands them to its neighbour and ends
+// the ones it was handed, so slots are claimed on one thread and released on
+// another. TSAN checks the reuse; the ids check that no two spans share a slot.
+TEST(NoopSpanTest, UnsampledSpans_StartedAndReleasedOnDifferentThreads)
+{
+    constexpr std::size_t kThreads = 4;
+    constexpr std::size_t kSpans = 200;
+    constexpr int kRounds = 50;
+
+    struct Started
+    {
+        mt::SpanHandle handle;
+        mt::SpanId::Bytes id{};
+    };
+    NoopFixture f;
+    std::array<std::vector<Started>, kThreads> mailboxes;
+    std::array<std::size_t, kThreads> wrong{};
+    std::barrier sync{static_cast<std::ptrdiff_t>(kThreads)};
+
+    const auto run = [&](std::size_t self)
+    {
+        for (int round = 0; round < kRounds; ++round)
+        {
+            for (std::size_t i = 0; i < kSpans; ++i)
+            {
+                auto handle = f.tracer.StartSpan("op");
+                const auto id = handle->GetContext().span_id.AsBytes();
+                mailboxes.at(self).push_back({.handle = std::move(handle), .id = id});
+            }
+            sync.arrive_and_wait();
+            const std::size_t neighbour = (self + 1) % kThreads;
+            for (const Started& started : mailboxes.at(neighbour))
+            {
+                wrong.at(self) +=
+                    started.handle->GetContext().span_id.AsBytes() == started.id ? 0U : 1U;
+            }
+            mailboxes.at(neighbour).clear();
+            sync.arrive_and_wait();
+        }
+    };
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(kThreads);
+        for (std::size_t t = 0; t < kThreads; ++t)
+        {
+            threads.emplace_back(run, t);
+        }
+    }
+    EXPECT_EQ(wrong, (std::array<std::size_t, kThreads>{}));
 }
 
 TEST(NoopSpanTest, SpanDeleter_NullDeleter_IsNoOp)
