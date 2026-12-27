@@ -13,15 +13,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
 [[ $# -eq 3 ]] || fail "usage: capture.sh <hermes-image> <server-mock-image> <output-dir>"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-begin_capture hermes-capture "$3"
+begin_capture hermes-capture "$3" server-mock.log hermes-{ok,error,timeout}.{txt,log}
 
 start server-mock -e OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 "$2"
-await 30 "the mock server" bash -c "podman logs $run-server-mock | grep Listening"
+server_mock_ready()
+{
+    podman logs "$run-server-mock" 2>&1 | grep Listening
+}
+await 30 "the mock server" server_mock_ready
 
 # scenario, requests per second, seconds
 while read -r scenario rate seconds; do
     podman run --rm --name "$run-hermes" --network "$network" --memory 1g \
-        -v "$here/traffic-$scenario.json:/traffic.json:ro,z" -v "$out:/out:z" \
+        -v "$here/traffic-$scenario.json:/traffic.json:ro,z" \
         -e OTLP_TRACES_ENDPOINT=http://collector:4318/v1/traces \
         -e OTLP_METRICS_ENDPOINT=http://collector:4318/v1/metrics \
         -e OTEL_RESOURCE_ATTRIBUTES="scenario=$scenario" \

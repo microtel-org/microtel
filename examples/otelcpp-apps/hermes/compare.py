@@ -25,6 +25,8 @@ OWN_SPANS = {"script", "sleep"}
 SENT, OK, ERRORS, TIMEOUTS = COUNTERS = ("hermes_requests_sent", "hermes_responses_rcv_ok",
                                          "hermes_responses_rcv_err", "hermes_timeouts")
 RESPONSE_TIME = "hermes_response_time_ok_ms"
+# What each run is there to cause.
+CAUSED = {"ok": {OK}, "error": {OK, ERRORS}, "timeout": {TIMEOUTS}}
 
 
 def statistics(directory, scenario):
@@ -47,10 +49,11 @@ def load_traces(capture):
         resource = otlp.attributes(entry["resource"]["attributes"])
         if resource["service.name"] == "stringValue:ServerMock":
             server_spans += scope_entry["spans"]
+            for span in scope_entry["spans"]:
+                capture.check_ids("the server's span", span)
             continue
         scenario = resource["scenario"].removeprefix("stringValue:")
         for span in scope_entry["spans"]:
-            capture.check(span["spanId"] not in spans, f"span {span['spanId']} arrived twice")
             spans[span["spanId"]] = (scenario, span)
             capture.set_origin(f"traces/{scenario}", entry, scope_entry)
 
@@ -119,6 +122,8 @@ def load_metrics(capture, requests):
         totals[scenario, name] += count
     for scenario in SCENARIOS:
         own = statistics(capture.directory, scenario)
+        for name in CAUSED[scenario]:
+            capture.check(own[name] > 0, f"{scenario}: hermes counted no {name}")
         exported = {name: totals[scenario, name] for name in COUNTERS}
         capture.check(exported == own, f"{scenario}: exported {exported}, but hermes printed {own}")
         capture.check(totals[scenario, RESPONSE_TIME] == own[OK],
@@ -149,10 +154,11 @@ def add_point(capture, latest, metric, point):
     latest[key] = max(latest.get(key, (0, 0)), (time, count))
 
 
-# microtel also sends an instrument that has recorded nothing.
+# Instruments that record nothing, which microtel sends all the same.
 UNUSED = {"ok": [ERRORS, TIMEOUTS], "error": [TIMEOUTS], "timeout": [OK, ERRORS, RESPONSE_TIME]}
 KNOWN = [*otlp.known_everywhere("1.23.0"), otlp.LOCAL_PARENT,
-         *((f"metrics/{scenario}/{name}", re.escape(otlp.ABSENT), "sent without data points")
+         *((f"metrics/{scenario}/{name}", re.escape(otlp.ABSENT), "sent without data points",
+           otlp.fault(646, "an instrument that recorded nothing is sent without data points"))
            for scenario, names in UNUSED.items() for name in names)]
 
 if __name__ == "__main__":

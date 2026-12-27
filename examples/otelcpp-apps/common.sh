@@ -5,9 +5,15 @@
 # Sourced by each application's capture.sh. Runs a collector on a private
 # network, with no port published on the host, and keeps what it receives.
 #
-#   begin_capture <run-name> <output-dir>   sets $run, $network and $out
+#   begin_capture <run-name> <output-dir> <file>...
+#                                           sets $run, $network and $out, and deletes
+#                                           an earlier run's files, named here
 #   await <seconds> <what> <command...>     retries the command once a second
+#   listening <name> <port>                 whether that container listens on it
 #   end_capture                             stops the collector, so it writes everything
+
+# $EPOCHREALTIME has a decimal comma in some locales.
+export LC_ALL=C
 
 collector_image=${COLLECTOR_IMAGE:-docker.io/otel/opentelemetry-collector-contrib:0.160.0}
 common_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -50,6 +56,12 @@ await()
     fail "$what was not ready after $seconds s; see $out"
 }
 
+# Reads the kernel's table, so that the server sees no connection.
+listening()
+{
+    podman exec "$run-$1" grep -E "$(printf ':%04X 0+:0000 0A' "$2")" /proc/net/tcp /proc/net/tcp6
+}
+
 collector_ready()
 {
     podman logs "$run-collector" 2>&1 | grep 'Everything is ready'
@@ -61,9 +73,9 @@ begin_capture()
     network=$run
     mkdir -p "$2"
     out=$(realpath "$2")
+    shift 2
     # The comparison must never read an earlier run's files.
-    find "$out" -mindepth 1 -maxdepth 1 -type f \
-        \( -name '*.jsonl' -o -name '*.log' -o -name '*.txt' \) -delete
+    (cd "$out" && rm -f -- collector.log traces.jsonl metrics.jsonl "$@")
     trap cleanup EXIT
     podman network create --internal "$network" >/dev/null
     start collector --user 0:0 -v "$common_dir/collector.yaml:/etc/collector.yaml:ro,z" \

@@ -7,10 +7,11 @@ collector, and a `compare.py` that checks two captures and compares every field.
 The results are in
 [`docs/otelcpp-shim-applications.md`](../../docs/otelcpp-shim-applications.md).
 
-You need Podman and Python 3. The applications run on a private container network
-without access to the host's network or the internet; the builds download their
-dependencies. Run everything from the root of this repository. The `shim`
-arguments build against your checkout; without them, the patched builds fetch
+A comparison ends with a list of microtel's known faults that showed up. They do not
+make it fail; an incomplete capture and any other difference do.
+
+You need Podman and Python 3. Run everything from the root of this repository. The
+`shim` arguments build against your checkout; without them, the patched builds fetch
 microtel from GitHub at the build argument `MICROTEL_GIT_TAG`, `master` by default.
 Podman's layer cache does not notice changes in your checkout: after one, add
 `--no-cache` to a `shim` build.
@@ -19,6 +20,23 @@ Podman's layer cache does not notice changes in your checkout: after one, add
 shim=(--security-opt label=disable -v "$PWD:/microtel-src:ro"
     --build-arg MICROTEL_CMAKE_ARGS=-DFETCHCONTENT_SOURCE_DIR_MICROTEL=/microtel-src)
 ```
+
+### What the applications can reach
+
+These commands build and run other projects' code, always in rootless containers and
+never with your home directory or a host socket mounted.
+
+| Step | Network | Your files |
+|---|---|---|
+| Image builds | The internet, to download dependencies | The application's clone is copied in. With the `shim` arguments, also this whole checkout, read-only, with SELinux separation off for that container |
+| hermes's own tests | None | This whole checkout, read-only, with SELinux separation off |
+| Captures | A private network with the capture's other containers only, no port on the host | The input files in the application's directory here, read-only. `clp-s` can write to the archive directory once, to make the archive, and only read it after that. The server behind Traffic Server writes the file of requests it got |
+| The collector | The same private network | Writes to the output directory, as root in its container |
+
+On SELinux hosts, Podman relabels what the captures mount as `container_file_t`, and it
+stays that way: the input files and `collector.yaml` in this checkout, the archive
+directory and the output directories. A capture deletes the files that an earlier one
+left in its output directory, by name, and nothing else.
 
 ## hermes
 
@@ -44,7 +62,7 @@ hermes's own tests, on the shim:
 
 ```bash
 podman build "${shim[@]}" --target builder -f build/apps/hermes/docker/Dockerfile -t localhost/hermes:tests build/apps/hermes
-podman run --rm --security-opt label=disable -v "$PWD:/microtel-src:ro" localhost/hermes:tests \
+podman run --rm --network none --security-opt label=disable -v "$PWD:/microtel-src:ro" localhost/hermes:tests \
     bash -c 'make -j2 unit-test && ut/unit-test'
 ```
 
@@ -57,8 +75,9 @@ capture makes the archive that both builds search. The build with the shim insta
 GCC 13, because CLP's build image has GCC 11.4 and microtel needs 13.
 
 ```bash
-git clone --recurse-submodules https://github.com/y-scope/clp.git build/apps/clp
+git clone https://github.com/y-scope/clp.git build/apps/clp
 git -C build/apps/clp checkout 4365bddba526e785a6739a620cfb03bb8ce99ebb
+git -C build/apps/clp submodule update --init --recursive
 podman build -f examples/otelcpp-apps/clp/Containerfile -t localhost/clp-s:original build/apps/clp
 git -C build/apps/clp apply "$PWD/examples/otelcpp-apps/clp/clp.patch"
 podman build "${shim[@]}" --build-arg SHIM=1 \
@@ -93,5 +112,6 @@ examples/otelcpp-apps/trafficserver/compare.py build/apps/trafficserver-original
 ## Licences
 
 Each patch changes files that belong to its application, under the
-application's own licence, which the top of the patch names. No application's
+application's own licence, which the top of the patch names, with the notices that
+come with it. No application's
 source is in this repository.
