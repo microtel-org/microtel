@@ -12,7 +12,9 @@
 #include "adapters/otelcpp/shim_options.hpp"
 #include "adapters/otelcpp/span_shim.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -119,9 +121,9 @@ namespace detail
 ///
 /// Holds the provider alongside the tracer because otel-cpp puts flush and
 /// close on the tracer while microtel puts them on the provider.
-/// `CloseWithMicroseconds` therefore shuts down the whole provider — the same
-/// blast radius otel-cpp's own SDK has, where closing a tracer shuts down the
-/// shared processor pipeline.
+/// `CloseWithMicroseconds` therefore shuts down the whole provider, for all
+/// three signals. otel-cpp's own SDK only flushes the spans of every tracer
+/// there, and `ForceFlushWithMicroseconds` flushes spans alone.
 ///
 /// @threadsafety Thread-safe, matching `microtel::Tracer`.
 class TracerShim final : public opentelemetry::trace::Tracer
@@ -154,11 +156,13 @@ public:
     {
         const std::vector<microtel::KeyValue> initial_attributes =
             ConvertKeyValues(attributes, m_options);
+        auto start_time =
+            static_cast<std::chrono::system_clock::time_point>(options.start_system_time);
+        const std::optional<SteadyStart> steady_start = SteadyStartOf(options, start_time);
         const microtel::StartSpanOptions start_options{
             .kind = detail::ToMicrotelSpanKind(options.kind),
             .parent = detail::ResolveParent(options.parent),
-            .start_time =
-                static_cast<std::chrono::system_clock::time_point>(options.start_system_time),
+            .start_time = start_time,
             .attributes = microtel::AttributeSpan{initial_attributes},
         };
 
@@ -179,7 +183,7 @@ public:
             });
 
         return opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span>{
-            std::make_shared<SpanShim>(std::move(handle), m_options)};
+            std::make_shared<SpanShim>(std::move(handle), m_options, steady_start)};
     }
 
     /// @brief Flush buffered spans; delegates to `Provider::ForceFlush`.
@@ -196,11 +200,41 @@ public:
     }
 
 private:
+    /// @brief The span's start on both clocks, if the application gave the
+    ///        steady one. @p start_time then becomes "now" if it was unset, so
+    ///        that the span's end can be measured from it.
+    [[nodiscard]] static std::optional<SteadyStart> SteadyStartOf(
+        const opentelemetry::trace::StartSpanOptions& options,
+        std::chrono::system_clock::time_point& start_time) noexcept
+    {
+        const std::chrono::steady_clock::time_point steady{
+            options.start_steady_time.time_since_epoch()};
+        if (steady == std::chrono::steady_clock::time_point{})
+        {
+            return std::nullopt;
+        }
+        if (start_time == std::chrono::system_clock::time_point{})
+        {
+            start_time = std::chrono::system_clock::now();
+        }
+        return SteadyStart{.system = start_time, .steady = steady};
+    }
+
+    /// @brief Rounds up, so that a short timeout does not become none, and
+    ///        clamps to the longest one. Divides before converting: the API's
+    ///        largest value does not fit a signed count of microseconds.
+    ///
+    /// Zero stays zero, which microtel takes for "do not wait". otel-cpp's SDK
+    /// waits without limit then.
     [[nodiscard]] static std::chrono::milliseconds ToMilliseconds(
         std::uint64_t timeout_microseconds) noexcept
     {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds{timeout_microseconds});
+        constexpr std::uint64_t kMicrosecondsPerMillisecond = 1000;
+        const std::uint64_t whole = timeout_microseconds / kMicrosecondsPerMillisecond;
+        const std::uint64_t rest = timeout_microseconds % kMicrosecondsPerMillisecond;
+        constexpr auto kLongest =
+            static_cast<std::uint64_t>(std::chrono::milliseconds::max().count());
+        return std::chrono::milliseconds{std::min(whole + (rest > 0 ? 1 : 0), kLongest)};
     }
 
     std::shared_ptr<microtel::Tracer> m_tracer;

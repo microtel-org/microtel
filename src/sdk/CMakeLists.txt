@@ -23,6 +23,7 @@ add_library(microtel_sdk STATIC
     sdk_span.cpp
     sdk_tracer.cpp
     sdk_logger.cpp
+    log_limits.cpp
     simple_log_record_processor.cpp
     batch_log_record_processor.cpp
     batch_span_processor.cpp
@@ -41,6 +42,7 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_sources(microtel_sdk PRIVATE
         composite_metric_producer.cpp
         leaf_boot.cpp
+        leaf_logs.cpp
         leaf_metrics.cpp
         leaf_metrics_queue.cpp
         leaf_options.cpp

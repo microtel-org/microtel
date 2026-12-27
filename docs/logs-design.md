@@ -171,7 +171,8 @@ no such flag or setting; correlation is always on.
 at `Emit()` (**Status: planned, not built:** the cap is fixed at 128, with no
 public setting); excess attributes are dropped and `dropped_attributes_count` is
 incremented on the record, matching the OTLP field already present in
-`LogRecord`.
+`LogRecord`. A leaf receiver applies the same cap to its leaves' records
+([`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1).
 
 Drop reasons reuse the existing `DropReason` taxonomy where they apply:
 `QueueFull` (queue saturated), `PostShutdown` (emit after shutdown),
@@ -214,7 +215,8 @@ GetLogger(std::string_view name, std::string_view version = {}) = 0;
 ```
 
 `SdkProvider::GetLogger` lazily creates the log pipeline on first call (mirroring
-the lazy metrics `GetMeter`), caches `SdkLogger`s per `(name, version)`, and
+the lazy metrics `GetMeter`; with a leaf receiver that takes logs, the
+constructor has created it already), caches `SdkLogger`s per `(name, version)`, and
 returns a shared no-op logger when no logs exporter is configured. `SdkBuilder`
 gains `WithLogExporter(...)` (or auto-enables logs when a logs endpoint is
 configured). **Status: planned, not built.** There is no `WithLogExporter`. Adding a pure-virtual method to the public `Provider` is a breaking

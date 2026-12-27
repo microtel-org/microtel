@@ -25,12 +25,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
 
 /// @file
-/// The parts of a upb decode the trace and metrics decoders share: the
+/// The parts of a upb decode the trace, metrics and logs decoders share: the
 /// per-call arena over a counting, capped allocator, and the conversion of
 /// common OTLP values into plain C++ ones.
 
@@ -126,6 +127,25 @@ private:
 ///        `system_clock`.
 [[nodiscard]] std::optional<std::chrono::system_clock::time_point> ToTime(
     std::uint64_t ns) noexcept;
+
+/// @brief @p v as a `TraceId` or `SpanId`; nullopt unless it has exactly that
+///        id's size.
+template <typename Id>
+[[nodiscard]] std::optional<Id> ToId(upb_StringView v) noexcept
+{
+    typename Id::Bytes bytes{};
+    if (v.size != bytes.size())
+    {
+        return std::nullopt;
+    }
+    std::memcpy(bytes.data(), v.data, bytes.size());
+    return Id{bytes};
+}
+
+/// @brief @p v as an `AttributeValue`, by the rules of `ConvertAttributes`;
+///        nullopt when it is null, has no value set, or has no
+///        `AttributeValue`.
+[[nodiscard]] std::optional<AttributeValue> ConvertValue(const UpbAnyValue* v);
 
 /// @brief Append the representable attributes of @p kvs to @p out (design
 ///        §3.4, ICP 0015 Option B: `bytes` become lowercase hex; `kvlist`,

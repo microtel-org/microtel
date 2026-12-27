@@ -58,9 +58,10 @@ Traces:
   pointers kept alive by the provider's shared
   [`TracePipeline`](trace_pipeline.hpp), so a tracer and its spans may
   outlive the provider and drop as `PostShutdown` (issue #285).
-- The unsampled-`Span` no-op singleton and the out-of-line
-  `internal::SpanDeleter::operator()` in [`noop_span.cpp`](noop_span.cpp), per
-  [ICP 0003 §3.2](../../docs/icps/0003-m0-deferred-decisions.md#32-unsampled-span-shape--unique_ptrspan-to-no-op-singleton).
+- The unsampled `Span`, which records nothing but has a context, the static
+  pool it lives in, and the out-of-line `internal::SpanDeleter::operator()` in
+  [`noop_span.cpp`](noop_span.cpp), per
+  [ICP 0058](../../docs/icps/0058-unsampled-parents-and-contexts.md).
 - `internal::ISampler` realisations: `AlwaysOnSampler`, `AlwaysOffSampler`,
   `TraceIdRatioSampler` and `ParentBasedSampler` (all in
   [`sampler_factories.cpp`](sampler_factories.cpp)), plus the v1.1 rule
@@ -127,6 +128,17 @@ compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`):
   and offers what it accepts to an `ILeafMetricsSink`
   ([`leaf_metrics_sink.hpp`](leaf_metrics_sink.hpp)), and tells it of every
   leaf the table evicts.
+- Leaf logs ingest (the same design, §4.1, §4.3): for `Logs`, the receiver
+  decodes through `internal::IOtlpLogsDecoder`, validates and rewrites times
+  ([`leaf_logs.{hpp,cpp}`](leaf_logs.hpp), with the decode arena's cap),
+  accepts a late payload once, and hands each record, with its leaf's Resource
+  and under the Provider's log limits, to `BatchLogRecordProcessor::Enqueue`.
+  The Resource is resolved before the sequence decision and cached by it
+  (`LeafTable::ObserveBoot`), so a refused payload changes no state and one
+  that ran out of memory may be handed in again. `SdkProvider` builds the log
+  processor at construction when a leaf receiver and a log exporter are both
+  configured, and shares its `LogPipeline` with the receiver, which may outlive
+  it; otherwise logs payloads are `Disabled`.
 - The leaf metrics queue (design §4.2):
   [`leaf_metrics_queue.{hpp,cpp}`](leaf_metrics_queue.hpp) is that sink — one
   snapshot per (leaf, boot), FIFO for full nodes, bounded — and
@@ -151,6 +163,8 @@ Logs ([`docs/logs-design.md`](../../docs/logs-design.md)):
 - [`noop_meter.hpp`](noop_meter.hpp): `NoopMeter`, what `GetMeter` returns when
   an application `ExportTransport` has metrics off (ICP 0036 Decision 3); the
   metric-side twin of `NoopLogger`.
+- [`log_limits.{hpp,cpp}`](log_limits.hpp): the per-record attribute limit
+  `SdkLogger` and the leaf receiver share.
 - `internal::ILogRecordProcessor` realisations: `BatchLogRecordProcessor` and
   `SimpleLogRecordProcessor`.
 
@@ -165,7 +179,8 @@ Logs ([`docs/logs-design.md`](../../docs/logs-design.md)):
 - `IDiagnosticsSink`: `fake_diagnostics_sink.hpp`.
 - `IOtlpTraceDecoder` (the leaf receiver): `mock_otlp_trace_decoder.hpp` and
   `fake_otlp_trace_decoder.hpp`; `IOtlpMetricsDecoder`:
-  `mock_otlp_metrics_decoder.hpp`; `ILeafMetricsSink`:
+  `mock_otlp_metrics_decoder.hpp`; `IOtlpLogsDecoder`:
+  `mock_otlp_logs_decoder.hpp`; `ILeafMetricsSink`:
   `mock_leaf_metrics_sink.hpp`.
 - `IResourceDetector`: `fake_resource_detector.hpp`.
 - The `Config` value from [`src/common/config/`](../common/config/), built
@@ -201,15 +216,17 @@ left the structure as an M3 implementation choice.
 - `tests/conformance/`: against a real OpenTelemetry Collector (shared
   with `src/exporter/`).
 - The concentrator: `tests/unit/sdk/leaf_receiver_test.cpp`,
-  `leaf_receiver_metrics_test.cpp`, `leaf_metrics_queue_test.cpp`,
+  `leaf_receiver_metrics_test.cpp`, `leaf_receiver_logs_test.cpp`, `leaf_metrics_queue_test.cpp`,
   `composite_metric_producer_test.cpp`, `leaf_metrics_pipeline_test.cpp` (a
   whole Provider, with the TSAN race of `Ingest` against every collection and
-  `Shutdown`), `leaf_boot_test.cpp`,
+  `Shutdown`), `leaf_logs_pipeline_test.cpp` (the same for logs, through a fake
+  `ExportTransport`), `leaf_boot_test.cpp`,
   `leaf_table_test.cpp`, `leaf_time_test.cpp` and
   `leaf_receiver_builder_test.cpp`;
   `tests/integration/sdk/leaf_ingest_test.cpp` end to end through a recording
-  codec; `tests/fuzz/leaf_ingest_fuzz.cpp` and
-  `tests/fuzz/leaf_metrics_ingest_fuzz.cpp`.
+  codec; `tests/fuzz/leaf_ingest_fuzz.cpp`,
+  `tests/fuzz/leaf_metrics_ingest_fuzz.cpp` and
+  `tests/fuzz/leaf_logs_ingest_fuzz.cpp`.
 
 ## Style notes
 

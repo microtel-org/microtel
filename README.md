@@ -180,7 +180,7 @@ The current release is **v1.4.0**, and the project follows SemVer.
 | Operations | Supported since v1.1. Runtime setters on `Provider` (`SetBatchOptions`, `SetSamplerRatio`, `SetMetricInterval`, `SetLogLevel`); several named providers in one process via `GetProvider(name)`; static headers and a `WithAuthProvider` callback; TLS, custom CA and mTLS; gzip; the `microtel::sugar` convenience layer. |
 | Metrics | Supported from v1.3: all seven instruments, periodic reader, cumulative, delta and low-memory temporality presets mapped per instrument kind, cardinality limits, and views. Exemplars are not supported in v1.3 or v1.4 (see [Known limitations](#known-limitations)). Conformance-tested against the collector over both protocols. |
 | Logs | Supported since v1.2: `Logger` and `LogRecord`, OTLP export over both protocols with retry, automatic trace/span correlation, conformance-tested against the collector, and bridges for spdlog, glog and log4cxx. |
-| Leaf / concentrator | New in v1.2, experimental and off by default. A C11 leaf library for microcontrollers (about 6.5 KB of flash, no heap) and a `LeafReceiver` that turns a microtel process into a gateway for them; see [Leaf and concentrator](#leaf-and-concentrator-tracing-for-microcontrollers). Traces only. The C API may change in any 1.x minor. |
+| Leaf / concentrator | New in v1.2, experimental and off by default. A C11 leaf library for microcontrollers (about 6.5 KB of flash, no heap) and a `LeafReceiver` that turns a microtel process into a gateway for them; see [Leaf and concentrator](#leaf-and-concentrator-tracing-for-microcontrollers). Traces by default; metrics and logs, for v1.5, are compile-time switches. The C API may change in any 1.x minor. |
 | Custom export transport | Experimental. `SdkBuilder::WithExportTransport` sends a full C++ Provider's OTLP requests through your own link (UART, CAN, UDP, MQTT…) instead of HTTP/2, for example to a concentrator. See [ICP 0036](docs/icps/0036-custom-export-transport.md). |
 | opentelemetry-cpp API shim | Experimental, source-only and off by default. Routes existing `opentelemetry-cpp` API call sites to microtel for a documented subset of the API; **not yet a drop-in replacement** (see [How you use it](#how-you-use-it) and [migration-from-otel-cpp.md](docs/migration-from-otel-cpp.md)). |
 
@@ -538,8 +538,10 @@ has the design, and [`examples/leaf/`](examples/leaf/) (UDP) and
 [`examples/leaf_mqtt/`](examples/leaf_mqtt/) (MQTT) run devices and a
 concentrator into the bundled collector, Tempo and Grafana stack.
 
-**The leaf and concentrator are experimental in v1.2:** traces only, off by
-default, and the C API may change in any 1.x minor. The roadmap stabilises the
+**The leaf and concentrator are experimental:** off by default, and the C API
+may change in any 1.x minor. Traces came in v1.2; leaf metrics and logs, for
+v1.5, are off until their switches are set
+([`leaf/README.md`](leaf/README.md)). The roadmap stabilises the
 API in v2.0 and adds reference ports for STM32 HAL, Zephyr and FreeRTOS in
 v2.1.
 

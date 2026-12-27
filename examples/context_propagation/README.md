@@ -45,7 +45,7 @@ the current-span slot, as the call stack moves:
 
 under a sampler that drops everything:
   span->IsSampled()                = false
-  span->GetContext().IsValid()     = false
+  span->GetContext().IsValid()     = true
   CurrentContext() trace_id        = a45776f923917bcb2f172132647e3f94
   CurrentContext() sampled flag    = false
 
@@ -183,27 +183,25 @@ the lambda takes care of that.
 ## The unsampled path
 
 When the sampler drops a span, `StartAsCurrentSpan` still installs a context
-(ICP 0025 §3, contract 3), and the handle and the slot deliberately disagree:
+(ICP 0025 §3, contract 3), and the handle carries the same one:
 
 ```
 span->IsSampled()                = false
-span->GetContext().IsValid()     = false     <- the handle
+span->GetContext().IsValid()     = true      <- the handle
 CurrentContext() trace_id        = a45776f9…  <- the slot
 CurrentContext() sampled flag    = false
 ```
 
-`span->GetContext()` is invalid because the handle for a dropped span is a
-process-wide no-op singleton. Giving it per-span state would break the
-zero-allocation guarantee for unsampled spans
-([`docs/memory-model.md`](../../docs/memory-model.md) §8.1).
-`CurrentContext().active_span_context`, on the other hand, carries the real
-trace and span IDs with the sampled flag cleared.
+Both carry real trace and span IDs with the sampled flag cleared. An unsampled
+span records nothing and allocates nothing
+([`docs/memory-model.md`](../../docs/memory-model.md) §8.1), but it still has
+an identity ([ICP 0058](../../docs/icps/0058-unsampled-parents-and-contexts.md)).
 
 That keeps the children of an unsampled span in the same trace, and lets a
-propagator emit a coherent `traceparent` across a hop. **On the unsampled path,
-read `CurrentContext()`, not the handle.** This matters for
-[`distributed_handoff/`](../distributed_handoff/), where whatever goes on the
-wire has to be correct whether or not this process is recording.
+propagator emit a coherent `traceparent` across a hop. To find out whether a
+span is sampled, call `IsSampled()`, not `GetContext().IsValid()`. This matters
+for [`distributed_handoff/`](../distributed_handoff/), where whatever goes on
+the wire has to be correct whether or not this process is recording.
 
 The example builds a second provider with `MakeAlwaysOffSampler()` to show
 this. It also has to pass `WithProfileName("unsampled")`. Profile names

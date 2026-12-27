@@ -10,20 +10,12 @@
 #include "microtel/log_record.hpp"
 #include "microtel/logger.hpp"
 
-#include <cstdint>
+#include "sdk/log_limits.hpp"
+
 #include <memory>
 
 namespace microtel::sdk
 {
-
-/// @brief Per-logger record limits. The public builder surface arrives in L5;
-/// for now this is an SDK-internal knob with the design-doc default.
-struct LogLimitOptions
-{
-    /// Maximum attributes retained per record; surplus attributes are dropped
-    /// and counted (`docs/logs-design.md` §5).
-    std::uint32_t max_attributes = 128;
-};
 
 /// @brief Production `Logger` implementation for one instrumentation scope.
 ///
@@ -68,7 +60,6 @@ public:
 
 private:
     void FillTraceContext(LogRecord& record) const noexcept;
-    void EnforceAttributeLimit(LogRecord& record) const noexcept;
 
     internal::ILogRecordProcessor* m_processor;
     internal::InstrumentationScope m_scope;

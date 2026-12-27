@@ -1,6 +1,6 @@
 # ICP 0003: M0 deferred decisions — `SslCtx` ownership, unsampled-`Span` shape, MPSC queue scope
 
-**Status:** Accepted
+**Status:** Accepted. §3.2's singleton is amended by [ICP 0058](0058-unsampled-parents-and-contexts.md).
 **Affected interfaces / docs:** `docs/interfaces.md` §4.1, `docs/memory-model.md` §3.1 (heap), §4.2 (RAII), §8.2 (sampled allocation), `docs/threading-model.md` §3.1, public `include/microtel/span.hpp`, public `include/microtel/tracer.hpp`.
 **Affected tracks:** A (Trace SDK), D (Transport).
 **Spec / roadmap impact:** none — both documents intentionally untouched.

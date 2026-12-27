@@ -177,6 +177,21 @@ microtel_add_test(
     LIBS    microtel_sdk)
 endif()
 
+# ICP 0058 — an unsampled span has its own context and still allocates nothing.
+# Counts with a replaced global operator new, as sampler_chain_alloc_test does.
+if(MICROTEL_SANITIZER STREQUAL "")
+microtel_add_test(
+    NAME    unsampled_span_alloc_test
+    SOURCES unsampled_span_alloc_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(unsampled_span_alloc_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+target_compile_options(unsampled_span_alloc_test PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>)
+endif()
+
 # Phase 2.1 — a steady-state Counter::Add / Gauge::Record / Histogram::Record
 # on an existing series must not allocate. Counts with a replaced global
 # operator new, so it is its own binary and skipped under sanitizers, as
@@ -654,6 +669,18 @@ if(MICROTEL_WITH_CONCENTRATOR)
         -Wno-missing-field-initializers)
 
     microtel_add_test(
+        NAME    leaf_receiver_logs_test
+        SOURCES leaf_receiver_logs_test.cpp
+        LIBS    microtel_sdk microtel_encoder)
+    target_include_directories(leaf_receiver_logs_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    # The leaf's committed golden logs vectors, fed through the real decoder.
+    target_compile_definitions(leaf_receiver_logs_test PRIVATE
+        MICROTEL_LEAF_VECTORS_DIR="${PROJECT_SOURCE_DIR}/tests/leaf/vectors")
+    target_compile_options(leaf_receiver_logs_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
         NAME    leaf_metrics_queue_test
         SOURCES leaf_metrics_queue_test.cpp
         LIBS    microtel_sdk)
@@ -678,6 +705,15 @@ if(MICROTEL_WITH_CONCENTRATOR)
     target_include_directories(leaf_metrics_pipeline_test
         PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_compile_options(leaf_metrics_pipeline_test PRIVATE
+        -Wno-missing-field-initializers)
+
+    microtel_add_test(
+        NAME    leaf_logs_pipeline_test
+        SOURCES leaf_logs_pipeline_test.cpp
+        LIBS    microtel_sdk microtel_encoder)
+    target_include_directories(leaf_logs_pipeline_test
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(leaf_logs_pipeline_test PRIVATE
         -Wno-missing-field-initializers)
 
     microtel_add_test(

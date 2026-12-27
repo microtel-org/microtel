@@ -250,9 +250,8 @@ process.
 If the sender's sampler drops its span, `traceparent` still goes out, with
 real IDs and the sampled flag cleared, because `StartAsCurrentSpan` installs a
 valid context on the drop path too. The receiver then joins a trace whose
-sender half was never exported. That's correct W3C behaviour. For how the
-handle and the current context differ on that path, see the unsampled section
-of [`context_propagation/`](../context_propagation/).
+sender half was never exported. That's correct W3C behaviour. See the unsampled
+section of [`context_propagation/`](../context_propagation/).
 
 ## The plumbing, and why it is in its own file
 

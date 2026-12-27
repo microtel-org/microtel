@@ -5,29 +5,44 @@
 // option mapping (kind, parent in all three variant states, start time,
 // initial attributes), link forwarding via AddLink, flush/close delegation,
 // provider scope pass-through, current-span inheritance through
-// trace::Scope, and global registration via trace::Provider.
+// trace::Scope, global registration via trace::Provider, and what an
+// unsampled span passes on (over the real SdkTracer, ICP 0058).
 
+#include "microtel/sampler.hpp"
+
+#include "adapters/otelcpp/logger_shim.hpp"
 #include "adapters/otelcpp/shim_diagnostics.hpp"
 #include "adapters/otelcpp/shim_options.hpp"
 #include "adapters/otelcpp/tracer_shim.hpp"
+#include "fakes/fake_logger.hpp"
 #include "fakes/fake_provider.hpp"
+#include "fakes/fake_span_processor.hpp"
+#include "sdk/sdk_tracer.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <variant>
 
 #include <opentelemetry/context/context.h>
+#include <opentelemetry/context/propagation/text_map_propagator.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <opentelemetry/trace/context.h>
 #include <opentelemetry/trace/noop.h>
+#include <opentelemetry/trace/propagation/b3_propagator.h>
+#include <opentelemetry/trace/propagation/http_trace_context.h>
 #include <opentelemetry/trace/provider.h>
 #include <opentelemetry/trace/scope.h>
 #include <opentelemetry/trace/span_context.h>
 #include <opentelemetry/trace/span_startoptions.h>
+#include <opentelemetry/trace/trace_state.h>
 
 // clang-tidy does not model gtest's ASSERT_* macros, which `return` on
 // failure. Every optional access below is guarded by a preceding
@@ -214,6 +229,137 @@ TEST(OtelCppTracerShim, StartSystemTimeForwards)
     EXPECT_EQ(f.provider->tracer->starts[0].start_time, when);
 }
 
+// Fixed times, so that no test depends on the machine's uptime.
+constexpr std::chrono::system_clock::time_point kSystemStart{std::chrono::seconds{1700000000}};
+constexpr std::chrono::steady_clock::time_point kSteadyStart{std::chrono::seconds{100}};
+constexpr std::chrono::seconds kDuration{5};
+
+otel_trace::StartSpanOptions StartedAt(std::chrono::system_clock::time_point system,
+                                       std::chrono::steady_clock::time_point steady)
+{
+    otel_trace::StartSpanOptions options;
+    options.start_system_time = opentelemetry::common::SystemTimestamp{system};
+    options.start_steady_time = opentelemetry::common::SteadyTimestamp{steady};
+    return options;
+}
+
+otel_trace::EndSpanOptions EndedAt(std::chrono::steady_clock::time_point steady)
+{
+    return {.end_steady_time = opentelemetry::common::SteadyTimestamp{steady}};
+}
+
+TEST(OtelCppTracerShim, SteadyStartAndEndSetTheDuration)
+{
+    // A span recorded after the fact: both steady times lie in the past.
+    ShimFixture f;
+
+    auto span = f.shim.StartSpan("s", StartedAt(kSystemStart, kSteadyStart));
+    span->End(EndedAt(kSteadyStart + kDuration));
+
+    ASSERT_EQ(f.provider->tracer->spans[0]->end_calls.size(), 1U);
+    EXPECT_EQ(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kDuration);
+}
+
+TEST(OtelCppTracerShim, SteadyStartWithoutASystemStartUsesNow)
+{
+    ShimFixture f;
+
+    const auto before = std::chrono::system_clock::now();
+    auto span = f.shim.StartSpan("s", StartedAt({}, kSteadyStart));
+    const auto after = std::chrono::system_clock::now();
+    span->End(EndedAt(kSteadyStart + kDuration));
+
+    // The SDK must be told the start the end was measured from: left at zero,
+    // it would pick its own, and the span would end in 1970.
+    const auto start = f.provider->tracer->starts[0].start_time;
+    EXPECT_GE(start, before);
+    EXPECT_LE(start, after);
+    ASSERT_EQ(f.provider->tracer->spans[0]->end_calls.size(), 1U);
+    EXPECT_EQ(f.provider->tracer->spans[0]->end_calls[0], start + kDuration);
+}
+
+constexpr std::chrono::seconds kAlreadyRunning{3};
+constexpr std::chrono::minutes kSlowTestMachine{1};
+
+TEST(OtelCppTracerShim, SteadyStartMeasuresUpToAnEndWithoutOptions)
+{
+    ShimFixture f;
+
+    auto span = f.shim.StartSpan(
+        "s", StartedAt(kSystemStart, std::chrono::steady_clock::now() - kAlreadyRunning));
+    span->End();
+
+    ASSERT_EQ(f.provider->tracer->spans[0]->end_calls.size(), 1U);
+    EXPECT_GE(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kAlreadyRunning);
+    EXPECT_LE(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kSlowTestMachine);
+}
+
+TEST(OtelCppTracerShim, SteadyStartMeasuresUpToTheEndOfTheScope)
+{
+    ShimFixture f;
+    {
+        auto span = f.shim.StartSpan(
+            "s", StartedAt(kSystemStart, std::chrono::steady_clock::now() - kAlreadyRunning));
+    }
+
+    ASSERT_EQ(f.provider->tracer->spans[0]->end_calls.size(), 1U);
+    EXPECT_GE(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kAlreadyRunning);
+    EXPECT_LE(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kSlowTestMachine);
+}
+
+TEST(OtelCppTracerShim, ASpanWithASteadyStartEndsOnce)
+{
+    ShimFixture f;
+    {
+        auto span = f.shim.StartSpan("s", StartedAt(kSystemStart, kSteadyStart));
+        span->End(EndedAt(kSteadyStart + kDuration));
+        span->End();
+    }
+
+    ASSERT_EQ(f.provider->tracer->spans[0]->end_calls.size(), 1U);
+    EXPECT_EQ(f.provider->tracer->spans[0]->end_calls[0], kSystemStart + kDuration);
+}
+
+TEST(OtelCppTracerShim, AnOrdinarySpanStillEndsThroughItsHandle)
+{
+    // The handle ends the span itself; the shim adds no call of its own.
+    ShimFixture f;
+    {
+        auto span = f.shim.StartSpan("s");
+    }
+
+    EXPECT_TRUE(f.provider->tracer->spans[0]->end_calls.empty());
+}
+
+TEST(OtelCppTracerShim, AnEndBeyondTheClocksRangeSaturates)
+{
+    using SystemTime = std::chrono::system_clock::time_point;
+    using SteadyTime = std::chrono::steady_clock::time_point;
+    ShimFixture f;
+
+    f.shim.StartSpan("late", StartedAt(kSystemStart, kSteadyStart))
+        ->End(EndedAt(SteadyTime::max()));
+    f.shim.StartSpan("early", StartedAt(SystemTime::min() + kDuration, SteadyTime::max()))
+        ->End(EndedAt(SteadyTime::min()));
+
+    ASSERT_EQ(f.provider->tracer->spans.size(), 2U);
+    EXPECT_EQ(f.provider->tracer->spans[0]->end_calls.at(0), SystemTime::max());
+    EXPECT_EQ(f.provider->tracer->spans[1]->end_calls.at(0), SystemTime::min());
+}
+
+TEST(OtelCppTracerShim, AnEndAtTheEpochIsNotTakenForNow)
+{
+    ShimFixture f;
+    constexpr std::chrono::system_clock::time_point kJustBeforeTheEpoch{-kDuration};
+
+    f.shim.StartSpan("s", StartedAt(kJustBeforeTheEpoch, kSteadyStart))
+        ->End(EndedAt(kSteadyStart + kDuration));
+
+    // Zero is the SDK's "now".
+    EXPECT_EQ(f.provider->tracer->spans[0]->end_calls.at(0),
+              std::chrono::system_clock::time_point{std::chrono::system_clock::duration{1}});
+}
+
 TEST(OtelCppTracerShim, LinksForwardViaAddLinkWithConvertedAttributes)
 {
     ShimFixture f;
@@ -265,6 +411,38 @@ TEST(OtelCppTracerShim, CloseDelegatesToProviderShutdown)
 
     ASSERT_EQ(f.provider->shutdown_calls.size(), 1U);
     EXPECT_EQ(f.provider->shutdown_calls[0], std::chrono::milliseconds{500});
+}
+
+TEST(OtelCppTracerShim, TimeoutsRoundUpToAWholeMillisecond)
+{
+    // Rounding down would turn "a little time" into none at all.
+    ShimFixture f;
+
+    f.shim.ForceFlushWithMicroseconds(1U);
+    f.shim.ForceFlushWithMicroseconds(1001U);
+    f.shim.ForceFlushWithMicroseconds(0U);
+    f.shim.CloseWithMicroseconds(1U);
+
+    ASSERT_EQ(f.provider->force_flush_calls.size(), 3U);
+    EXPECT_EQ(f.provider->force_flush_calls[0], std::chrono::milliseconds{1});
+    EXPECT_EQ(f.provider->force_flush_calls[1], std::chrono::milliseconds{2});
+    EXPECT_EQ(f.provider->force_flush_calls[2], std::chrono::milliseconds{0});
+    ASSERT_EQ(f.provider->shutdown_calls.size(), 1U);
+    EXPECT_EQ(f.provider->shutdown_calls[0], std::chrono::milliseconds{1});
+}
+
+TEST(OtelCppTracerShim, TheLargestTimeoutStaysALongOne)
+{
+    ShimFixture f;
+    constexpr std::chrono::hours kLong{24 * 365};
+
+    f.shim.ForceFlushWithMicroseconds(std::numeric_limits<std::uint64_t>::max());
+    f.shim.CloseWithMicroseconds(std::numeric_limits<std::uint64_t>::max());
+
+    ASSERT_EQ(f.provider->force_flush_calls.size(), 1U);
+    EXPECT_GT(f.provider->force_flush_calls[0], kLong);
+    ASSERT_EQ(f.provider->shutdown_calls.size(), 1U);
+    EXPECT_GT(f.provider->shutdown_calls[0], kLong);
 }
 
 // ── Current-span inheritance (trace::Scope) ───────────────────────────────────
@@ -424,6 +602,149 @@ TEST(OtelCppTracerProviderShim, TwoProvidersWithDifferentOptionsCoexist)
     EXPECT_TRUE(provider->tracer->spans[0]->attributes.empty());
     ASSERT_EQ(provider->tracer->spans[1]->attributes.size(), 1U);
     EXPECT_EQ(std::get<std::string>(provider->tracer->spans[1]->attributes[0].value), "010203");
+}
+
+// ── Unsampled spans (#643, #644, ICP 0058) ────────────────────────────────────
+
+/// The shim over the real tracer, so that the sampler and the unsampled span
+/// are the ones an application gets.
+struct SdkShimFixture
+{
+    microtel::SamplerHandle sampler;
+    microtel::testing::FakeSpanProcessor processor;
+    TracerShim shim;
+
+    explicit SdkShimFixture(microtel::SamplerHandle handle)
+        : sampler{std::move(handle)},
+          shim{std::make_shared<microtel::sdk::SdkTracer>(
+                   sampler.Get(),
+                   &processor,
+                   nullptr,
+                   microtel::internal::InstrumentationScope{.name = "lib", .version = "1"},
+                   microtel::SpanLimitOptions{}),
+               std::make_shared<microtel::testing::FakeProvider>()}
+    {
+    }
+};
+
+class MapCarrier final : public opentelemetry::context::propagation::TextMapCarrier
+{
+public:
+    std::map<std::string, std::string> headers;
+
+    [[nodiscard]] opentelemetry::nostd::string_view Get(
+        opentelemetry::nostd::string_view key) const noexcept override
+    {
+        const auto found = headers.find(std::string{key});
+        return found == headers.end() ? opentelemetry::nostd::string_view{}
+                                      : opentelemetry::nostd::string_view{found->second};
+    }
+
+    void Set(opentelemetry::nostd::string_view key,
+             opentelemetry::nostd::string_view value) noexcept override
+    {
+        headers.insert_or_assign(std::string{key}, std::string{value});
+    }
+};
+
+template <std::size_t N, typename Id>
+[[nodiscard]] std::string Hex(const Id& id)
+{
+    std::array<char, N> hex{};
+    id.ToLowerBase16(hex);
+    return {hex.data(), hex.size()};
+}
+
+TEST(OtelCppTracerShim, AnUnsampledSpanInAScopeInjectsTraceparentAndB3)
+{
+    SdkShimFixture f{microtel::MakeAlwaysOffSampler()};
+    const auto span = f.shim.StartSpan("op");
+    const auto context = span->GetContext();
+    ASSERT_TRUE(context.IsValid());
+    EXPECT_FALSE(context.IsSampled());
+    EXPECT_FALSE(span->IsRecording());
+    const std::string trace = Hex<32>(context.trace_id());
+    const std::string id = Hex<16>(context.span_id());
+
+    const otel_trace::Scope scope{span};
+    const auto current = opentelemetry::context::RuntimeContext::GetCurrent();
+    MapCarrier w3c;
+    otel_trace::propagation::HttpTraceContext{}.Inject(w3c, current);
+    MapCarrier b3;
+    otel_trace::propagation::B3PropagatorMultiHeader{}.Inject(b3, current);
+
+    EXPECT_EQ(w3c.headers["traceparent"], "00-" + trace + "-" + id + "-00");
+    EXPECT_EQ(b3.headers["X-B3-TraceId"], trace);
+    EXPECT_EQ(b3.headers["X-B3-SpanId"], id);
+    EXPECT_EQ(b3.headers["X-B3-Sampled"], "0");
+}
+
+TEST(OtelCppTracerShim, ALogInAnUnsampledScopeNamesTheSpan)
+{
+    SdkShimFixture f{microtel::MakeAlwaysOffSampler()};
+    const auto span = f.shim.StartSpan("op");
+    const auto logger = std::make_shared<microtel::testing::FakeLogger>();
+    microtel::adapters::otelcpp::LoggerShim shim{"lib", logger};
+
+    const otel_trace::Scope scope{span};
+    shim.EmitLogRecord(shim.CreateLogRecord());
+
+    ASSERT_EQ(logger->emitted.size(), 1U);
+    EXPECT_EQ(logger->emitted[0].trace_id.ToHex(), Hex<32>(span->GetContext().trace_id()));
+    EXPECT_EQ(logger->emitted[0].span_id.ToHex(), Hex<16>(span->GetContext().span_id()));
+    EXPECT_FALSE(logger->emitted[0].trace_flags.IsSampled());
+}
+
+TEST(OtelCppTracerShim, AChildInAnUnsampledScopeIsUnsampledInTheSameTrace)
+{
+    // The root is left out by its own remote parent, so that an always-on root
+    // sampler would sample the child if it were ever asked.
+    SdkShimFixture f{microtel::MakeParentBasedSampler(microtel::MakeAlwaysOnSampler())};
+    const auto sampled = MakeOtelContext(1);
+    otel_trace::StartSpanOptions options;
+    options.parent = otel_trace::SpanContext{
+        sampled.trace_id(), sampled.span_id(), otel_trace::TraceFlags{}, /*is_remote=*/true};
+    {
+        const auto server = f.shim.StartSpan("server", options);
+        const otel_trace::Scope scope{server};
+        const auto child = f.shim.StartSpan("child");
+
+        EXPECT_FALSE(server->GetContext().IsSampled());
+        EXPECT_FALSE(child->GetContext().IsSampled());
+        EXPECT_EQ(server->GetContext().trace_id(), sampled.trace_id());
+        EXPECT_EQ(child->GetContext().trace_id(), sampled.trace_id());
+        EXPECT_NE(child->GetContext().span_id(), server->GetContext().span_id());
+    }
+    EXPECT_TRUE(f.processor.received_spans.empty());
+
+    f.shim.StartSpan("next root")->End();
+    EXPECT_EQ(f.processor.received_spans.size(), 1U);
+}
+
+TEST(OtelCppTracerShim, AnUnsampledScopeCarriesTheCallersTraceState)
+{
+    SdkShimFixture f{microtel::MakeParentBasedSampler(microtel::MakeAlwaysOnSampler())};
+    const auto caller = MakeOtelContext(1);
+    otel_trace::StartSpanOptions options;
+    options.parent =
+        otel_trace::SpanContext{caller.trace_id(),
+                                caller.span_id(),
+                                otel_trace::TraceFlags{},
+                                /*is_remote=*/true,
+                                otel_trace::TraceState::FromHeader("vendor=value,other=1")};
+    const auto server = f.shim.StartSpan("server", options);
+    const otel_trace::Scope scope{server};
+    const auto child = f.shim.StartSpan("child");
+
+    MapCarrier carrier;
+    otel_trace::propagation::HttpTraceContext{}.Inject(
+        carrier, opentelemetry::context::RuntimeContext::GetCurrent());
+
+    EXPECT_FALSE(child->GetContext().IsSampled());
+    EXPECT_EQ(carrier.headers["tracestate"], "vendor=value,other=1");
+    EXPECT_EQ(child->GetContext().trace_state()->ToHeader(), "vendor=value,other=1");
+    // A span's context never changes, so its trace state is converted once.
+    EXPECT_EQ(server->GetContext().trace_state().get(), server->GetContext().trace_state().get());
 }
 
 // ── Global registration ───────────────────────────────────────────────────────

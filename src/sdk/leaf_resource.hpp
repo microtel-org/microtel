@@ -36,7 +36,8 @@ inline constexpr std::int64_t kLeafSignalsProtoVersion = 2;
 /// Longest leaf id accepted, in bytes (§3.7, `max_leaf_id_bytes`).
 inline constexpr std::size_t kMaxLeafIdBytes = 128;
 
-/// @brief The reserved attributes of one ResourceSpans or ResourceMetrics
+/// @brief The reserved attributes of one ResourceSpans, ResourceMetrics or
+///        ResourceLogs
 ///        (§3.8; `docs/leaf-metrics-logs-design.md` §2.3).
 struct LeafWireInfo
 {
@@ -50,6 +51,8 @@ struct LeafWireInfo
     std::optional<std::int64_t> dropped_spans;
     std::optional<std::int64_t> dropped_items;
     std::optional<std::int64_t> dropped_measurements;
+    std::optional<std::int64_t> dropped_logs;
+    std::optional<std::int64_t> truncated_bodies;
     /// A reserved key this concentrator knows carried a non-integer value.
     bool wrong_type = false;
     /// Any `microtel.leaf.*` key was present, known or not. A ResourceSpans
@@ -65,10 +68,10 @@ struct LeafWireInfo
 ///        attributes §5 requires for that mode.
 ///
 /// The envelope (ICP 0050 Decisions 4-5): a trace payload declares
-/// `microtel.leaf.proto` 1 and no `microtel.leaf.signal`; a metrics payload
-/// declares proto 2, the metrics signal (1) and a `microtel.leaf.seq` of at
-/// least 1. A boot-relative trace payload needs a `boot_id`; a metrics one
-/// carries it only when it is non-zero.
+/// `microtel.leaf.proto` 1 and no `microtel.leaf.signal`; a metrics or logs
+/// payload declares proto 2, its own signal (1 or 2) and a
+/// `microtel.leaf.seq` of at least 1. A boot-relative trace payload needs a
+/// `boot_id`; a metrics or logs one carries it only when it is non-zero.
 ///
 /// A payload with no reserved key at all is admitted provisionally as
 /// `LeafTimeMode::Unix`, which `TimeModeAllowed` then accepts only from a

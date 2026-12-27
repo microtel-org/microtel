@@ -476,12 +476,22 @@ a factory in [`microtel/sampler.hpp`](../include/microtel/sampler.hpp):
 | `MakeAlwaysOnSampler()` | sample every span (the builder's default) |
 | `MakeAlwaysOffSampler()` | sample nothing |
 | `MakeTraceIdRatioSampler(r)` | sample a deterministic fraction `r` ∈ [0.0, 1.0] of trace IDs |
-| `MakeParentBasedSampler(root)` | sample when the parent is sampled; otherwise ask `root`, **also when the parent is not sampled**. OpenTelemetry's default is not to sample then ([#643](https://github.com/microtel-org/microtel/issues/643)) |
+| `MakeParentBasedSampler(root)` | follow the parent's decision, local or remote; use `root` when there is no parent |
 
 `MakeTraceIdRatioSampler` clamps `r` into `[0.0, 1.0]` and normalises NaN to
 `0.0`, so a NaN ratio samples nothing (#247). `Provider::SetSamplerRatio`
 rejects NaN and out-of-range values instead of clamping — see
 [ICP 0026](icps/0026-provider-setters.md) Decision 3.
+
+Up to v1.4, `MakeParentBasedSampler` also asked `root` when the parent was not
+sampled ([#643](https://github.com/microtel-org/microtel/issues/643)). It now
+drops such a span. If you relied on that with an always-on root, use
+`MakeAlwaysOnSampler()` alone; for other roots see
+[ICP 0058](icps/0058-unsampled-parents-and-contexts.md). `SetSamplerRatio`
+through a parent-based sampler therefore affects new traces only.
+
+A span that is not sampled still has a trace id and a span id, with the sampled
+flag off, so the decision reaches its children and the next service.
 
 v1.1 adds rule combinators and chain composition, still code-only:
 
@@ -602,6 +612,7 @@ turns it on. In a build without the option, a source that enables it fails
 | `max_spans_per_payload` | `.max_spans_per_payload` | — | 512 |
 | `max_metric_points_per_payload` | `.max_metric_points_per_payload` | — | 512 |
 | `max_queued_leaf_metric_points` | `.max_queued_leaf_metric_points` | — | 8192 |
+| `max_log_records_per_payload` | `.max_log_records_per_payload` | — | 512 |
 | `max_leaves` | `.max_leaves` | `MICROTEL_CONCENTRATOR_MAX_LEAVES` | 1024 |
 | `max_leaf_resource_bytes` | `.max_leaf_resource_bytes` | — | 2 KiB |
 | `max_node_resource_bytes` | `.max_node_resource_bytes` | — | 16 KiB |
@@ -651,7 +662,23 @@ collection (each `OTEL_METRIC_EXPORT_INTERVAL`, `ForceFlush`'s and
 the metric exporter's queue is deeper by the same number of batches and of
 points, so one whole collection always fits it. A Provider with no metrics
 pipeline (an `ExportTransport` with `metrics` off) answers every metrics
-payload `IngestStatus::Disabled`, as every Provider does a logs payload.
+payload `IngestStatus::Disabled`.
+
+**Leaf logs** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
+[`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1).
+`max_log_records_per_payload` bounds the log records one logs payload may
+decode to, and also how many ResourceLogs it may hold, whether they have
+records or not; a payload over either is rejected as `TooLarge` and counted
+`leaf_payload_too_large`. It must be greater than zero. Accepted records share
+the Provider's log queue, so its batch options (`WithBatch`) bound them too,
+and leave through an exporter of their own
+([ICP 0056](icps/0056-leaf-log-requests-join.md)). A Provider with no logs
+pipeline (an `ExportTransport` with `logs` off) answers every logs payload
+`IngestStatus::Disabled`. A
+full node (ICP 0036) does not join its own log batches or cap them at
+`max_request_bytes`, so a full batch of 512 records can pass
+`max_payload_bytes` and be refused whole: raise that limit here, or lower
+`max_export_batch_size` on the node.
 
 **Values.** A byte size is an integer number of bytes or a string with a `B`,
 `KiB` or `MiB` suffix (`"64KiB"`); the environment takes the same strings. A
@@ -701,7 +728,7 @@ the variable), and `UnknownKey` anywhere in the table under the default
 
 | Rejected | `field` |
 |---|---|
-| `max_payload_bytes`, `max_spans_per_payload`, `max_metric_points_per_payload`, `max_queued_leaf_metric_points` or `max_leaves` = 0 | `concentrator.<key>` |
+| `max_payload_bytes`, `max_spans_per_payload`, `max_metric_points_per_payload`, `max_queued_leaf_metric_points`, `max_log_records_per_payload` or `max_leaves` = 0 | `concentrator.<key>` |
 | `leaf_idle_timeout`, `max_sync_age`, `max_clock_skew` or `boot_anchor_window` ≤ 0 | `concentrator.<key>` |
 | a leaf id that is empty or over 128 bytes | `concentrator.leaves` |
 | a `microtel.leaf.*` key, or the `leaf_id_attribute` key, in a configured Resource | `concentrator.leaf_defaults.resource` or `concentrator.leaves.<id>.resource` |
