@@ -113,6 +113,21 @@ private:
     Abandonable* m_next = nullptr;
 };
 
+/// @brief What `MakeForkAware` allocates: the object, and the process it was
+///        created in.
+template <typename T>
+struct ForkAwareHolder : Abandonable
+{
+    template <typename... Args>
+    explicit ForkAwareHolder(std::in_place_t /*tag*/, Args&&... args)
+        : value(std::forward<Args>(args)...)
+    {
+    }
+
+    ProcessMark process;
+    T value;
+};
+
 /// @brief `std::make_shared`, except that the last reference destroys the
 ///        object only in the process that created it. A forked child that lets
 ///        go of an inherited one abandons it (issue #666).
@@ -141,13 +156,7 @@ private:
 template <typename T, typename... Args>
 [[nodiscard]] std::shared_ptr<T> MakeForkAware(Args&&... args)
 {
-    struct Holder : Abandonable
-    {
-        explicit Holder(Args&&... holder_args) : value(std::forward<Args>(holder_args)...) {}
-
-        ProcessMark process;
-        T value;
-    };
+    using Holder = ForkAwareHolder<T>;
     struct Release
     {
         void operator()(Holder* holder) const noexcept
@@ -161,7 +170,7 @@ template <typename T, typename... Args>
     };
 
     std::unique_ptr<Holder, Release> owned{
-        std::make_unique<Holder>(std::forward<Args>(args)...).release()};
+        std::make_unique<Holder>(std::in_place, std::forward<Args>(args)...).release()};
     std::shared_ptr<Holder> holder{std::move(owned)};
     T* const value = &holder->value;
     return std::shared_ptr<T>{std::move(holder), value};

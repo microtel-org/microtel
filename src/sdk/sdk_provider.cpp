@@ -657,7 +657,7 @@ std::shared_ptr<microtel::Logger> SdkProvider::GetLogger(std::string_view name,
     // and its records could never be exported anyway (threading-model.md §6.2).
     // Before anything that takes a lock, the log sink's included: in a forked
     // child, a thread that no longer exists may hold it.
-    if (m_shut_down.load(std::memory_order_acquire))
+    if (m_shut_down.load())
     {
         return m_noop_logger;
     }
