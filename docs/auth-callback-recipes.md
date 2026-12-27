@@ -65,7 +65,7 @@ draining its queue while it does it.
 constructs a single provider and hands the same pointer to the trace, metric
 and log codecs (`src/sdk/sdk_builder.cpp`, `BuildExporters`). A fully
 configured `Provider` therefore has **three exporter workers contending for one
-callback**.
+callback**, or four with a leaf receiver, whose logs have a worker of their own.
 
 **2.3 The callback runs under the provider's mutex.**
 `CallbackAuthProvider::GetAuthorization` takes `m_mu` and holds it across the

@@ -74,3 +74,29 @@ microtel_add_test(
 target_include_directories(flush_tracker_test
     PRIVATE
         ${PROJECT_SOURCE_DIR}/src)
+
+microtel_add_test(
+    NAME    otlp_leaf_log_exporter_test
+    SOURCES otlp_leaf_log_exporter_test.cpp
+    LIBS    microtel_exporter)
+
+target_include_directories(otlp_leaf_log_exporter_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+
+target_compile_options(otlp_leaf_log_exporter_test PRIVATE
+    -Wno-missing-field-initializers)
+
+microtel_add_test(
+    NAME    leaf_log_router_test
+    SOURCES leaf_log_router_test.cpp
+    LIBS    microtel_exporter)
+
+target_include_directories(leaf_log_router_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+
+target_compile_options(leaf_log_router_test PRIVATE
+    -Wno-missing-field-initializers)

@@ -15,6 +15,7 @@ start; come here for the detail.
 | [interop-matrix.md](interop-matrix.md) | The pinned Collector and backend versions the conformance gates test against. |
 | [auth-callback-recipes.md](auth-callback-recipes.md) | OAuth2 and AWS SigV4 recipes over `SdkBuilder::WithAuthProvider`. |
 | [migration-from-otel-cpp.md](migration-from-otel-cpp.md) | Moving from opentelemetry-cpp, including the API shim. |
+| [otelcpp-shim-applications.md](otelcpp-shim-applications.md) | Open-source applications run on the shim: what worked and what each needed. |
 | [error-model.md](error-model.md) | How failures surface: init errors, drop counters, retry classification, diagnostics. |
 | [threading-model.md](threading-model.md) | Which threads microtel runs, what they own, and what is safe to call from where. |
 | [memory-model.md](memory-model.md) | Resource ownership and byte budgets, and what happens when one is exceeded. |

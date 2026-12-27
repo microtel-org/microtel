@@ -71,6 +71,13 @@ first export.
 **A worked example:** [`examples/otel-demo-currency`](../examples/otel-demo-currency/)
 moves the OpenTelemetry Demo's C++ service to the shim, with the full patch and a
 field-by-field comparison of what the two builds export.
+[`otelcpp-shim-applications.md`](otelcpp-shim-applications.md) has the results for
+other open-source applications and what each needed.
+
+**If your code gives an exporter one signal's full URL**, as
+`OtlpHttpExporterOptions::url` takes it, remove the `/v1/traces` part:
+`WithEndpoint` takes the base URL and adds the path
+([#649](https://github.com/microtel-org/microtel/issues/649)).
 
 ## Dependency-graph diff
 
