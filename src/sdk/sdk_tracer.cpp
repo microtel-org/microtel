@@ -132,7 +132,7 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
     const internal::SamplingResult result = m_sampler->ShouldSample(sctx);
     const bool sampled = result.decision == internal::SamplingDecision::RecordAndSample;
 
-    const SpanContext ctx{
+    SpanContext ctx{
         .trace_id = trace_id,
         .span_id = span_id,
         .trace_flags = sampled ? TraceFlags{TraceFlags::kSampled} : TraceFlags{0},
@@ -165,6 +165,12 @@ SpanHandle SdkTracer::StartSpanInternal(std::string_view name,
                                            m_diagnostics);
     if (raw == nullptr)
     {
+        // Nothing will be recorded, so nothing may be told that it was.
+        ctx.trace_flags = TraceFlags{0};
+        if (started != nullptr)
+        {
+            *started = ctx;
+        }
         return MakeUnsampledHandle(ctx);
     }
 

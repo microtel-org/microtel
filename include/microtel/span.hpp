@@ -65,8 +65,9 @@ public:
     /// @brief Identifying state for this span. Stable across the span's lifetime.
     ///
     /// Valid whether or not the span is sampled; ask `IsSampled()` for that.
-    /// The one exception is a process with more than 65,536 unsampled spans
-    /// alive at once: those above the limit report an invalid context
+    /// The one exception is an unsampled span started while the process has no
+    /// free slot for it: it has 65,536, each taken until the handle is
+    /// destroyed. Such a span reports an invalid context
     /// (`docs/memory-model.md` §8.1).
     [[nodiscard]] virtual SpanContext GetContext() const noexcept = 0;
 

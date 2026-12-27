@@ -360,7 +360,7 @@ every method must complete without calling `operator new`, `malloc`, or any allo
 - The span holds its own `SpanContext`, so `GetContext()` is valid with the sampled flag off. Copying a non-empty trace state is a reference-count bump.
 - `internal::SpanDeleter::deleter` destroys the span and frees its slot. A slot follows its handle, not a thread: it may be released on any thread, and after the tracer and provider are gone.
 - `Span::SetAttribute`, `AddEvent`, `AddLink`, `SetStatus`, `UpdateName`, `End` are `noexcept` no-ops.
-- **When every slot is taken** the `Span*` points at one shared static span with an **invalid** context, and `deleter` is `nullptr`. The rule against allocating holds at the cost of that span's propagation. `StartAsCurrentSpan` still installs the right context.
+- **When no free slot is found** the `Span*` points at one shared static span with an **invalid** context, and `deleter` is `nullptr`. That span is constant-initialised and never destroyed. A slot is taken until its handle is destroyed, not until `End()`, so leaked handles use the pool up. The rule against allocating holds at the cost of that span's propagation. `StartAsCurrentSpan` still installs the right context.
 
 ```cpp
 auto span = tracer->StartSpan("name");   // unsampled: claims a pool slot, no allocation

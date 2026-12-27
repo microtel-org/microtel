@@ -118,6 +118,11 @@ TEST(ParentBasedSampler, InvalidParentDelegatesToRoot)
     parent.span_id = mt::SpanId{};
     EXPECT_EQ(handle.Get()->ShouldSample(MakeCtxWithParent(parent)).decision,
               mt::internal::SamplingDecision::RecordAndSample);
+
+    parent = MakeParentContext(/*sampled=*/false);
+    parent.trace_id = mt::TraceId{};
+    EXPECT_EQ(handle.Get()->ShouldSample(MakeCtxWithParent(parent)).decision,
+              mt::internal::SamplingDecision::RecordAndSample);
 }
 
 TEST(ParentBasedSampler, DescriptionIncludesRootDescription)

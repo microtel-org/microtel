@@ -22,6 +22,8 @@
 #include <barrier>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <set>
 #include <thread>
@@ -154,7 +156,6 @@ TEST(NoopSpanTest, UnsampledSpan_MovedHandleKeepsTheSpan)
     EXPECT_EQ(moved->GetContext().span_id.AsBytes(), id);
 }
 
-// The slot must drop its share of the trace state when the handle goes.
 TEST(NoopSpanTest, UnsampledSpan_CarriesTheParentsTraceState)
 {
     NoopFixture f;
@@ -251,8 +252,9 @@ std::size_t ReleaseSpans(std::vector<StartedSpan>& mailbox)
 }
 
 // Every round, each thread starts spans and releases its neighbour's, so slots
-// are claimed on one thread and released on another. TSAN checks the reuse;
-// the ids check that no two spans share a slot.
+// are claimed on one thread and released on another. The ids check that no two
+// spans share a slot. The barriers order the reuse, so this says nothing about
+// the pool's own ordering: see the churn test below.
 TEST(NoopSpanTest, UnsampledSpans_StartedAndReleasedOnDifferentThreads)
 {
     constexpr std::size_t kThreads = 4;
@@ -286,6 +288,111 @@ TEST(NoopSpanTest, UnsampledSpans_StartedAndReleasedOnDifferentThreads)
         thread.join();
     }
     EXPECT_EQ(wrong, (std::array<std::size_t, kThreads>{}));
+}
+
+/// Take every slot. The last ones claimed share a bitmap word.
+std::vector<mt::SpanHandle> FillPool(mt::Tracer& tracer)
+{
+    std::vector<mt::SpanHandle> live;
+    live.reserve(mt::sdk::kUnsampledSpanCapacity);
+    while (live.size() < mt::sdk::kUnsampledSpanCapacity)
+    {
+        live.push_back(tracer.StartSpan("op"));
+    }
+    return live;
+}
+
+// A burst spills onto the words where other threads start. The thread must come
+// back to its own afterwards, not go on sharing theirs.
+TEST(NoopSpanTest, UnsampledSpans_AThreadReturnsToItsOwnSlotsAfterABurst)
+{
+    constexpr std::size_t kBurst = 1000;
+    NoopFixture f;
+    auto first = f.tracer.StartSpan("op");
+    const mt::Span* const usual = first.get();
+    first.reset();
+    {
+        std::vector<mt::SpanHandle> burst(kBurst);
+        for (mt::SpanHandle& span : burst)
+        {
+            span = f.tracer.StartSpan("op");
+        }
+    }
+    const auto after = f.tracer.StartSpan("op");
+    EXPECT_EQ(after.get(), usual);
+}
+
+// Threads fight over two free slots with nothing but the pool to order one
+// thread's release before the next one's claim. TSAN reports a race here if
+// either side of that pair is weaker than acquire/release.
+TEST(NoopSpanTest, UnsampledSpans_ChurnOnSharedSlots)
+{
+    constexpr std::size_t kThreads = 4;
+    constexpr int kSpans = 5000;
+    NoopFixture f;
+    std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    live.pop_back();
+    live.pop_back();
+
+    std::array<int, kThreads> pooled{};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int& count : pooled)
+    {
+        threads.emplace_back(
+            [&f, &count]
+            {
+                for (int i = 0; i < kSpans; ++i)
+                {
+                    const auto span = f.tracer.StartSpan("op");
+                    count += span->GetContext().IsValid() ? 1 : 0;
+                }
+            });
+    }
+    for (std::thread& thread : threads)
+    {
+        thread.join();
+    }
+    for (const int count : pooled)
+    {
+        EXPECT_GT(count, 0);
+    }
+}
+
+/// Uses a span that has no pool slot as late as process exit allows. This file
+/// is initialised before the SDK it links, so it is destroyed after it.
+struct UseSpanAtExit
+{
+    mt::SpanHandle span;
+
+    UseSpanAtExit() = default;
+    ~UseSpanAtExit()
+    {
+        if (span != nullptr && !span->IsSampled() && !span->GetContext().IsValid())
+        {
+            span->End();
+            std::fputs("used at exit\n", stderr);
+        }
+    }
+    UseSpanAtExit(const UseSpanAtExit&) = delete;
+    UseSpanAtExit& operator=(const UseSpanAtExit&) = delete;
+    UseSpanAtExit(UseSpanAtExit&&) = delete;
+    UseSpanAtExit& operator=(UseSpanAtExit&&) = delete;
+};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+UseSpanAtExit g_at_exit;
+
+[[noreturn]] void ExitWithAPoollessSpan()
+{
+    NoopFixture f;
+    const std::vector<mt::SpanHandle> live = FillPool(f.tracer);
+    g_at_exit.span = f.tracer.StartSpan("over");
+    std::exit(0);
+}
+
+TEST(NoopSpanDeathTest, ASpanWithoutASlotIsUsableUntilTheProcessEnds)
+{
+    EXPECT_EXIT(ExitWithAPoollessSpan(), testing::ExitedWithCode(0), "used at exit");
 }
 
 TEST(NoopSpanTest, SpanDeleter_NullDeleter_IsNoOp)

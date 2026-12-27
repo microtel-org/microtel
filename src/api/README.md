@@ -87,7 +87,8 @@ APIs (the metrics record calls, for one) point back here for them.
 - **Zero allocation on the unsampled path** (LOCKED — `memory-model.md` §8.1).
   The unsampled `Span` lives in a static pool
   ([`src/sdk/noop_span.cpp`](../sdk/noop_span.cpp)), and its
-  `internal::SpanDeleter` must not invoke `operator delete`.
+  `internal::SpanDeleter` must not invoke `operator delete` on the `Span*`. It
+  does destroy the span, which can free a trace state that nothing else holds.
   `tests/unit/sdk/unsampled_span_alloc_test.cpp` counts allocations.
 - No I/O in any caller-thread method, and no syscalls beyond
   `clock_gettime(CLOCK_MONOTONIC)`, which is treated as effectively

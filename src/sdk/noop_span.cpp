@@ -95,8 +95,28 @@ public:
     }
 };
 
+/// @brief Storage that never runs its span's destructor.
+///
+/// A handle may be used in a static initialiser or during process exit, so the
+/// shared span exists before the first and is never destroyed. The pool below
+/// is constant-initialised and has no destructor for the same reason.
+union ImmortalNoopSpan
+{
+    constexpr ImmortalNoopSpan() noexcept : span{} {}
+    // Not `= default`: that would be deleted, because `span` has a destructor.
+    // NOLINTNEXTLINE(modernize-use-equals-default)
+    constexpr ~ImmortalNoopSpan() {}
+
+    ImmortalNoopSpan(const ImmortalNoopSpan&) = delete;
+    ImmortalNoopSpan& operator=(const ImmortalNoopSpan&) = delete;
+    ImmortalNoopSpan(ImmortalNoopSpan&&) = delete;
+    ImmortalNoopSpan& operator=(ImmortalNoopSpan&&) = delete;
+
+    NoopSpan span;
+};
+
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-NoopSpan g_noop_instance;
+constinit ImmortalNoopSpan g_noop_instance;
 
 /// @brief The usual unsampled span: a no-op span with its own ids.
 ///
@@ -142,6 +162,7 @@ constexpr std::size_t kWordCount = microtel::sdk::kUnsampledSpanCapacity / kSlot
 /// Threads start this many words apart, so that they do not share a cache line.
 constexpr std::size_t kWordsPerThread = 8;
 constexpr std::uint64_t kFullWord = ~std::uint64_t{0};
+constexpr std::size_t kCacheLineBytes = 64;
 
 struct alignas(kSlotBytes) SlotStorage
 {
@@ -151,16 +172,23 @@ static_assert(sizeof(UnsampledSpan) <= kSlotBytes);
 static_assert(alignof(UnsampledSpan) <= kSlotBytes);
 static_assert(kWordCount % kWordsPerThread == 0);
 
+/// @brief Where a thread looks for a free slot.
+struct ThreadWords
+{
+    std::size_t home;  ///< looked at first; the first 128 threads share none
+    std::size_t last;  ///< where the last slot came from while `home` was full
+};
+
 // Zero-initialised, so the pool costs address space until its slots are used,
 // and trivially destructible, so a handle may be released during process exit.
 // A set bit in `g_slots_in_use` is a slot that holds an UnsampledSpan.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 constinit std::array<SlotStorage, microtel::sdk::kUnsampledSpanCapacity> g_slots{};
-constinit std::array<std::atomic<std::uint64_t>, kWordCount> g_slots_in_use{};
+alignas(
+    kCacheLineBytes) constinit std::array<std::atomic<std::uint64_t>, kWordCount> g_slots_in_use{};
 constinit std::atomic<std::size_t> g_threads_seen{0};
-/// The word this thread last found room in; it looks there first.
 // NOLINTNEXTLINE(readability-identifier-naming)
-constinit thread_local std::optional<std::size_t> tl_word;
+constinit thread_local std::optional<ThreadWords> tl_words;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// @brief Set a clear bit of @p word and return its index, if there is one.
@@ -184,23 +212,49 @@ std::optional<std::size_t> ClaimBit(std::atomic<std::uint64_t>& word) noexcept
     return std::nullopt;
 }
 
-/// @brief Claim a free slot, or nothing if every slot is taken.
-std::optional<std::size_t> ClaimSlot() noexcept
+/// @brief Claim a slot of @p word, which is an index into `g_slots_in_use`.
+std::optional<std::size_t> ClaimInWord(std::size_t word) noexcept
 {
-    if (!tl_word.has_value())
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
+    const auto bit = ClaimBit(g_slots_in_use[word]);
+    if (!bit.has_value())
+    {
+        return std::nullopt;
+    }
+    return (word * kSlotsPerWord) + *bit;
+}
+
+ThreadWords& WordsOfThisThread() noexcept
+{
+    if (!tl_words.has_value())
     {
         const std::size_t thread = g_threads_seen.fetch_add(1, std::memory_order_relaxed);
-        tl_word = (thread * kWordsPerThread) % kWordCount;
+        const std::size_t home = (thread * kWordsPerThread) % kWordCount;
+        tl_words = ThreadWords{.home = home, .last = home};
     }
-    const std::size_t first = *tl_word;
+    return *tl_words;
+}
+
+/// @brief Claim a free slot, or nothing if every word was full when looked at.
+///
+/// `home` comes first, so a thread that spilled onto other threads' words
+/// returns to its own as soon as one of its slots there is free.
+std::optional<std::size_t> ClaimSlot() noexcept
+{
+    ThreadWords& words = WordsOfThisThread();
+    if (const auto slot = ClaimInWord(words.home); slot.has_value())
+    {
+        words.last = words.home;
+        return slot;
+    }
+    const std::size_t first = words.last;
     for (std::size_t i = 0; i < kWordCount; ++i)
     {
         const std::size_t word = (first + i) % kWordCount;
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-        if (const auto bit = ClaimBit(g_slots_in_use[word]); bit.has_value())
+        if (const auto slot = ClaimInWord(word); slot.has_value())
         {
-            tl_word = word;
-            return (word * kSlotsPerWord) + *bit;
+            words.last = word;
+            return slot;
         }
     }
     return std::nullopt;
@@ -245,7 +299,7 @@ SpanHandle MakeUnsampledHandle(const SpanContext& context) noexcept
     const auto slot = ClaimSlot();
     if (!slot.has_value())
     {
-        return SpanHandle{&g_noop_instance, internal::SpanDeleter{nullptr}};
+        return SpanHandle{&g_noop_instance.span, internal::SpanDeleter{nullptr}};
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
     void* const storage = g_slots[*slot].bytes.data();

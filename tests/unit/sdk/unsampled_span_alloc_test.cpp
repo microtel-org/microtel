@@ -31,6 +31,8 @@ namespace
 // A replaced global operator new has nowhere else to keep its counter.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<std::size_t> g_allocation_count{0};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::atomic<std::size_t> g_free_count{0};
 
 std::size_t AllocationCount() noexcept
 {
@@ -71,31 +73,37 @@ void* operator new[](std::size_t size, const std::nothrow_t& tag) noexcept
 
 void operator delete(void* p) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 
 void operator delete(void* p, std::size_t /*size*/) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 
 void operator delete(void* p, const std::nothrow_t& /*tag*/) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 
 void operator delete[](void* p) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 
 void operator delete[](void* p, std::size_t /*size*/) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 
 void operator delete[](void* p, const std::nothrow_t& /*tag*/) noexcept
 {
+    g_free_count.fetch_add(1, std::memory_order_acq_rel);
     std::free(p);
 }
 // NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
@@ -184,6 +192,21 @@ TEST(UnsampledSpanAlloc, AsCurrentSpanAllocatesNothing)
         const auto inner = f.tracer.StartAsCurrentSpan("inner");
     }
     EXPECT_EQ(AllocationCount() - before, 0U);
+}
+
+// The slot outlives the span, so nothing else would notice a share of the
+// trace state left in it.
+TEST(UnsampledSpanAlloc, ReleasingASpanReleasesItsTraceState)
+{
+    Fixture f;
+    mt::StartSpanOptions opts = UnsampledParentWithTraceState();
+    mt::SpanHandle span = f.tracer.StartSpan("op", opts);
+    opts.parent.reset();
+    ASSERT_EQ(span->GetContext().trace_state.ToHeader(), "vendor=value");
+
+    const std::size_t before = g_free_count.load();
+    span.reset();
+    EXPECT_GT(g_free_count.load(), before);
 }
 
 TEST(UnsampledSpanAlloc, FillingThePoolAndGoingPastItAllocatesNothing)

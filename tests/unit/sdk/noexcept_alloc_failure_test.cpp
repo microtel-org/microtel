@@ -13,6 +13,7 @@
 // gtest itself allocates would abort the run.
 
 #include "microtel/attribute.hpp"
+#include "microtel/context.hpp"
 #include "microtel/error.hpp"
 #include "microtel/internal/batch.hpp"
 #include "microtel/internal/log_batch.hpp"
@@ -390,7 +391,8 @@ TEST(NoexceptAllocFailureTest, CompositeSamplerRetuneSurvivesAllocationFailure)
     EXPECT_FALSE(handle.Get()->Description().empty());
 }
 
-// The span is lost, but its context is not: a child stays in the trace.
+// The span is lost, but its context is not: a child stays in the trace. The
+// sampled flag is off, since nothing was recorded.
 TEST(NoexceptAllocFailureTest, StartSpanThatCannotAllocateStillHasAContext)
 {
     mtmk::MockSpanProcessor processor;
@@ -406,6 +408,28 @@ TEST(NoexceptAllocFailureTest, StartSpanThatCannotAllocateStillHasAContext)
     ASSERT_NE(span, nullptr);
     EXPECT_FALSE(span->IsSampled());
     EXPECT_TRUE(span->GetContext().IsValid());
+    EXPECT_FALSE(span->GetContext().trace_flags.IsSampled());
+}
+
+TEST(NoexceptAllocFailureTest, StartAsCurrentSpanThatCannotAllocateInstallsAnUnsampledContext)
+{
+    mtmk::MockSpanProcessor processor;
+    const mt::SamplerHandle sampler = mt::MakeAlwaysOnSampler();
+    mts::SdkTracer tracer{
+        sampler.Get(), &processor, nullptr, {.name = "s", .version = "1"}, mt::SpanLimitOptions{}};
+    mt::SpanContext installed;
+    mt::SpanContext own;
+    {
+        const ScopedAllocFailure fail;
+        const auto scope = tracer.StartAsCurrentSpan("op");
+        installed = mt::CurrentContext().active_span_context;
+        own = scope->GetContext();
+    }
+
+    EXPECT_TRUE(installed.IsValid());
+    EXPECT_FALSE(installed.trace_flags.IsSampled());
+    EXPECT_FALSE(own.trace_flags.IsSampled());
+    EXPECT_EQ(installed.span_id.AsBytes(), own.span_id.AsBytes());
 }
 
 // The log processor. Its enqueue, on the caller's thread (docs/error-model.md
