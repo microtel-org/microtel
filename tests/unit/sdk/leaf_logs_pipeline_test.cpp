@@ -533,6 +533,18 @@ TEST(LeafLogsPipelineTest, ShutdownExportsWhatWasAcceptedAndRefusesTheRest)
     EXPECT_EQ(built.receiver->Stats().payloads_post_shutdown, 1U);
 }
 
+/// Ingest one payload as @p signal, over and over, until it is refused.
+void IngestUntilShutDown(mt::LeafReceiver& receiver, mt::LeafSignal signal)
+{
+    const auto payload = LeafPayload(1, {"x"});
+    const std::string id = "leaf" + std::to_string(static_cast<int>(signal));
+    auto status = mt::IngestStatus::Accepted;
+    while (status != mt::IngestStatus::ShutDown)
+    {
+        status = Ingest(receiver, id, payload, signal).status;
+    }
+}
+
 // Every signal on, and a caller of each still inside Ingest while the Provider
 // goes: what the receiver borrows must live as long as it does. Run under ASAN
 // and TSAN in CI.
@@ -547,15 +559,9 @@ TEST(LeafLogsPipelineTest, TheReceiverMayOutliveItsProviderWithEverySignalOn)
          {mt::LeafSignal::Traces, mt::LeafSignal::Metrics, mt::LeafSignal::Logs})
     {
         threads.emplace_back(
-            [&refused, &receiver, signal]
+            [&receiver, &refused, signal]
             {
-                const auto payload = LeafPayload(1, {"x"});
-                const std::string id = "leaf" + std::to_string(static_cast<int>(signal));
-                auto status = mt::IngestStatus::Accepted;
-                while (status != mt::IngestStatus::ShutDown)
-                {
-                    status = Ingest(*receiver, id, payload, signal).status;
-                }
+                IngestUntilShutDown(*receiver, signal);
                 ++refused;
             });
     }
