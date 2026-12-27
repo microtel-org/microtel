@@ -9,9 +9,11 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 #include <pthread.h>
+#include <unistd.h>
 
 namespace microtel::sdk
 {
@@ -19,20 +21,28 @@ namespace microtel::sdk
 namespace
 {
 
-/// The slots, and a count of fork sweeps run (`ForkSweepRuns`).
+/// The slots, a count of fork sweeps run (`ForkSweepRuns`), which is also the
+/// process's fork generation (`ForkGeneration`), and whether the child handler
+/// is installed.
 ///
 /// A `pthread_atfork` handler takes no arguments, so the providers it must
-/// reach have to be reachable from a global. Both are only ever touched
-/// atomically.
+/// reach have to be reachable from a global. All three are only ever touched
+/// atomically, and none needs dynamic initialisation, so a thread started by an
+/// earlier static initialiser may use them already.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 Registry g_slots{};
-std::atomic<std::size_t> g_fork_sweep_runs{0};  // NOSONAR(cpp:S5421) mutable by design, see above
+constinit std::atomic<std::size_t> g_fork_sweep_runs{0};  // NOSONAR(cpp:S5421) mutable by design
+constinit std::atomic<bool> g_fork_handler_installed{false};  // NOSONAR(cpp:S5421) likewise
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// Runs in the child after `fork()`. Nothing but the sweep, so that what the
-/// handler does is testable without forking (`MarkForkedChildProviders`).
+/// Runs in the child after `fork()`. The sweep is a function of its own so that
+/// it is testable without forking (`MarkForkedChildProviders`).
 extern "C" void ForkChildHandler() noexcept
 {
+    // That it runs proves it is installed. The parent may have forked before
+    // `InstallForkHandlers`, on another thread, got to say so, and that thread
+    // does not exist here.
+    g_fork_handler_installed.store(true);
     MarkForkedChildProviders();
 }
 
@@ -62,12 +72,19 @@ extern "C" void ForkChildHandler() noexcept
 /// empty handler would only obscure that.
 [[nodiscard]] bool InstallForkHandlers() noexcept
 {
-    return ::pthread_atfork(nullptr, nullptr, &ForkChildHandler) == 0;
+    const bool installed = ::pthread_atfork(nullptr, nullptr, &ForkChildHandler) == 0;
+    // Stored after the registration: a thread that reads true in
+    // `ForkGeneration` also sees that, so any fork it makes later runs the handler.
+    // Another thread may be reading already, one started by an earlier static
+    // initialiser or by the program before it `dlopen`ed this library.
+    g_fork_handler_installed.store(installed);
+    return installed;
 }
 
-/// The one call to `InstallForkHandlers`. Its value is unused: an `ENOMEM`
-/// from `pthread_atfork` at load leaves the process without fork-safety, and
-/// there is nowhere to report that before `main`.
+/// The one call to `InstallForkHandlers`. Its value is unused: an `ENOMEM` from
+/// `pthread_atfork` at load leaves a child's providers unmarked, and there is
+/// nowhere to report that before `main`. Only `ForkGeneration` can do without
+/// the handler.
 [[maybe_unused]] const bool kForkHandlersInstalled = InstallForkHandlers();
 
 /// True when a slot below @p limit holds a live provider named @p name.
@@ -172,6 +189,17 @@ void DeregisterProvider(SdkProvider* provider) noexcept
 std::size_t ForkSweepRuns() noexcept
 {
     return g_fork_sweep_runs.load();
+}
+
+std::uint64_t ForkGenerationFromPid() noexcept
+{
+    constexpr std::uint64_t kPidTag = std::uint64_t{1} << 63U;
+    return kPidTag | static_cast<std::uint32_t>(::getpid());
+}
+
+std::uint64_t ForkGeneration() noexcept
+{
+    return g_fork_handler_installed.load() ? g_fork_sweep_runs.load() : ForkGenerationFromPid();
 }
 
 SdkProvider* FindProvider(std::string_view name) noexcept

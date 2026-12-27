@@ -491,6 +491,37 @@ target_include_directories(fork_safety_test
 target_compile_options(fork_safety_test PRIVATE
     -Wno-missing-field-initializers)
 
+# Issue #655: the id engine, its seeding and its fallback.
+microtel_add_test(
+    NAME    id_generator_test
+    SOURCES id_generator_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(id_generator_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+# Issue #655: ids generated while the fork handler is being installed. Its own
+# binary, because that happens once, before main. TSAN is the point.
+microtel_add_test(
+    NAME    id_static_init_test
+    SOURCES id_static_init_test.cpp
+    LIBS    microtel_sdk)
+target_include_directories(id_static_init_test
+    PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+# Issue #655: ids stay unique across fork(). Forks, like fork_safety_test.
+microtel_add_test(
+    NAME    fork_ids_test
+    SOURCES fork_ids_test.cpp
+    LIBS    microtel_sdk)
+
+target_include_directories(fork_ids_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/tests)
+
+target_compile_options(fork_ids_test PRIVATE
+    -Wno-missing-field-initializers)
+
 microtel_add_test(
     NAME    sdk_provider_test
     SOURCES sdk_provider_test.cpp

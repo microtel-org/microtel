@@ -18,6 +18,7 @@ are: the error taxonomy, drop counters and retry classification in
 - [`Build()` succeeds but logs a warning](#build-succeeds-but-logs-a-warning)
 - [`Provider::Connect()` fails](#providerconnect-fails)
 - [No traces arrive: reading `GetExporterHealth()`](#no-traces-arrive-reading-getexporterhealth)
+- [Unrelated requests share one trace](#unrelated-requests-share-one-trace)
 - [`ForceFlush` / `Shutdown` return something other than `Completed`](#forceflush--shutdown-return-something-other-than-completed)
 - [Collector connection problems](#collector-connection-problems)
 - [The example stack (`examples/stack/`)](#the-example-stack-examplesstack)
@@ -544,6 +545,22 @@ it together with the counter that moved:
   link, not at your configuration.
 - With an application `ExportTransport`, the state means "sends are
   succeeding", not "connected" ([error-model.md](error-model.md) §9.1).
+
+---
+
+## Unrelated requests share one trace
+
+- **If requests handled by different worker processes of a pre-fork server
+  appear in one trace, or span ids repeat inside a trace, on v1.4 or earlier**
+  **→** the parent started a span on the thread that later forked the workers,
+  and every worker inherited the same id generator (issue #655). Upgrade. Until
+  then, start no span in the parent before it forks, or start each worker's
+  spans on a thread created after the fork: a new thread seeds its own
+  generator. Building a new `Provider` in the worker is needed anyway, but does
+  not help with this. Traces already stored cannot be separated by trace id;
+  tell the processes apart by a resource attribute such as `process.pid`, if
+  the process detector was on (`src/sdk/id_generator.cpp`,
+  [threading-model.md](threading-model.md) §7).
 
 ---
 
