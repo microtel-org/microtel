@@ -40,7 +40,9 @@ Only the default is fixed. OpenTelemetry also lets a caller replace the sampler 
 - The pool is zero-initialised storage: 4 MiB of address space, of which only slots that have been used become resident. A program that keeps few unsampled spans alive touches a few pages.
 - After `fork()` the pool works in the child, because nothing in it can be held locked. Slots held by threads that do not exist in the child stay taken there.
 
-**When the pool is full**, `StartSpan` returns the old shared object with an empty context. It does not allocate. So past 65,536 unsampled spans alive at once in one process, #644's fault comes back for the spans above the limit. `StartAsCurrentSpan` installs the right context even then, because it does not read it from the handle. Nothing counts these spans: a counter needs a new public `DropReason`, which can follow if anyone reaches the limit.
+**When the pool is full**, `StartSpan` returns the old shared object with an empty context. It does not allocate. So past 65,536 unsampled spans alive at once in one process, #644's fault comes back for the spans above the limit. `StartAsCurrentSpan` installs the right context even then, because it does not read it from the handle. Finding the pool full costs a scan of the bitmap, about 0.4 µs a span. Nothing counts these spans: a counter needs a new public `DropReason`, which can follow if anyone reaches the limit.
+
+**Cost.** On a Ryzen 5 5600G, starting and ending an unsampled span takes 22.3 ns instead of 19.5 on one thread, 23.4 instead of 20.5 on four, and 46.9 instead of 38.1 on twelve. These are local figures, not the official benchmark.
 
 **`memory-model.md` §8.1 (LOCKED).** The guarantee stands word for word: no method in the sequence calls `operator new` or `malloc`. What changes is the implementation text: "points at a static no-op singleton" and "destruction does nothing" become the pool above, with the singleton as the fallback when it is full.
 
