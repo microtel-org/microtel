@@ -484,6 +484,8 @@ Records are immutable once emitted, so the log buffer is append-only (§1.2): a 
   - `BatchLogRecordProcessor`'s queued item (`QueuedLog`) gains a `std::shared_ptr<const Resource> resource` member.
   - `Logger::Emit` still calls the two-argument `OnEmit`, which leaves that member empty. Building and moving an empty `shared_ptr` performs no atomic operation, so the caller's hot path does no refcount work. One case is outside that: under `DropOldest` (not the default), an SDK record that evicts a leaf's record releases that record's reference on the caller's thread, after the queue's lock is released. When a lowered `max_queue_size` makes one record evict several, only the last of them is destroyed off the lock.
   - The worker substitutes the Provider's Resource for an empty one when it groups the drained records by `(Resource, InstrumentationScope)`. Before PR 6a it grouped by scope alone; it now uses the span processor's group index, which compares a Resource by pointer.
+- **The processor is built with the Provider** when a leaf receiver, a log exporter and the logs decoder are all there, not by the first `GetLogger`: a concentrator may have no logger of its own, and `SetBatchOptions` and the destructor must see the processor from the start. The receiver shares its ownership, so it may outlive the Provider.
+- **Leaf batches leave through their own exporter**, joined into few requests ([ICP 0056](icps/0056-leaf-log-requests-join.md)).
 - **Gate:** PR 6a merges only if `hot-loop-logs` shows no regression in microtel's emit p50 against its base, on a quiet host.
 
 ### 4.2 The leaf metrics queue
@@ -649,7 +651,7 @@ Together these switch each kind on alone and off alone, each signal off on its o
 - the M0+ QEMU runner uses odd-length keys and string values and buffers at offsets 1 to 3 (§1.2);
 - unit tests cover order-insensitive series matching, duplicate keys (last wins; `{a, a}` never matches `{a, b}`), and too many attributes after deduplication.
 
-**Collector conformance for logs** lands with their ingest, in PR 6b; until then the logs and all-on profiles have the other checks.
+**Collector conformance for logs** landed with their ingest, in PR 6b: `leaf_logs_e2e_test.cpp`, for the logs-only and all-on profiles.
 
 **UTF-8 truncation:** one-, two-, three- and four-byte characters straddling `max_body_bytes`, and an already-invalid body left as it is.
 

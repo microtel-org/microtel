@@ -134,8 +134,10 @@ compiled only with `MICROTEL_WITH_CONCENTRATOR=ON`):
   and under the Provider's log limits, to `BatchLogRecordProcessor::Enqueue`.
   The Resource is resolved before the sequence decision and cached by it
   (`LeafTable::ObserveBoot`), so a refused payload changes no state and one
-  that ran out of memory may be handed in again. `SdkProvider` does not give
-  the receiver a log processor yet, so there a logs payload is `Disabled`.
+  that ran out of memory may be handed in again. `SdkProvider` builds the log
+  processor at construction when a leaf receiver and a log exporter are both
+  configured, and shares its `LogPipeline` with the receiver, which may outlive
+  it; otherwise logs payloads are `Disabled`.
 - The leaf metrics queue (design §4.2):
   [`leaf_metrics_queue.{hpp,cpp}`](leaf_metrics_queue.hpp) is that sink — one
   snapshot per (leaf, boot), FIFO for full nodes, bounded — and
@@ -216,7 +218,8 @@ left the structure as an M3 implementation choice.
   `leaf_receiver_metrics_test.cpp`, `leaf_receiver_logs_test.cpp`, `leaf_metrics_queue_test.cpp`,
   `composite_metric_producer_test.cpp`, `leaf_metrics_pipeline_test.cpp` (a
   whole Provider, with the TSAN race of `Ingest` against every collection and
-  `Shutdown`), `leaf_boot_test.cpp`,
+  `Shutdown`), `leaf_logs_pipeline_test.cpp` (the same for logs, through a fake
+  `ExportTransport`), `leaf_boot_test.cpp`,
   `leaf_table_test.cpp`, `leaf_time_test.cpp` and
   `leaf_receiver_builder_test.cpp`;
   `tests/integration/sdk/leaf_ingest_test.cpp` end to end through a recording

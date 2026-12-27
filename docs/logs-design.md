@@ -215,7 +215,8 @@ GetLogger(std::string_view name, std::string_view version = {}) = 0;
 ```
 
 `SdkProvider::GetLogger` lazily creates the log pipeline on first call (mirroring
-the lazy metrics `GetMeter`), caches `SdkLogger`s per `(name, version)`, and
+the lazy metrics `GetMeter`; with a leaf receiver that takes logs, the
+constructor has created it already), caches `SdkLogger`s per `(name, version)`, and
 returns a shared no-op logger when no logs exporter is configured. `SdkBuilder`
 gains `WithLogExporter(...)` (or auto-enables logs when a logs endpoint is
 configured). **Status: planned, not built.** There is no `WithLogExporter`. Adding a pure-virtual method to the public `Provider` is a breaking

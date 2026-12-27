@@ -652,7 +652,7 @@ collection (each `OTEL_METRIC_EXPORT_INTERVAL`, `ForceFlush`'s and
 the metric exporter's queue is deeper by the same number of batches and of
 points, so one whole collection always fits it. A Provider with no metrics
 pipeline (an `ExportTransport` with `metrics` off) answers every metrics
-payload `IngestStatus::Disabled`, as every Provider does a logs payload.
+payload `IngestStatus::Disabled`.
 
 **Leaf logs** ([ICP 0050](icps/0050-leaf-metrics-logs-wire-and-ingest.md),
 [`leaf-metrics-logs-design.md`](leaf-metrics-logs-design.md) §4.1).
@@ -660,7 +660,11 @@ payload `IngestStatus::Disabled`, as every Provider does a logs payload.
 decode to, and also how many ResourceLogs it may hold, whether they have
 records or not; a payload over either is rejected as `TooLarge` and counted
 `leaf_payload_too_large`. It must be greater than zero. Accepted records share
-the Provider's log queue, so its batch options (`WithBatch`) bound them too. A
+the Provider's log queue, so its batch options (`WithBatch`) bound them too,
+and leave through an exporter of their own
+([ICP 0056](icps/0056-leaf-log-requests-join.md)). A Provider with no logs
+pipeline (an `ExportTransport` with `logs` off) answers every logs payload
+`IngestStatus::Disabled`. A
 full node (ICP 0036) does not join its own log batches or cap them at
 `max_request_bytes`, so a full batch of 512 records can pass
 `max_payload_bytes` and be refused whole: raise that limit here, or lower
