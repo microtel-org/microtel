@@ -156,10 +156,9 @@ TEST(LeafReceiverBuilderTest, WithLeafReceiverBuildsALiveReceiver)
     EXPECT_EQ(receiver->Stats().payloads_rejected, 1U);
 }
 
-// A built Provider always has a metrics pipeline for the leaf metrics queue to
-// feed, and no logs ingest yet (design §7 item 6b): four zero bytes are not a
-// metrics payload either, so a live one says Malformed.
-TEST(LeafReceiverBuilderTest, MetricsPayloadsAreTakenAndLogsAreDisabled)
+// A built Provider over HTTP or gRPC always has a pipeline for each signal:
+// four zero bytes are not a payload of any, so a live one says Malformed.
+TEST(LeafReceiverBuilderTest, EverySignalIsTaken)
 {
     auto provider = BuildWith(mt::LeafReceiverOptions{});
     ASSERT_TRUE(provider.has_value()) << provider.error().message;
@@ -171,10 +170,10 @@ TEST(LeafReceiverBuilderTest, MetricsPayloadsAreTakenAndLogsAreDisabled)
             .status;
     };
     EXPECT_EQ(ingest(mt::LeafSignal::Metrics), mt::IngestStatus::Malformed);
-    EXPECT_EQ(ingest(mt::LeafSignal::Logs), mt::IngestStatus::Disabled);
+    EXPECT_EQ(ingest(mt::LeafSignal::Logs), mt::IngestStatus::Malformed);
     const auto stats = receiver->Stats();
     EXPECT_EQ(stats.payloads_accepted, 0U);
-    EXPECT_EQ(stats.payloads_rejected, 1U) << "a Disabled payload is counted nowhere";
+    EXPECT_EQ(stats.payloads_rejected, 2U);
 }
 
 TEST(LeafReceiverBuilderTest, ZeroLimitsAreRejected)
